@@ -22,7 +22,7 @@ public:
     // A reply for the page, or nothing when the message is not for this scope
     // or needs no answer (a value still being dragged).
     std::optional<std::wstring> Handle(std::wstring_view raw);
-    std::wstring State() const;
+    std::wstring State(unsigned paletteId=0,bool paletteSaved=false) const;
     // Back to the defaults; false for a key that names no component.
     bool Reset(std::string_view component);
     // The page names a component; with several widgets of that kind it means

@@ -25,6 +25,7 @@ struct ExternalMediaTarget {
 // retired when the player confirms it, the target changes, or it times out.
 class ExternalMediaPlaybackIntent final {
 public:
+    enum class Command { None, Toggle, Play, Pause };
     struct Request {
         std::uint64_t revision = 0;
         ExternalMediaTarget target;
@@ -36,27 +37,71 @@ public:
         std::uint64_t now,
         std::uint64_t timeoutMs = 2500) {
         if (!target.Valid() || target != observed) return {};
+        // A fast second click can arrive before the first command has
+        // changed Windows' reported status. Wait for that command to settle
+        // before treating the old status as confirmation of the second one.
+        const bool reversing = pending_ && pending_->sent && pending_->request.target == target &&
+            pending_->request.playing != playing && now < pending_->expiresAt;
         Request request{++revision_, target, playing};
-        pending_ = PendingState{request, now + timeoutMs};
+        pending_ = PendingState{request, now + timeoutMs, reversing ? now + 750 : 0};
         return request;
     }
 
-    bool IsCurrent(const Request& request, std::uint64_t now) {
+    bool IsCurrent(const Request& request, std::uint64_t now) const {
         if (!pending_ || pending_->request.revision != request.revision ||
             pending_->request.target != request.target || now >= pending_->expiresAt ||
             pending_->request.playing != request.playing) return false;
         return true;
     }
 
-    void Observe(const std::optional<ExternalMediaTarget>& target, bool playing,
-        std::uint64_t now) {
-        if (!pending_) return;
-        if (now >= pending_->expiresAt) {
-            pending_.reset();
-            return;
+    bool Queued() const { return pending_ && !pending_->polled; }
+    void Cancel() { pending_.reset(); }
+
+    // Only the worker calls this, with the request captured BEFORE reading
+    // the player. A cached UI snapshot cannot acknowledge a newer click.
+    Command Observe(const Request& request, const std::optional<ExternalMediaTarget>& target,
+        bool playing, bool canToggle, bool canSet, std::uint64_t now) {
+        if (!pending_ || request.revision != pending_->request.revision) return Command::None;
+        if (!IsCurrent(request, now) || !target || *target != request.target) {
+            Cancel();
+            return Command::None;
         }
-        if (!target || *target != pending_->request.target || playing == pending_->request.playing)
-            pending_.reset();
+        auto& state = *pending_;
+        state.polled = true;
+        if (playing == request.playing) {
+            if (state.sent || now >= state.settleUntil) Cancel();
+            return Command::None;
+        }
+        if (state.sent) {
+            if (!state.retryAt || now < state.retryAt || !canSet) return Command::None;
+            state.retryAt = 0;
+        } else {
+            state.sent = true;
+            if (canToggle) return Command::Toggle;
+        }
+        // An explicit play/pause is idempotent even if a late toggle
+        // succeeds between this poll and dispatch. Never toggle twice.
+        return request.playing ? Command::Play : Command::Pause;
+    }
+
+    void Complete(const Request& request, Command command, bool accepted, std::uint64_t now) {
+        if (!IsCurrent(request, now)) return;
+        if (command == Command::Toggle)
+            pending_->retryAt = accepted ? now + 700 : now;
+        else if (!accepted)
+            Cancel();
+    }
+
+    // Run only on the media worker, outside the snapshot mutex. Some players
+    // advertise a transport action but reject it asynchronously.
+    template<class Session>
+    static bool Send(const Session& session, Command command) {
+        try {
+            if (command == Command::Toggle) return session.TryTogglePlayPauseAsync().get();
+            if (command == Command::Play) return session.TryPlayAsync().get();
+            if (command == Command::Pause) return session.TryPauseAsync().get();
+        } catch (...) {}
+        return false;
     }
 
     bool Project(const ExternalMediaTarget& target, bool playing,
@@ -74,6 +119,10 @@ private:
     struct PendingState {
         Request request;
         std::uint64_t expiresAt = 0;
+        std::uint64_t settleUntil = 0;
+        std::uint64_t retryAt = 0;
+        bool polled = false;
+        bool sent = false;
     };
 
     std::uint64_t revision_ = 0;

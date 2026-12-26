@@ -54,7 +54,8 @@ struct Weather {
 };
 class Model final {
 public:
-    void Update(Media);
+    // Keep the precise playback position even when no visual update is due.
+    bool Update(Media);
     const Media& Playback() const { return media_; }
     void StartFocus(std::uint64_t now);
     void CancelFocus();

@@ -42,6 +42,8 @@ struct WidgetCanvas::State {
     Com<IWICBitmap> bitmap;
     Com<ID2D1RenderTarget> target;
     Com<ID2D1SolidColorBrush> brush;
+    Com<ID2D1LinearGradientBrush> gradient;
+    std::uint32_t gradientFrom=0,gradientTo=0;
     Com<ID2D1StrokeStyle> dashedStroke;
     Com<IDWriteRenderingParams> serifRendering;
     using Key=std::tuple<float,WidgetTextWeight,WidgetTextAlign,bool,bool>;
@@ -127,7 +129,7 @@ bool WidgetCanvas::Begin(float width,float height,unsigned dpi){
     if(!s.factories){s.factories=AcquireFactories();if(!s.factories)return false;}
     const auto w=static_cast<unsigned>(pixelWidth),h=static_cast<unsigned>(pixelHeight);
     if(!s.target.value||s.width!=w||s.height!=h||s.dpi!=dpi){
-        s.images.clear();s.preparedImages.clear();s.frameImages.clear();s.brush.Reset();s.target.Reset();s.bitmap.Reset();
+        s.images.clear();s.preparedImages.clear();s.frameImages.clear();s.brush.Reset();s.gradient.Reset();s.target.Reset();s.bitmap.Reset();
         auto properties=D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
             D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED),static_cast<float>(dpi),static_cast<float>(dpi));
         if(FAILED(s.factories->imaging->CreateBitmap(w,h,GUID_WICPixelFormat32bppPBGRA,WICBitmapCacheOnLoad,s.bitmap.Put()))||
@@ -148,7 +150,7 @@ bool WidgetCanvas::Finish(WidgetBitmap& out){
     auto& s=*state_;if(!s.drawing)return false;
     while(s.clips)PopClip();
     s.drawing=false;
-    if(FAILED(s.target->EndDraw())){s.images.clear();s.preparedImages.clear();s.frameImages.clear();s.target.Reset();s.brush.Reset();return false;}
+    if(FAILED(s.target->EndDraw())){s.images.clear();s.preparedImages.clear();s.frameImages.clear();s.gradient.Reset();s.target.Reset();s.brush.Reset();return false;}
     s.preparedImages.erase(std::remove_if(s.preparedImages.begin(),s.preparedImages.end(),
         [](const auto& image){return !image.used;}),s.preparedImages.end());
     s.frameImages.erase(std::remove_if(s.frameImages.begin(),s.frameImages.end(),
@@ -270,6 +272,30 @@ void WidgetCanvas::PopClip(){
 void WidgetCanvas::Rounded(WidgetRect r,float radius,std::uint32_t rgb,float alpha){
     auto& s=*state_;if(!s.drawing||r.width<=0||r.height<=0)return;
     s.Color(rgb,alpha);s.target->FillRoundedRectangle(D2D1::RoundedRect(Rect(r),radius,radius),s.brush.value);
+}
+void WidgetCanvas::RoundedGradient(WidgetRect r,float radius,std::uint32_t from,std::uint32_t to,int direction,float alpha){
+    auto& s=*state_;if(!s.drawing||r.width<=0||r.height<=0||alpha<=0)return;
+    // Match CSS "to corner" even on a very wide capsule.
+    const float cx=r.x+r.width/2,cy=r.y+r.height/2;
+    float dx=r.width/2,dy=0;
+    if(direction==1){dx=0;dy=r.height/2;}
+    if(direction==2||direction==3){
+        const float k=r.width*r.height/(r.width*r.width+r.height*r.height);
+        dx=k*r.height;dy=(direction==2?k:-k)*r.width;
+    }
+    const auto a=D2D1::Point2F(cx-dx,cy-dy),b=D2D1::Point2F(cx+dx,cy+dy);
+    if(!s.gradient.value||s.gradientFrom!=from||s.gradientTo!=to){
+        s.gradient.Reset();
+        const D2D1_GRADIENT_STOP stops[]={{0.f,D2D1::ColorF(from)},{1.f,D2D1::ColorF(to)}};
+        Com<ID2D1GradientStopCollection> colors;
+        if(FAILED(s.target->CreateGradientStopCollection(stops,2,colors.Put()))||
+           FAILED(s.target->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(a,b),colors.value,s.gradient.Put()))){
+            Rounded(r,radius,from,alpha);return;
+        }
+        s.gradientFrom=from;s.gradientTo=to;
+    }
+    s.gradient->SetStartPoint(a);s.gradient->SetEndPoint(b);s.gradient->SetOpacity(alpha);
+    s.target->FillRoundedRectangle(D2D1::RoundedRect(Rect(r),radius,radius),s.gradient.value);
 }
 void WidgetCanvas::DashedRounded(WidgetRect r,float radius,std::uint32_t rgb,float alpha,float thickness){
     auto& s=*state_;if(!s.drawing||r.width<=0||r.height<=0||thickness<=0)return;

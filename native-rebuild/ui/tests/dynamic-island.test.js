@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createBridge,validHostMessage} from '../bridge.js';
 import {initialState,reduce} from '../state.js';
-import {modules} from '../catalog.js';
-import {catalog,search} from '../pages.js';
+import {modules,searchBuiltins,settingIndex} from '../catalog.js';
+import {catalog,search,labs} from '../pages.js';
 import {islandPage,validIslandState} from '../dynamic-island.js';
 import {setLanguage} from '../localization.js';
 import {compactWidgets,compactWidgetPicker} from '../compact-widgets.js';
@@ -11,6 +11,108 @@ const snapshot=(fields={})=>({version:1,type:'dynamicIsland-state',enabled:false
   expanded:false,focusing:false,finished:false,remaining:0,hideFullscreen:true,topmost:true,hover:false,autoHide:false,size:'standard',material:'none',
   loadStatus:'fresh',error:'',result:'snapshot',saved:false,...fields});
 
+test('island paint accepts two RGB endpoints and preserves the solid fallback',()=>{
+  const sent=[],bridge=createBridge({postMessage:m=>sent.push(m)});
+  const legacy=reduce(initialState(),{type:'host',message:snapshot({tint:32})}).dynamicIsland;
+  assert.equal(legacy.paint.mode,'solid');
+  assert.deepEqual(legacy.looks,[]);
+  const paint={mode:'gradient',from:0,to:0xffffff,direction:3};
+  for(const mode of ['solid','gradient','cover']){
+    const data={paint:{...paint,mode}};
+    assert.ok(bridge.islandAppearance('paint',data));
+    assert.deepEqual(sent.at(-1),{version:1,scope:'island-appearance',action:'paint',...data});
+    const message=snapshot({...data,tint:32,tintStrength:0});
+    assert.ok(validHostMessage(message));
+    const updated=reduce(initialState(),{type:'host',message}).dynamicIsland;
+    assert.equal(updated.tint,32);
+    assert.deepEqual(updated.paint,data.paint);
+  }
+  for(const bad of [{mode:'unknown'},{from:-1},{to:0x1000000},{direction:4},{direction:0.1},{extra:1}]){
+    const data={paint:{...paint,...bad}};
+    assert.equal(validHostMessage(snapshot(data)),false);
+    assert.equal(bridge.islandAppearance('paint',data),false);
+  }
+  const state={...initialState(),dynamicIsland:{...legacy,tint:0,paint}};
+  assert.match(islandPage(state,'home'),/data-tint-range >/);
+  assert.match(islandPage(state,'home'),/data-gradient-direction="3"[^>]*aria-pressed="true"/);
+});
+
+test('saved looks use bounded names, strict fields, unique entries and escaped labels',()=>{
+  const sent=[],bridge=createBridge({postMessage:m=>sent.push(m)});
+  const name='海风 🎵 <img src=x>';
+  const item={name,shape:'capsule',size:'standard',material:'acrylic',paint:initialState().dynamicIsland.paint,tint:1,tintStrength:84};
+  for(const action of ['save','replace','remove','apply'])assert.ok(bridge.islandAppearance(action,{name}));
+  for(const bad of ['',' ',' look','x'.repeat(25),'x\n','\ud800',false])assert.equal(bridge.islandAppearance('save',{name:bad}),false);
+  assert.equal(bridge.islandAppearance('save',{name,scope:'other'}),false);
+  assert.equal(bridge.islandAppearance('delete',{name}),false);
+  const message=snapshot({looks:[item]});
+  assert.ok(validHostMessage(message));
+  const html=islandPage(reduce(initialState(),{type:'host',message}),'home');
+  assert.match(html,/&lt;img src=x&gt;/);
+  assert.ok(!html.includes('<img src=x>'));
+  for(const looks of [[item,item],[{...item,tintStrength:-1}],[{...item,hover:true}],[{...item,paint:{}}],Array.from({length:9},(_,i)=>({...item,name:String(i)}))])
+    assert.equal(validHostMessage(snapshot({looks})),false);
+});
+
+test('material tint distinguishes default, black and white and rejects invalid RGB values',()=>{
+  const sent=[],bridge=createBridge({postMessage:m=>sent.push(m)});
+  for(const tint of [0,1,0x1000000]){
+    assert.ok(validHostMessage(snapshot({tint})));
+    assert.equal(reduce(initialState(),{type:'host',message:snapshot({tint})}).dynamicIsland.tint,tint);
+    assert.ok(bridge.send('dynamicIsland','tint',tint));
+    assert.equal(sent.at(-1),'v1|dynamicIsland|tint|'+tint);
+  }
+  for(const tint of [-1,1.5,'1',0x1000001]){
+    assert.equal(validHostMessage(snapshot({tint})),false);
+    assert.equal(bridge.send('dynamicIsland','tint',tint),false);
+  }
+  const state=initialState();
+  state.dynamicIsland=snapshot({tint:0x508eff+1});
+  assert.match(islandPage(state,'home'),/data-island-custom-tint[^>]+value="#508eff"/);
+});
+
+test('copy popup, tint strength and offscreen samples have bounded independent commands',()=>{
+  const sent=[],bridge=createBridge({postMessage:message=>sent.push(message)});
+  for(const key of ['tintStrength','sampleCompact','sampleExpanded']){
+    for(const value of [0,51,100]){
+      assert.ok(bridge.send('dynamicIsland',key,value));
+      assert.equal(sent.at(-1),`v1|dynamicIsland|${key}|${value}`);
+    }
+    for(const value of [-1,1.5,101,'25'])assert.equal(bridge.send('dynamicIsland',key,value),false);
+  }
+  assert.ok(bridge.send('dynamicIsland','copyPopupEnabled',false));
+  assert.equal(bridge.send('dynamicIsland','copyPopupEnabled',1),false);
+  for(const extra of [{tintStrength:-1},{tintStrength:101},{tintStrength:'10'},{copyPopupEnabled:0}])
+    assert.equal(validHostMessage(snapshot(extra)),false);
+  const updated=fields=>reduce(initialState(),{type:'host',message:snapshot(fields)}).dynamicIsland;
+  assert.equal(updated({autoPopupEnabled:false}).copyPopupEnabled,false);
+  assert.equal(updated({material:'acrylic'}).tintStrength,32);
+  const fields={autoPopupEnabled:false,copyPopupEnabled:true,tint:1,tintStrength:0};
+  assert.ok(validHostMessage(snapshot(fields)));
+  const state={...initialState(),dynamicIsland:updated(fields)};
+  assert.equal(state.dynamicIsland.copyPopupEnabled,true);
+  assert.equal(state.dynamicIsland.autoPopupEnabled,false);
+  assert.match(islandPage(state,'home'),/id="island-tint-strength"[^>]*value="0"/);
+  assert.match(islandPage(state),/data-action="dynamicIsland-copyPopupEnabled"/);
+});
+test('settings search expands built-in aliases only and Labs does not enable modules',()=>{
+  const state=initialState();
+  for(const [query,view,tab] of [['动态岛','dynamicIsland','home'],['灵动岛 颜色','dynamicIsland','home'],
+    ['clipboard history','dynamicIsland','tools'],['自启','applicationSettings','general'],['dock glass','dock','settings']]){
+    const result=searchBuiltins(query).find(item=>item.view===view&&item.tab===tab);
+    assert.ok(result,query);
+    assert.ok(search({...state,query}).includes(`data-setting-result="${settingIndex.indexOf(result)}"`));
+  }
+  assert.equal(searchBuiltins('Weather')[0].id,'weather');
+  assert.equal(searchBuiltins('灵动岛颜色')[0].selector,'#island-tint-label');
+  assert.match(catalog(state,false),/data-view="labs"/);
+  assert.equal(reduce(state,{type:'navigate',view:'labs'}).view,'labs');
+  const html=labs(state);
+  for(const id of ['radial','minimize','notes']){
+    assert.ok(html.includes(`data-open="${id}"`));
+    assert.equal(state[id].enabled,false);
+  }
+});
 test('island appears immediately after Dock in the styles catalog and search',()=>{
   const state=initialState();const index=modules.findIndex(item=>item.id==='dock');
   assert.equal(modules[index+1].id,'dynamicIsland');
@@ -70,7 +172,7 @@ test('playback popup preference defaults on and requires a boolean native comman
   assert.equal(state.dynamicIsland.autoPopupEnabled,false);
   assert.equal(state.dynamicIslandStatus,'saved');
 });
-test('island shows expanded widgets and style choices without a live or compact preview',()=>{
+test('island shows expanded widgets and an initially collapsed appearance preview',()=>{
   const state={...initialState(),dynamicIslandStatus:'idle'};
   for(const language of ['zh-CN','en']){
     setLanguage(language);
@@ -109,6 +211,8 @@ test('island shows expanded widgets and style choices without a live or compact 
   assert.doesNotMatch(islandPage(active),/无活动时自动隐藏/);
   assert.doesNotMatch(islandPage(active),/id="dynamicIsland-(?:size|material)"|data-island-preference/);
   const home=islandPage(active,'home');
+  assert.match(home,/<details class="island-sample" data-island-sample>/);
+  assert.match(home,/data-sample-mode="expanded"/);
   assert.equal(compactWidgets.length,31);
   assert.equal(compactWidgets[18],null,'retired wire ID stays reserved');
   assert.doesNotMatch(home,/data-island-compact|data-island-preview|data-island-native-preview/);

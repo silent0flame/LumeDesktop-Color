@@ -3,7 +3,7 @@
 #include <cmath>
 #include <utility>
 namespace lume::dynamic_island {
-void Model::Update(Media media) {
+bool Model::Update(Media media) {
     media.title.resize(std::min<std::size_t>(media.title.size(), 512));
     media.artist.resize(std::min<std::size_t>(media.artist.size(), 512));
     if (!media.available || media.id.empty() || media.id.size()>1024 || !media.session) media = {};
@@ -16,7 +16,17 @@ void Model::Update(Media media) {
     media.energy = std::isfinite(media.energy) ? std::clamp(media.energy, 0.0f, 1.0f) : 0.0f;
     for (auto& value : media.spectrum)
         value = std::isfinite(value) ? std::clamp(value, 0.0f, 1.0f) : 0.0f;
+    // Compare the normalized values before replacing the current track. Copying
+    // the old Media just for this comparison also copied its encoded artwork.
+    const bool changed=media_.session!=media.session||media_.id!=media.id||
+        media_.playing!=media.playing||media_.available!=media.available||
+        media_.energy!=media.energy||media_.spectrum!=media.spectrum||
+        static_cast<std::uint64_t>(media_.position)!=static_cast<std::uint64_t>(media.position)||
+        media_.duration!=media.duration||media_.positionKnown!=media.positionKnown||
+        media_.lyrics!=media.lyrics||media_.title!=media.title||media_.artist!=media.artist||
+        media_.app!=media.app||media_.artwork!=media.artwork;
     media_ = std::move(media);
+    return changed;
 }
 void Model::StartFocus(std::uint64_t now) {
     deadline_ = now + 25ULL * 60 * 1000;

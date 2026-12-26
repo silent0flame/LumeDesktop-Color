@@ -89,6 +89,10 @@ PageCommand ParsePageCommand(std::wstring_view message) noexcept {
         {L"v1|dynamicIsland|leftWidget|",0,30,PageCommand::IslandLeftWidgetFirst},
         {L"v1|dynamicIsland|rightWidget|",0,30,PageCommand::IslandRightWidgetFirst},
         {L"v1|dock|screen|",0,64,PageCommand::DockScreenFirst},
+        {L"v1|dynamicIsland|tint|",0,0x1000000,PageCommand::IslandTintFirst},
+        {L"v1|dynamicIsland|tintStrength|",0,100,PageCommand::IslandTintStrengthFirst},
+        {L"v1|dynamicIsland|sampleCompact|",0,100,PageCommand::IslandSampleCompactFirst},
+        {L"v1|dynamicIsland|sampleExpanded|",0,100,PageCommand::IslandSampleExpandedFirst},
         {L"v1|dynamicIsland|screen|",0,64,PageCommand::IslandScreenFirst},
         {L"v1|dynamicIsland|hoverDelayMs|",100,1000,PageCommand::IslandHoverDelayFirst},
         {L"v1|dynamicIsland|expandedLayout|",0,dynamic_island::ExpandedLayoutMaximum,PageCommand::IslandExpandedLayoutFirst},
@@ -150,7 +154,7 @@ PageCommand ParsePageCommand(std::wstring_view message) noexcept {
     for(const auto& command:numericCommands) {
         if(message.substr(0,command.prefix.size())!=command.prefix)continue;
         const auto number=message.substr(command.prefix.size());
-        if(number.empty()||number.size()>7||(number.size()>1&&number.front()==L'0'))return PageCommand::Invalid;
+        if(number.empty()||number.size()>(command.first==PageCommand::IslandTintFirst?8:7)||(number.size()>1&&number.front()==L'0'))return PageCommand::Invalid;
         int value=0;
         for(const auto ch:number) {
             if(ch<L'0'||ch>L'9')return PageCommand::Invalid;
@@ -202,6 +206,8 @@ PageCommand ParsePageCommand(std::wstring_view message) noexcept {
         {L"v1|dynamicIsland|autoHide|false",PageCommand::IslandAutoHideOff},
         {L"v1|dynamicIsland|autoPopupEnabled|true",PageCommand::IslandAutoPopupOn},
         {L"v1|dynamicIsland|autoPopupEnabled|false",PageCommand::IslandAutoPopupOff},
+        {L"v1|dynamicIsland|copyPopupEnabled|true",PageCommand::IslandCopyPopupOn},
+        {L"v1|dynamicIsland|copyPopupEnabled|false",PageCommand::IslandCopyPopupOff},
         {L"v1|dynamicIsland|size|small",PageCommand::IslandSizeSmall},
         {L"v1|dynamicIsland|size|standard",PageCommand::IslandSizeStandard},
         {L"v1|dynamicIsland|size|large",PageCommand::IslandSizeLarge},

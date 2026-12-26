@@ -87,6 +87,7 @@ public:
     bool UpdateRemindersEnabled() const;
     bool ShowUpdateNotice(const std::string& version);
     std::optional<std::wstring> HandleTools(std::wstring_view);
+    std::optional<std::wstring> HandleAppearance(std::wstring_view);
     // The management host gates history updates on its visible, ready lifetime.
     void SetToolsVisible(bool);
     std::wstring State() const;

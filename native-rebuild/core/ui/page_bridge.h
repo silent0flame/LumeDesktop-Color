@@ -129,6 +129,8 @@ enum class PageCommand {
     IslandLeftWidgetLast=IslandLeftWidgetFirst+30,
     IslandRightWidgetFirst,
     IslandRightWidgetLast=IslandRightWidgetFirst+30,
+    IslandTintFirst,
+    IslandTintLast=IslandTintFirst+0x1000000,
     IslandScreenFirst,
     IslandScreenLast=IslandScreenFirst+64,
     IslandHoverDelayFirst,
@@ -223,6 +225,10 @@ enum class PageCommand {
     MomentsScaleFirst, MomentsScaleLast = MomentsScaleFirst + 250,
     PomodoroScaleFirst, PomodoroScaleLast = PomodoroScaleFirst + 250,
     CountdownScaleFirst, CountdownScaleLast = CountdownScaleFirst + 250,
+    IslandCopyPopupOn, IslandCopyPopupOff,
+    IslandTintStrengthFirst, IslandTintStrengthLast = IslandTintStrengthFirst + 100,
+    IslandSampleCompactFirst, IslandSampleCompactLast = IslandSampleCompactFirst + 100,
+    IslandSampleExpandedFirst, IslandSampleExpandedLast = IslandSampleExpandedFirst + 100,
 };
 
 // Only the exact, versioned page protocol is accepted; no normalization.

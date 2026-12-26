@@ -629,6 +629,7 @@ struct DesktopApplication::State {
                 Post(*notificationReply);updateNotifications.Wake();
             }
             else if(const auto toolsReply=dynamicIsland.HandleTools(message))Post(*toolsReply);
+            else if(const auto appearanceReply=dynamicIsland.HandleAppearance(message)){Post(*appearanceReply);Wake();}
             else if(const auto glassReply=glassSettings.Handle(message))Post(*glassReply);
             else if(const auto boardReply=todoBoard.Handle(message))Post(*boardReply);
             else if(const auto replies=NotesReply(message)) {
@@ -1618,13 +1619,9 @@ int RunDesktopApplication(HINSTANCE instance){
         } catch(...) {}
     }).detach();
     options.startHidden=launch.kind==lume::platform::windows::ShellLaunchKind::TrayOnly;
-    // Temporary product visibility only; saved radial and notes files remain
-    // untouched so both features can be restored for the next iteration.
-    options.radialVisible=false;
-    options.notesVisible=false;
-    // The macOS minimize animation is likewise set aside for now: no entry, not
-    // started, its preferences kept.
-    options.minimizeVisible=false;
+    // Only expose Labs when its own preferences can be resolved. Never start
+    // a previously retired module from an old installation's enabled flag.
+    options.radialVisible=options.notesVisible=options.minimizeVisible=false;
     options.initialLoginCallback=launch.callback;
     options.applicationSettings.preferencesPath=lume::platform::windows::GetApplicationSettingsPath();
     // The settings page only displays these; resolved here so the session stays
@@ -1653,7 +1650,6 @@ int RunDesktopApplication(HINSTANCE instance){
     options.todayTodoPreferencesPath=lume::platform::windows::GetTodayTodoPreferencesPath();
     options.weatherPreferencesPath=lume::platform::windows::GetWeatherPreferencesPath();
     options.organizerPreferencesPath=lume::platform::windows::GetOrganizerPreferencesPath();
-    options.radial.preferencesPath=lume::platform::windows::GetRadialPreferencesPath();
     options.dock.preferencesPath=lume::platform::windows::GetDockPreferencesPath();
     options.dynamicIslandPreferencesPath=lume::platform::windows::GetDynamicIslandPreferencesPath();
     options.desktopIconsPreferencesPath=lume::platform::windows::GetDesktopIconsPreferencesPath();
@@ -1668,13 +1664,15 @@ int RunDesktopApplication(HINSTANCE instance){
         options.wallpaperOptions.executable=(std::filesystem::path(executable).parent_path()/L"wallpaper-runtime"/L"mpv.exe").wstring();
     }
     options.taskbarPaths.allowSystemEffects=true;
-    options.minimizePreferencesPath=lume::platform::windows::GetMinimizePreferencesPath();
     const auto dataRoot=lume::platform::windows::GetUserDataRootPath();
     if(!dataRoot.empty()) {
         const auto directory=std::filesystem::u8path(dataRoot);
         options.musicDesktop.path=(directory/L"music-widget.json").u8string();
-        options.notesPath=(directory/L"notes.json").u8string();
-        options.notesWidgetPath=(directory/L"notes-widget.json").u8string();
+        options.radialVisible=options.notesVisible=options.minimizeVisible=true;
+        options.radial.preferencesPath=(directory/L"labs-radial.json").u8string();
+        options.minimizePreferencesPath=(directory/L"labs-minimize.json").u8string();
+        options.notesPath=(directory/L"labs-notes.json").u8string();
+        options.notesWidgetPath=(directory/L"labs-notes-widget.json").u8string();
         try {
             std::thread([directory]{lume::platform::windows::RemoveRetiredFoliaCache(directory);}).detach();
         } catch(const std::system_error&) {

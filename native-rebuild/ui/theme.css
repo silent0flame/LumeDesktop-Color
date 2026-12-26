@@ -919,6 +919,22 @@
 :root[data-ui-theme="light-blue"] .settings--island .island-component-workspace.is-expanded {
   color: var(--ui-text);
 }
+:root[data-ui-theme="light-blue"] .settings--island :is(.island-sample,.island-looks,.island-base-material) {
+  background:var(--ui-surface);
+  border-color:var(--ui-line);
+}
+:root[data-ui-theme="light-blue"] .settings--island :is(.island-sample,.island-looks,.island-base-material) summary,
+:root[data-ui-theme="light-blue"] .island-look__info strong { color:var(--ui-text); }
+:root[data-ui-theme="light-blue"] .island-look { border-color:var(--ui-line); }
+:root[data-ui-theme="light-blue"] .settings--island :is(.island-look__info small,.island-looks p,.island-looks__hint,
+  .island-looks summary span,.island-sample__switch span,.island-paint p,.island-base-material > p) { color:var(--ui-muted); }
+:root[data-ui-theme="light-blue"] .island-looks :is(input,button:not([data-look-action="save"],[data-look-action="apply"])),
+:root[data-ui-theme="light-blue"] .island-tints button { background:var(--ui-control); color:var(--ui-text); border-color:var(--ui-line); }
+:root[data-ui-theme="light-blue"] .island-tints button[aria-pressed="true"] { border-color:var(--beauty-accent); }
+:root[data-ui-theme="light-blue"] .island-looks button[data-look-action="remove"],
+:root[data-ui-theme="light-blue"] .island-look__confirm[data-action="remove"] button[data-look-action="confirm"] { color:#b92f37; }
+:root[data-ui-theme="light-blue"] .island-look__info small span,
+:root[data-ui-theme="light-blue"] .island-base-link { color:#075db8; }
 :root[data-ui-theme="light-blue"] .settings--island .island-appearance__segments,
 :root[data-ui-theme="light-blue"] .settings--island .island-animation__delay {
   border-color: var(--ui-line);

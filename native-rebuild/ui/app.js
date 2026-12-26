@@ -15,6 +15,7 @@ import { mountTitlebar } from "./titlebar.js";
 import {
   home,
   catalog,
+  labs,
   syncMusicDesktopControls,
   library,
   search,
@@ -30,7 +31,9 @@ import {
 import {updateClockPreview} from './clock.js';
 import {mountRadialShortcut} from './radial.js';
 import {mountDockSummonShortcut,syncDockControls} from './dock.js';
-import {islandStatus,syncIslandControls,validIslandHoverDelay,previewIslandHoverDelay} from './dynamic-island.js';
+import {islandStatus,syncIslandControls,validIslandHoverDelay,previewIslandHoverDelay,showTintStrength} from './dynamic-island.js';
+import {mountIslandAppearance,tintActive} from './island-appearance.js';
+import {mountIslandSample} from './island-preview-controller.js';
 import {createComponentSettingsController} from './component-settings.js';
 import {createComponentSettingsCommands} from './component-settings-commands.js';
 import {mountOrganizerTitleEditor} from './organizer.js';
@@ -40,6 +43,7 @@ import {mountTodoBoards} from './todo-board.js';
 import {mountIslandNotifications,syncIslandNotifications} from './island-notifications.js';
 import {mountIslandTools} from './island-tools.js';
 import {mountGlassSettings} from './glass-settings.js';
+import {mountBeautyCatalog} from './beauty-catalog.js';
 import {
   selectedWallpaper,
   selectedWallpaperEngagement,
@@ -57,7 +61,7 @@ import {
   wallpaperNotice,
   wallpaperEngagementError,
 } from "./wallpapers.js";
-import { modules, widgets, localizedItem } from "./catalog.js";
+import { modules, widgets, localizedItem, settingIndex } from "./catalog.js";
 import { isWindowDragTarget } from "./window-interaction.js";
 import {mountWallpaperImages} from "./wallpaper-images.js";
 import {createWallpaperPreloader} from './wallpaper-preloader.js';
@@ -103,6 +107,7 @@ const content = document.querySelector("#content"),
   notice = document.querySelector("#notice");
 const interactionMotion=mountInteractionMotion(app);
 const notices = createNoticeController(notice);
+const islandSample=mountIslandSample(content,bridge);
 let wallpaperPreviewLease=null,wallpaperPreviewIntent=null,wallpaperPendingRemove=null;
 let wallpaperStatsId="";
 const wallpaperPreloader=createWallpaperPreloader({onSuccess:rememberWallpaperAssetSuccess,onFailure:rememberWallpaperAssetFailure});
@@ -132,6 +137,7 @@ const visibilityCleanup=createVisibilityCleanup(
   generation=>bridge.lifecycle("cleanup",generation),
 );
 const chosenMaterial=component=>component==='music'?musicDesktopState.material||'liquid-glass':state[component]?.material;
+const beauty=mountBeautyCatalog(content,bridge,showNotice);
 const glass=mountGlassSettings(content,{send:(action,fields)=>bridge.glassSettings(action,fields),
   isLiquid:component=>chosenMaterial(component)==='liquid-glass',
   isFrosted:component=>chosenMaterial(component)==='frosted-glass',
@@ -190,6 +196,10 @@ function sendIslandNotificationCommand(command){
 }
 const unmountIslandNotifications=mountIslandNotifications(content,{getState:()=>state,send:sendIslandNotificationCommand});
 const islandTools=mountIslandTools(content,{send:({version,scope,action,...fields})=>bridge.islandTools(action,fields)});
+mountIslandAppearance(content,()=>state,(action,fields)=>{
+  const sent=bridge.islandAppearance(action,fields);
+  dispatch({type:sent?'request':'unavailable',scope:'dynamicIsland',key:'appearance'});
+});
 const unmountExpandedWidgets=mountExpandedWidgetPicker(content,{
   getState:()=>state,
   onChange:code=>request('dynamicIsland','expandedLayout',code),
@@ -249,6 +259,25 @@ function showApplicationSettings(section = "general") {
   if (state.view === "applicationSettings") applicationSettings.show(applicationSettingsSection);
   else dispatch({ type: "navigate", view: "applicationSettings" });
 }
+function openSetting(index){
+  const entry=settingIndex[index];
+  if(!entry)return;
+  if(entry.view==='applicationSettings')showApplicationSettings(entry.tab);
+  else{
+    tab=entry.tab||'settings';
+    dispatch({type:'navigate',view:entry.view});
+    if(tab==='notifications')sendIslandNotificationCommand({version:1,scope:'island-notifications',action:'snapshot'});
+  }
+  const target=content.querySelector(entry.selector);
+  if(!target)return;
+  const row=target.closest('.setting-row,.application-settings__field,.island-appearance__row')||target;
+  if(target.matches('summary'))target.parentElement.open=true;
+  row.scrollIntoView({block:'center'});
+  if(!target.matches('button,input,select,summary'))target.tabIndex=-1;
+  target.focus({preventScroll:true});
+  row.classList.add('setting-arrival');
+  setTimeout(()=>row.classList.remove('setting-arrival'),2000);
+}
 function openMusicDesktopSettings() {
   tab='settings';
   if(state.view==='musicDesktop')render();
@@ -271,6 +300,7 @@ function dispatch(event) {
   if((event.type==='host'&&event.message.type==='dynamicIsland-state') ||
      (['request','unavailable'].includes(event.type)&&event.scope==='dynamicIsland')) {
     syncIslandControls(content,state);
+    if(event.type==='host')islandSample.sync(state);
     if(['error','unavailable','recovered'].includes(state.dynamicIslandStatus) &&
       !content.querySelector('[data-settings-scope="dynamicIsland"]'))showNotice(islandStatus(state));
     return;
@@ -384,6 +414,9 @@ function render() {
     case "desktopBeauty":
       content.innerHTML = catalog(state, false);
       break;
+    case "labs":
+      content.innerHTML = labs(state);
+      break;
     case "widgets":
       content.innerHTML = catalog({...state,musicDesktop:musicDesktopState}, true);
       break;
@@ -413,6 +446,7 @@ function render() {
     }
   }
   wallpaperScroll.restore(content,state);
+  if(state.view==='desktopBeauty')beauty.sync();
   componentSettings.syncScopes(['radial','dock','dynamicIsland',...(state.view==='weather'?['weather']:[])],state);
   glass.sync();
   unmountChoice.refresh();
@@ -444,6 +478,7 @@ function preloadWallpaperAssets() {
   wallpaperPreloader.warm([...wallpaperPreloadTargets(state),...wallpaperHomePreloadTargets(state)]);
 }
 function updateVisibility() {
+  islandSample.sync(state);
   islandTools.setVisible(state.view==='dynamicIsland'&&tab==='tools'&&state.visible&&!document.hidden);
   const visible = document.visibilityState === "visible" && state.visible;
   unmountWallpaperImages.setVisible(visible);
@@ -654,6 +689,15 @@ content.addEventListener("click", (event) => {
   const button = event.target.closest("button");
   if (!button || button.disabled || button.getAttribute('aria-disabled')==='true') return;
   notices.dismiss();
+  if(button.dataset.settingResult!==undefined){
+    openSetting(Number(button.dataset.settingResult));
+    return;
+  }
+  if(button.hasAttribute('data-base-link')){
+    const base=content.querySelector('.island-base-material');
+    if(base&&!base.hidden){base.open=true;base.querySelector('summary').focus();base.scrollIntoView({block:'nearest'});}
+    return;
+  }
   if (button.dataset.wallpaperSelectTrigger) {
     const selectRoot=button.closest("[data-wallpaper-select]");
     const menu=selectRoot?.querySelector(".wallpaper-select-menu");
@@ -681,6 +725,14 @@ content.addEventListener("click", (event) => {
   } else if (button.dataset.wallpaperId && button.dataset.wallpaperSource) {
     state=reduce(state,{type:"wallpaper-select",source:button.dataset.wallpaperSource,id:button.dataset.wallpaperId});
     dispatch({type:"navigate",view:"wallpaperDetail"});
+  } else if(button.dataset.beautyTab||button.dataset.view==='desktopBeauty'&&['desktopBeauty','widgets','labs'].includes(state.view)){
+    const next=button.dataset.beautyTab||'desktopBeauty';
+    if(next===state.view)return;
+    if(state.view!=='desktopBeauty'&&state.history.at(-1)==='desktopBeauty'){
+      state=reduce(state,{type:'back'});
+      if(next==='desktopBeauty'){render();return;}
+    }
+    dispatch({type:'navigate',view:next});
   } else if (button.dataset.view) {
     tab = button.dataset.view === "todayTodo" ? "todo" : button.dataset.view === "dock" ? "dock" : "settings";
     dispatch({ type: "navigate", view: button.dataset.view });
@@ -733,6 +785,9 @@ content.addEventListener("click", (event) => {
   } else if(button.dataset.islandCountdownStyle){
     const style=button.dataset.islandCountdownStyle;
     if(['standard','violet'].includes(style)&&style!==(state.dynamicIsland.countdownStyle??'standard'))request('dynamicIsland','countdownStyle',style);
+  } else if (button.dataset.islandTint!==undefined) {
+    const tint=Number(button.dataset.islandTint);
+    if(tint!==(state.dynamicIsland.tint??0))request('dynamicIsland','tint',tint);
   } else if (button.dataset.islandPreference) {
     const key=button.dataset.islandPreference;
     if(['material','size','animationSpeed','bounce'].includes(key)&&state.dynamicIsland[key]!==button.dataset.value)request('dynamicIsland',key,button.dataset.value);
@@ -804,6 +859,14 @@ document.addEventListener("keydown",event=>{
   }
 });
 content.addEventListener("input", (event) => {
+  if(event.target.id==='island-tint-strength'){
+    const slider=event.target;
+    if(slider.disabled||slider.getAttribute('aria-disabled')==='true'){syncIslandControls(content,state);return;}
+    slider.dataset.dragging='true';
+    showTintStrength(slider,slider.valueAsNumber);
+    islandSample.refresh();
+    return;
+  }
   if(event.target.matches('[data-island-hover-delay]')){
     if(event.target.disabled||event.target.getAttribute('aria-disabled')==='true')syncIslandControls(content,state);
     else previewIslandHoverDelay(event.target,event.target.valueAsNumber);
@@ -822,6 +885,20 @@ content.addEventListener("submit", (event) => {
   else if (query) dispatch({ type: "navigate", view: "search", query });
 });
 content.addEventListener("change", (event) => {
+  if(event.target.id==='island-tint-strength'){
+    const slider=event.target,value=slider.valueAsNumber;
+    delete slider.dataset.dragging;
+    if(!slider.disabled&&slider.getAttribute('aria-disabled')!=='true'&&tintActive(state.dynamicIsland)&&value!==state.dynamicIsland.tintStrength){
+      slider.dataset.submitted=String(value);
+      request('dynamicIsland','tintStrength',value);
+    }else syncIslandControls(content,state);
+    return;
+  }
+  if(event.target.matches('[data-island-custom-tint]')){
+    const tint=parseInt(event.target.value.slice(1),16)+1;
+    if(!event.target.disabled&&tint!==state.dynamicIsland.tint)request('dynamicIsland','tint',tint);
+    return;
+  }
   if(event.target.id==='dock-edge'){
     const edge=event.target.value;
     if(event.target.disabled||!['top','bottom','left','right'].includes(edge)){syncDockControls(content,state);return;}
@@ -866,13 +943,14 @@ content.addEventListener(
 document.addEventListener("visibilitychange", updateVisibility);
 window.addEventListener("focus", dailyUpdateReminder.tryShow);
 const unsubscribe = bridge.subscribe((message) => {
+  beauty.receive(message);
   interactionMotion.capture();
   if(message.type==='island-tools-state') {
     state={...state,islandTools:message,islandToolsStatus:message.error?'error':'ready'};
     islandTools.receive(message);return;
   }
-  if(message.type==='glass-settings-state'){glass.receive(message);return;}
-  if(message.type==='dynamicIsland-preview')return;
+  if(message.type==='glass-settings-state'){glass.receive(message);islandSample.refresh();return;}
+  if(message.type==='dynamicIsland-preview'){islandSample.receive(message);return;}
   if(message.type==='todo-board-state'){todoBoards.receive(message);return;}
   if (DIAGNOSTICS_ENABLED) {
   const previousEvents=new Set(diagnosticsRecorder.list().map(event=>
@@ -992,7 +1070,7 @@ const unsubscribe = bridge.subscribe((message) => {
   } else dispatch({ type: "host", message });
 });
 window.addEventListener("beforeunload", () => {
-  islandTools.dispose();glass.dispose();
+  islandSample.dispose();islandTools.dispose();glass.dispose();
   clearTimeout(islandNotificationTimeout);unmountIslandNotifications();
   interactionMotion.dispose();
   wallpaperPreloader.dispose();rememberedHomeView=null;

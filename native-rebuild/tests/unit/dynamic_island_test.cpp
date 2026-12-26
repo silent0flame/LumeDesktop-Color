@@ -1,5 +1,6 @@
 #include "apps/shell/dynamic_island_session.h"
 #include "platform/windows/dynamic_island/island_window.h"
+#include "platform/windows/dynamic_island/external_media_playback_intent.h"
 #include "platform/windows/widget_ui/window_layer_policy.h"
 #include "platform/windows/dynamic_island/island_preview.h"
 #include "platform/windows/dynamic_island/notification_icon.h"
@@ -14,6 +15,7 @@
 #include <gdiplus.h>
 #include <algorithm>
 #include <cmath>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -101,6 +103,409 @@ void SaveFrame(const platform::windows::WidgetBitmap& frame,const wchar_t* name)
                          reinterpret_cast<BYTE*>(const_cast<std::uint32_t*>(frame.pixels.data())));
     const CLSID png={0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0x00,0x00,0xf8,0x1e,0xf3,0x2e}};
     Check(image.Save((root/name).c_str(),&png)==Gdiplus::Ok,"save actual native foreground");
+}
+constexpr auto GreenArtwork="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAAEnQAABJ0Ad5mH3gAAAAiSURBVChThcihEQAACAAh919aOx88GjP7SCihhBJKKKEEDoMXf4GjQpJVAAAAAElFTkSuQmCC";
+// Opt-in, same-thread microbenchmarks on an isolated desktop. Compare medians
+// on the same machine, without timing assertions on shared build hosts.
+template<class Fn> void MeasureIsland(const char* label,int count,Fn run){
+    using Clock=std::chrono::steady_clock;
+    for(int i=0;i<4;++i)run(i);
+    double samples[5]{};
+    for(auto& sample:samples){
+        const auto start=Clock::now();
+        for(int i=0;i<count;++i)run(i);
+        sample=std::chrono::duration<double,std::micro>(Clock::now()-start).count()/count;
+    }
+    std::sort(std::begin(samples),std::end(samples));
+    std::cout<<label<<" us/op "<<samples[2]<<"\n";
+}
+void IslandBenchmark(){
+    using namespace platform::windows;
+    Check(SUCCEEDED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED)),"initialize benchmark COM");
+    const auto instance=GetModuleHandleW(nullptr);
+    {
+        IslandWindow window(instance,{});
+        widget::Preferences prefs;prefs.enabled=true;
+        IslandDisplay display;display.autoHide=false;display.hideFullscreen=false;
+        display.paint.mode=IslandTintMode::Gradient;
+        Check(window.Start(prefs,display),"start benchmark island");
+        window.Settle();
+        const auto hwnd=window.Handle();
+        MeasureIsland("idle-tick",40,[&](int){SendMessageW(hwnd,WM_TIMER,1,0);});
+        IslandPresentation view;
+        view.media.available=true;view.media.session=1;view.media.id="sample";
+        view.media.title=L"Test";view.media.playing=true;view.media.artwork=GreenArtwork;
+        window.Update(view);window.Settle();
+        const auto frame=window.Frame();
+        std::cout<<"compact-buffer "<<frame.width<<"x"<<frame.height<<"\n";
+        const auto update=[&](int i){view.media.spectrum[0]=(i%16)/16.f;window.Update(view);};
+        MeasureIsland("compact-update",90,update);
+        window.Expand(true);window.Settle();
+        MeasureIsland("expanded-update",35,update);
+        window.Stop();
+        MeasureIsland("compact-preview",100,[&](int i){
+            display.tintStrength=i%101;
+            Check(!window.Preview(display,false).pixels.pixels.empty(),"preview frame rendered");
+        });
+        window.ReleasePreview();
+    }
+    {
+        Files files;
+        shell::DynamicIslandSessionOptions options;options.preferencesPath="bench.json";
+        wchar_t executable[32768]{};GetModuleFileNameW(nullptr,executable,32768);
+        const auto path=std::filesystem::path(executable).parent_path()/L"ui/assets/island-preview/forest.jpg";
+        options.previewWallpaper=[&]{return path.wstring();};
+        {
+            IslandWindow window(instance,{});
+            IslandDisplay display;display.material=IslandMaterial::Liquid;
+            display.paint.mode=IslandTintMode::Gradient;
+            IslandPreviewRenderer renderer;
+            MeasureIsland("glass-preview",10,[&](int i){
+                display.tintStrength=i*10;
+                const auto sample=window.Preview(display,true);
+                Check(!renderer.Render(sample,display,path.wstring()).pixels.empty(),"glass preview rendered");
+            });
+        }
+        shell::DynamicIslandSession session(instance,options,&files);
+        dynamic_island::Media media;media.available=true;media.session=7;media.id="steady";
+        media.artwork.assign(512*1024,'a');
+        MeasureIsland("unchanged-media-512KiB",120,[&](int){session.Update(media);});
+        MeasureIsland("slider-with-jpeg",12,[&](int i){
+            const auto reply=session.HandlePage(static_cast<PageCommand>(static_cast<int>(PageCommand::IslandSampleExpandedFirst)+i));
+            Check(reply&&reply->size()>10000,"JPEG preview reply");
+        });
+        session.ReleasePreview();
+    }
+    CoUninitialize();
+}
+void CheckIslandPreviewCache(const std::wstring& wallpaper){
+    using namespace platform::windows;
+    IslandPreviewRenderer renderer;
+    IslandWindow window(GetModuleHandleW(nullptr),{});
+    IslandDisplay choice;choice.material=IslandMaterial::Liquid;
+    choice.paint.mode=IslandTintMode::Gradient;
+    const auto check=[&](bool expanded,const std::wstring& background){
+        const auto fg=window.Preview(choice,expanded);
+        const auto actual=renderer.Render(fg,choice,background);
+        IslandPreviewRenderer fresh;
+        const auto reference=fresh.Render(fg,choice,background);
+        Check(!actual.pixels.empty()&&actual.pixels==reference.pixels,"reused preview matches a fresh render pixel for pixel");
+        return actual;
+    };
+    const auto before=check(false,wallpaper);
+    choice.tintStrength=83;
+    const auto recolored=check(false,wallpaper);
+    Check(before.pixels!=recolored.pixels,"cached glass never caches the foreground tint");
+    choice.material=IslandMaterial::Frosted;
+    check(false,wallpaper);
+    choice.shape=IslandShape::Standard;
+    check(true,wallpaper);
+    check(true,L"");
+    check(true,wallpaper);
+    Check(!window.PerformanceReading(),"appearance-only previews do not acquire system metrics");
+}
+void ExternalPlaybackScenario() {
+    using namespace platform::windows;
+    using Intent = ExternalMediaPlaybackIntent;
+    using Command = Intent::Command;
+    struct Result {
+        bool accepted;
+        bool get() const { return accepted; }
+    };
+    struct Player {
+        bool& playing;
+        bool acceptsToggle;
+        Result TryTogglePlayPauseAsync() const {
+            if (acceptsToggle) playing=!playing;
+            return {acceptsToggle};
+        }
+        Result TryPlayAsync() const { playing=true;return {true}; }
+        Result TryPauseAsync() const { playing=false;return {true}; }
+    };
+    const ExternalMediaTarget target{7,"external-track"};
+    const ExternalMediaTarget other{8,"another-track"};
+    Intent intent;
+    Check(!intent.Set(target,other,false,0),"reject stale UI target");
+    const auto pause = *intent.Set(target,target,false,1);
+    Check(intent.Queued() && !intent.Project(target,true,1),"pause projects immediately");
+    Check(intent.Observe(pause,target,true,true,true,2)==Command::Toggle,"use the player's toggle when advertised");
+    intent.Complete(pause,Command::Toggle,true,3);
+    const auto resume = *intent.Set(target,target,true,4);
+    Check(intent.Observe(pause,target,false,true,true,5)==Command::None && intent.Queued(),
+        "late poll cannot acknowledge a newer click");
+    Check(intent.Observe(resume,target,true,true,true,6)==Command::None && intent.Pending(),
+        "a rapid reversal waits for the previous pause");
+    Check(intent.Observe(resume,target,false,true,true,105)==Command::Toggle,"resume after late pause");
+    intent.Complete(resume,Command::Toggle,true,106);
+    Check(intent.Observe(resume,target,true,true,true,205)==Command::None && !intent.Pending(),
+        "confirmed resume clears the projection");
+    const auto stale = *intent.Set(target,target,false,220);
+    Check(intent.Observe(stale,other,true,true,true,221)==Command::None && !intent.Pending(),
+        "changing player or track before dispatch cancels playback control");
+    for(bool playing : {true,false}) {
+        const auto explicitCommand = playing ? Command::Play : Command::Pause;
+        bool reported=!playing;
+        const Player directPlayer{reported,false};
+        Check(!Intent::Send(directPlayer,Command::Toggle) && reported!=playing,"toggle refusal is observed");
+        Check(Intent::Send(directPlayer,explicitCommand) && reported==playing,"fallback reaches the intended state");
+        const auto direct = *intent.Set(target,target,playing,500);
+        Check(intent.Observe(direct,target,!playing,false,true,501)==explicitCommand,"explicit-only transport");
+        intent.Complete(direct,explicitCommand,false,502);
+        Check(!intent.Pending() && intent.Project(target,!playing,502)==!playing,"failed explicit request rolls back");
+        for(bool accepted : {true,false}) {
+            const auto request = *intent.Set(target,target,playing,1000);
+            Check(intent.Observe(request,target,!playing,true,true,1001)==Command::Toggle,"single toggle");
+            intent.Complete(request,Command::Toggle,accepted,1002);
+            if(accepted)Check(intent.Observe(request,target,!playing,true,true,1200)==Command::None,
+                "allow time for confirmation");
+            Check(intent.Observe(request,target,!playing,true,true,accepted?1800:1100)==explicitCommand,
+                "use explicit action after rejected or ignored toggle");
+            intent.Complete(request,explicitCommand,true,1801);
+            Check(intent.Observe(request,target,!playing,true,true,2000)==Command::None,"no repeat toggle");
+            Check(intent.Observe(request,target,!playing,true,true,3600)==Command::None && !intent.Pending(),
+                "timeout restores the actual state");
+        }
+    }
+    Check(SUCCEEDED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED)),"initialize external playback fixture");
+    {
+        Files files;
+        shell::DynamicIslandSessionOptions options;
+        options.preferencesPath="island-external.json";
+        dynamic_island::Media player{target.session,target.id,{},L"Fixture",L"Player",true,true,15,180};
+        player.app="cloudmusic.exe";
+        const auto snapshot=[&]{
+            auto view=player;
+            view.playing=intent.Project(target,player.playing,GetTickCount64());
+            return view;
+        };
+        options.externalMedia=snapshot;
+        unsigned clicks=0;
+        options.externalRequestPlaying=[&](const auto& media,bool playing) {
+            ++clicks;
+            Check(playing!=player.playing && intent.Set(ExternalMediaTargetOf(media.session,media.id),
+                target,playing,GetTickCount64()).has_value(),"island requests the opposite playback state on this track");
+            return snapshot();
+        };
+        shell::DynamicIslandSession island(GetModuleHandleW(nullptr),options,&files);
+        Check(island.Restore() && island.HandlePage(PageCommand::IslandEnable) && island.Running(),"enable island");
+        island.UpdateExternal(snapshot());
+        Pump(900);
+        Click(island.Handle(),100,15);
+        Pump(900);
+        Check(State(island)["expanded"]==true,"open real island music controls");
+        for(unsigned n=1;n<=6;++n) {
+            Click(island.Handle(),186,140);
+            Check(clicks==n && intent.Queued(),"every real button press sends a request");
+            const auto req=*intent.Pending();
+            const auto action=intent.Observe(req,target,player.playing,true,true,GetTickCount64());
+            Check(action==Command::Toggle,"send exactly one Windows toggle");
+            intent.Complete(req,action,Intent::Send(Player{player.playing,true},action),GetTickCount64());
+            Check(intent.Observe(req,target,player.playing,true,true,GetTickCount64())==Command::None &&
+                !intent.Pending() && player.playing==(n%2==0),"player alternates pause and resume");
+            island.UpdateExternal(snapshot());
+            Pump(60);
+        }
+    }
+    CoUninitialize();
+    std::cout<<"PASS external music play/pause, repeat clicks, delayed confirmations and fallback\n";
+}
+void AppearanceScenario(bool exportSample=false) {
+    using platform::windows::IslandDisplay;
+    Check(SUCCEEDED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED)),"initialize appearance fixture COM");
+    Files files;
+    shell::DynamicIslandSessionOptions options;
+    options.preferencesPath="appearance.json";
+    wchar_t executable[32768]{};
+    GetModuleFileNameW(nullptr,executable,32768);
+    const auto root=std::filesystem::path(executable).parent_path();
+    options.previewWallpaper=[&]{return (root/L"ui/assets/island-preview/forest.jpg").wstring();};
+    CheckIslandPreviewCache(options.previewWallpaper());
+    {
+        dynamic_island::Model model;
+        dynamic_island::Media m;m.available=true;m.session=1;m.id="same-track";m.duration=120;
+        Check(model.Update(m),"first media update repaints");
+        m.position=.75;
+        Check(!model.Update(m)&&model.Playback().position==.75,"retain sub-second progress without repainting");
+        m.position=1.25;Check(model.Update(m),"elapsed second repaints");
+        m.artwork=GreenArtwork;Check(model.Update(m)&&!model.Update(m),"only changed artwork repaints");
+        m.spectrum[0]=1.1f;Check(model.Update(m)&&!model.Update(m),"compare normalized spectrum");
+    }
+    auto& file=files.values["appearance-display.json"];
+    IslandDisplay a,b;
+    b.tint=1;Check(a!=b,"black tint is different from an unmodified material");
+    b=a;b.tintStrength=0;Check(a!=b,"explicit zero strength is preserved");
+    using platform::windows::IslandTintMode;
+    b=a;b.paint.mode=IslandTintMode::Cover;Check(a!=b,"cover mode participates in display comparison");
+    {
+        platform::windows::IslandWindow window(GetModuleHandleW(nullptr),{});
+        IslandDisplay d;d.tintStrength=100;
+        d.paint.mode=IslandTintMode::Gradient;d.paint.from=0xff0000;d.paint.to=0x0000ff;
+        const auto horizontal=window.Preview(d,false).pixels;
+        Check(horizontal.width>50&&horizontal.height>15,"nonempty native gradient");
+        const auto at=[](const auto& frame,unsigned percent){
+            return frame.pixels[(frame.height/2)*frame.width+frame.width*percent/100]&0xffffff;
+        };
+        Check(at(horizontal,40)>at(horizontal,60),"red to blue changes left to right");
+        for(int direction=1;direction<=3;++direction){
+            d.paint.direction=direction;
+            Check(window.Preview(d,false).pixels.pixels!=horizontal.pixels,"each direction updates native pixels");
+        }
+        d.paint.mode=IslandTintMode::Cover;d.tint=0xff0001;
+        const auto artwork=window.Preview(d,false);
+        const auto tone=at(artwork.pixels,50);
+        Check(tone!=0&&tone!=0xff0000&&artwork.accent!=0x30d158,"sample cover overrides the solid fallback");
+        d.tintStrength=0;
+        const auto clear=window.Preview(d,false).pixels;
+        d.paint.mode=IslandTintMode::Gradient;
+        Check(at(clear,50)==at(window.Preview(d,false).pixels,50)&&at(clear,50)!=tone,"zero strength removes both paints");
+        window.ReleasePreview();
+        widget::Preferences prefs;prefs.enabled=true;
+        d.autoHide=false;d.hideFullscreen=false;
+        d.paint.mode=IslandTintMode::Cover;d.tintStrength=100;
+        Check(window.Start(prefs,d),"start cover mode on isolated desktop");
+        platform::windows::IslandPresentation view;
+        view.media.available=true;view.media.id="test";view.media.title=L"Sample";view.media.playing=true;
+        const auto colorCount=[&](const char* data,std::uint32_t color){
+            view.media.artwork=data;window.Update(view);window.Settle();
+            const auto frame=window.Frame();
+            return std::count(frame.pixels.begin(),frame.pixels.end(),color);
+        };
+        Check(colorCount("",0xffff0000)>200,"empty cover uses selected red tint");
+        RECT compact{};GetClientRect(window.Handle(),&compact);
+        const auto capacity=window.Frame();
+        Check(capacity.width>=static_cast<unsigned>(compact.right)&&capacity.height>=static_cast<unsigned>(compact.bottom)&&
+              capacity.pixels.size()<static_cast<std::size_t>(compact.right)*compact.bottom*2,
+              "settled capsule buffer covers its surface without expanded-panel padding");
+        Check(colorCount(GreenArtwork,0xff008000)>200,"late green cover updates background on same track");
+        Check(colorCount("invalid",0xffff0000)>200,"bad cover clears last color and restores red tint");
+        window.Stop();
+    }
+    b=a;b.copyPopupEnabled=false;Check(a!=b,"clipboard popup participates in display comparison");
+    for(const auto* invalid:{R"({"version":"1","tint":1})",R"({"version":null})","{bad","[]"}){
+        file=invalid;
+        shell::DynamicIslandSession session(GetModuleHandleW(nullptr),options,&files);
+        Check(State(session)["tint"]==0&&file==invalid,"bad file uses defaults without overwriting the original");
+    }
+    file=R"({"version":1,"material":false,"size":[],"tint":255,"tintStrength":101,"autoPopupEnabled":false})";
+    {
+        shell::DynamicIslandSession session(GetModuleHandleW(nullptr),options,&files);
+        auto state=State(session);
+        Check(state["size"]=="standard"&&state["material"]=="none"&&state["tint"]==255&&
+            state["tintStrength"]==44&&!state["autoPopupEnabled"].get<bool>()&&!state["copyPopupEnabled"].get<bool>(),
+            "bad fields are isolated and legacy popup-off applies to both triggers");
+        session.HandlePage(PageCommand::IslandMaterialLiquid);
+        Check(State(session)["tintStrength"]==32,"legacy tint follows selected material");
+        session.HandlePage(PageCommand::IslandMaterialNone);
+        session.HandlePage(PageCommand::IslandCopyPopupOn);
+        session.HandlePage(PageCommand::IslandTintStrengthLast);
+        session.HandlePage(PageCommand::IslandTintLast);
+        const auto saved=file;
+        const auto zero=nlohmann::json::parse(*session.HandlePage(PageCommand::IslandSampleCompactFirst));
+        const auto full=nlohmann::json::parse(*session.HandlePage(PageCommand::IslandSampleCompactLast));
+        Check(zero["readings"].size()==30&&full["readings"].empty(),"only the first preview captures picker readings");
+        Check(zero["error"]==""&&full["error"]==""&&zero["image"]!=full["image"]&&
+            file==saved&&State(session)["tintStrength"]==100,"native strength preview changes pixels without saving");
+        session.HandlePage(PageCommand::IslandPreviewStop);
+        const auto reopened=nlohmann::json::parse(*session.HandlePage(PageCommand::IslandPreviewCompact));
+        Check(reopened["readings"].size()==30,"opening a new preview refreshes picker readings");
+        session.HandlePage(PageCommand::IslandPreviewStop);
+        files.fail=true;
+        session.HandlePage(PageCommand::IslandCopyPopupOff);
+        Check(State(session)["error"]=="save"&&State(session)["copyPopupEnabled"]==true,"rejected copy toggle stays enabled");
+        session.HandlePage(PageCommand::IslandTintStrengthFirst);
+        Check(State(session)["tintStrength"]==100&&file==saved,"failed tint write rolls back");
+        files.fail=false;
+    }
+    {
+        shell::DynamicIslandSession session(GetModuleHandleW(nullptr),options,&files);
+        const auto restored=State(session);
+        Check(restored["copyPopupEnabled"]==true&&restored["autoPopupEnabled"]==false&&
+            restored["tintStrength"]==100&&restored["tint"]==0x1000000,"independent settings survive restart");
+        session.HandlePage(PageCommand::IslandCopyPopupOff);
+        session.HandlePage(PageCommand::IslandAutoPopupOn);
+        session.HandlePage(PageCommand::IslandResetAppearance);
+        const auto reset=State(session);
+        Check(reset["tintStrength"]==44&&reset["tint"]==0&&reset["copyPopupEnabled"]==false&&
+            reset["autoPopupEnabled"]==true,"appearance reset preserves behavior");
+    }
+    const auto gradient=LR"({"version":1,"scope":"island-appearance","action":"paint","paint":{"mode":"gradient","from":5279487,"to":11043583,"direction":0}})";
+    const auto cover=LR"({"version":1,"scope":"island-appearance","action":"paint","paint":{"mode":"cover","from":5279487,"to":11043583,"direction":0}})";
+    const auto save=LR"({"version":1,"scope":"island-appearance","action":"save","name":"蓝紫"})";
+    const auto remove=LR"({"version":1,"scope":"island-appearance","action":"remove","name":"蓝紫"})";
+    {
+        shell::DynamicIslandSession session(GetModuleHandleW(nullptr),options,&files);
+        Check(!session.HandleAppearance(LR"({"scope":"other"})"),"unrelated scope ignored");
+        const auto before=file;
+        for(const auto* invalid:{
+            LR"({"version":1,"scope":"island-appearance","action":"paint","paint":{"mode":"gradient","from":16777216,"to":0,"direction":0}})",
+            LR"({"version":1,"scope":"island-appearance","action":"paint","paint":{"mode":"gradient","from":0,"to":0,"direction":4}})",
+            LR"({"version":1,"scope":"island-appearance","action":"paint","paint":{"mode":"other","from":0,"to":0,"direction":0}})",
+            LR"({"version":1,"scope":"island-appearance","action":"save","name":" "})",
+            LR"({"version":1,"scope":"island-appearance","action":"save","name":"a","extra":0})",remove}){
+            Check(nlohmann::json::parse(*session.HandleAppearance(invalid))["error"]=="appearance"&&before==file,
+                "invalid command leaves the file unchanged");
+        }
+        session.HandlePage(PageCommand::IslandSizeLarge);
+        session.HandlePage(PageCommand::IslandShapeStandard);
+        session.HandlePage(PageCommand::IslandMaterialLiquid);
+        session.HandlePage(PageCommand::IslandTintLast);
+        session.HandlePage(PageCommand::IslandTintStrengthLast);
+        session.HandleAppearance(gradient);
+        Check(nlohmann::json::parse(*session.HandleAppearance(save))["saved"]==true,"save current look");
+        const auto saved=file;
+        Check(nlohmann::json::parse(*session.HandleAppearance(save))["saved"]==false&&saved==file,"no silent overwrite");
+        files.fail=true;
+        session.HandleAppearance(remove);
+        Check(State(session)["looks"].size()==1&&file==saved,"failed delete preserves look");
+        session.HandleAppearance(cover);
+        Check(State(session)["paint"]["mode"]=="gradient"&&file==saved,"failed paint change rolls back");
+        files.fail=false;
+    }
+    {
+        shell::DynamicIslandSession session(GetModuleHandleW(nullptr),options,&files);
+        Check(State(session)["paint"]["mode"]=="gradient"&&State(session)["looks"].size()==1,"paint and look survive restart");
+        session.HandlePage(PageCommand::IslandResetAppearance);
+        Check(State(session)["paint"]["mode"]=="solid"&&State(session)["looks"].size()==1,"reset keeps saved looks");
+        session.HandlePage(PageCommand::IslandShapeCapsule);
+        session.HandlePage(PageCommand::IslandCopyPopupOn);
+        session.HandleAppearance(LR"({"version":1,"scope":"island-appearance","action":"apply","name":"蓝紫"})");
+        const auto applied=State(session);
+        Check(applied["paint"]["mode"]=="gradient"&&applied["tintStrength"]==100&&applied["tint"]==0x1000000&&
+            applied["shape"]=="standard"&&applied["material"]=="liquid-glass"&&applied["size"]=="large"&&
+            applied["copyPopupEnabled"]==true,"apply appearance fields only");
+        session.HandleAppearance(cover);
+        session.HandleAppearance(LR"({"version":1,"scope":"island-appearance","action":"replace","name":"蓝紫"})");
+        Check(State(session)["looks"][0]["paint"]["mode"]=="cover","replace existing look");
+        session.HandleAppearance(remove);
+        Check(State(session)["looks"].empty(),"delete saved look");
+        for(int i=0;i<9;++i){
+            const auto reply=session.HandleAppearance(LR"({"version":1,"scope":"island-appearance","action":"save","name":")"+std::to_wstring(i)+L"\"}");
+            Check(nlohmann::json::parse(*reply)["saved"]==(i<8),"limit saved looks");
+        }
+        session.HandlePage(PageCommand::IslandResetAppearance);
+        session.HandlePage(PageCommand::IslandShapeCapsule);
+        if(exportSample){
+            session.HandleAppearance(gradient);
+            session.HandlePage(ui::ParsePageCommand(L"v1|dynamicIsland|tint|5279488"));
+            session.HandlePage(ui::ParsePageCommand(L"v1|dynamicIsland|tintStrength|61"));
+            const auto frame=nlohmann::json::parse(*session.HandlePage(PageCommand::IslandPreviewExpanded));
+            Check(frame["error"]==""&&frame["mode"]=="expanded","expanded sample renders");
+            std::filesystem::create_directories(root/L"verification/dynamic-island");
+            std::ofstream output(root/L"verification/dynamic-island/appearance.json",std::ios::binary);
+            output<<frame.dump();
+            Check(output.good(),"write native browser fixture");
+        }
+    }
+    {
+        auto bad=nlohmann::json::parse(file);
+        bad["paint"]["from"]=-1;bad["looks"][0]["paint"]=false;bad["looks"][2]=bad["looks"][1];
+        file=bad.dump();
+        shell::DynamicIslandSession session(GetModuleHandleW(nullptr),options,&files);
+        Check(State(session)["paint"]["mode"]=="solid"&&State(session)["looks"].size()==6,
+            "invalid paint, duplicate and corrupted looks isolated on load");
+    }
+    CoUninitialize();
+    std::cout<<"PASS appearance, gradient, cover tint, saved looks, migration and native sample\n";
 }
 void AutoPopupScenario() {
     using namespace platform::windows;
@@ -1870,6 +2275,8 @@ void Scenario(){
         Check(State(session)["hideFullscreen"]==false&&State(session)["topmost"]==true&&
               (GetWindowLongPtrW(session.Handle(),GWL_EXSTYLE)&WS_EX_TOPMOST),"island-only layering and fullscreen choices apply to the actual native window");
         session.HandlePage(PageCommand::IslandHideFullscreenOn);
+        session.HandlePage(PageCommand::IslandTintLast);
+        Check(State(session)["tint"]==0x1000000,"white tint accepted");
         session.HandlePage(PageCommand::IslandMaterialFrosted);Check(State(session)["material"]=="frosted-glass","material persisted");
         session.HandlePage(PageCommand::IslandMaterialNone);
         session.HandlePage(PageCommand::IslandCollapse);session.HandlePage(PageCommand::IslandAutoHideOn);
@@ -1894,7 +2301,7 @@ void Scenario(){
               colors.textAlpha==190&&colors.backgroundAlpha==128&&colors.solidAlpha==80&&colors.countUp,
               "countdown custom colors and opacity survive restart");
         Check(State(restored)["topmost"]==true&&State(restored)["hideFullscreen"]==true&&State(restored)["hover"]==false&&
-              State(restored)["autoHide"]==false&&State(restored)["material"]=="none"&&State(restored)["shape"]=="standard",
+              State(restored)["tint"]==0x1000000&&State(restored)["autoHide"]==false&&State(restored)["material"]=="none"&&State(restored)["shape"]=="standard",
               "display options including unchecked auto-hide survive restart");restored.Shutdown();
         files.values["broken.json"]="bad data";options.preferencesPath="broken.json";
         shell::DynamicIslandSession broken(GetModuleHandleW(nullptr),options,&files);
@@ -1918,9 +2325,11 @@ void Scenario(){
         const auto saved=nlohmann::json::parse(legacyFiles.values["legacy-display.json"]);
         Check(!saved.contains("customization")&&saved["size"]=="small"&&saved["topmost"]==false&&saved["autoHide"]==false,
               "next explicit save retires customization and preserves ordinary settings");
+        Check(State(legacy)["tint"]==0,"legacy display has no tint");
+        legacy.HandlePage(PageCommand::IslandTintLast);
         Check(legacy.HandlePage(PageCommand::IslandResetAppearance).has_value(),"appearance reset is supported while disabled");
         const auto reset=nlohmann::json::parse(legacyFiles.values["legacy-display.json"]);
-        Check(reset["shape"]=="standard"&&reset["material"]=="none"&&reset["size"]=="standard"&&
+        Check(reset["tint"]==0&&reset["shape"]=="standard"&&reset["material"]=="none"&&reset["size"]=="standard"&&
               reset["topmost"]==false&&reset["autoHide"]==false,
               "appearance reset restores material and size without changing the shape or visibility settings");
     }
@@ -2177,7 +2586,7 @@ void Scenario(){
          Check(alpha(12,1)>200&&alpha(1,18)==0&&alpha(186,70)>200,"attached contour has top shoulder, transparent side, and solid body");SaveFrame(frame,L"shape-standard-expanded.png");}
         window.Expand(false);window.Settle();SaveFrame(window.Frame(),L"shape-standard-compact.png");
         {
-            playing.artwork="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAAEnQAABJ0Ad5mH3gAAAAiSURBVChThcihEQAACAAh919aOx88GjP7SCihhBJKKKEEDoMXf4GjQpJVAAAAAElFTkSuQmCC";
+            playing.artwork=GreenArtwork;
             display.autoHide=false;window.SetDisplay(display);
             window.Update({playing,L"",L"",0,false,false,false});window.Settle();
             const int dpi=static_cast<int>(GetDpiForWindow(window.Handle()));
@@ -2419,16 +2828,22 @@ int main(int argc,char** argv){
     const bool browserOnly=argc==2&&std::strcmp(argv[1],"--browser-overlay-only")==0;
     const bool autoPopupOnly=argc==2&&std::strcmp(argv[1],"--auto-popup-only")==0;
     const bool historyOnly=argc==2&&std::strcmp(argv[1],"--reminder-history-only")==0;
-    if(argc!=1&&!browserOnly&&!autoPopupOnly&&!historyOnly)return 2;
+    const bool appearanceOnly=argc==2&&std::strcmp(argv[1],"--appearance-only")==0;
+    const bool playbackOnly=argc==2&&std::strcmp(argv[1],"--external-playback-only")==0;
+    const bool benchmark=argc==2&&std::strcmp(argv[1],"--benchmark")==0;
+    if(argc!=1&&!browserOnly&&!autoPopupOnly&&!historyOnly&&!appearanceOnly&&!playbackOnly&&!benchmark)return 2;
     CheckRemoteMessageFeed();
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     const auto name=L"LumeIslandTest-"+std::to_wstring(GetCurrentProcessId());
     HDESK desktop=CreateDesktopW(name.c_str(),nullptr,nullptr,0,GENERIC_ALL,nullptr);Check(desktop!=nullptr,"create isolated desktop");
     std::thread runner([&]{Check(SetThreadDesktop(desktop)!=FALSE,"bind isolated desktop");
         Gdiplus::GdiplusStartupInput input;ULONG_PTR token=0;Check(Gdiplus::GdiplusStartup(&token,&input,nullptr)==Gdiplus::Ok,"PNG encoder");
-        if(browserOnly)BrowserOverlayScenario();
+        if(benchmark)IslandBenchmark();
+        else if(playbackOnly)ExternalPlaybackScenario();
+        else if(browserOnly)BrowserOverlayScenario();
         else if(historyOnly)CheckReminderHistory();
-        else {AutoPopupScenario();if(!autoPopupOnly)Scenario();}
+        else if(appearanceOnly)AppearanceScenario(true);
+        else {AutoPopupScenario();if(!autoPopupOnly){AppearanceScenario();Scenario();}}
         Gdiplus::GdiplusShutdown(token);});runner.join();
     const auto closed=CloseDesktop(desktop);
     if(!closed){

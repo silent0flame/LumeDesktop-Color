@@ -277,7 +277,7 @@ bool GlassSettingsSession::Flush() {
     return !saveFailed_;
 }
 
-std::wstring GlassSettingsSession::State() const {
+std::wstring GlassSettingsSession::State(unsigned paletteId,bool paletteSaved) const {
     Json components=Json::object();
     // Each component as the widget its settings page shows.
     for(const auto& name:glass_scope::Names) {
@@ -286,14 +286,15 @@ std::wstring GlassSettingsSession::State() const {
         EncodeAcrylic(entry,Acrylic(scope));
         components[std::string(name.key)]=std::move(entry);
     }
-    const Json state{{"version",1},{"type","glass-settings-state"},{"components",std::move(components)},
+    Json state{{"version",1},{"type","glass-settings-state"},{"components",std::move(components)},
         {"saved",!saveFailed_}};
+    if(paletteId){state["paletteId"]=paletteId;state["paletteSaved"]=paletteSaved;}
     const auto encoded=state.dump(-1,' ',true);
     return {encoded.begin(),encoded.end()};
 }
 
 std::optional<std::wstring> GlassSettingsSession::Handle(std::wstring_view raw) {
-    if(raw.size()>512||raw.find(L"glass-settings")==std::wstring_view::npos)return {};
+    if(raw.size()>6144||raw.find(L"glass-settings")==std::wstring_view::npos)return {};
     const auto message=Json::parse(raw,nullptr,false);
     if(!message.is_object()||!message.contains("scope")||message["scope"]!="glass-settings")return {};
     // From here on the message is ours: anything malformed is answered with the
@@ -305,6 +306,57 @@ std::optional<std::wstring> GlassSettingsSession::Handle(std::wstring_view raw) 
     const auto version=message.find("version");
     if(version==message.end()||!version->is_number_integer()||*version!=1)return State();
     const auto action=text("action");
+    if(action=="palette"){
+        const auto id=message.contains("paletteId")?BoundedInteger(message["paletteId"],2147483647):std::nullopt;
+        if(!id||!*id)return State();
+        const auto reject=[&]{return State(*id,false);};
+        if(message.size()!=5||!message.contains("values"))return reject();
+        const auto& entries=message["values"];
+        if(!entries.is_object()||entries.empty()||entries.size()>13)return reject();
+        // Validate the entire selection first. Publish material changes only
+        // after a single successful replace of the surface preferences file.
+        auto nextGlass=settings_;
+        auto nextAcrylic=acrylic_;
+        std::map<uint32_t,bool> changes;
+        for(const auto& item:entries.items()){
+            const auto kind=glass_scope::FromKey(item.key());
+            if(!kind||KeyOf(kind)!=item.key()||item.key()=="notes"||item.key()=="radial")return reject();
+            const auto scope=Shown(kind);
+            const auto& values=item.value();
+            if(!scope||!values.is_object()||changes.count(scope))return reject();
+            const bool acrylic=values.contains(AcrylicColor);
+            changes[scope]=acrylic;
+            if(acrylic){
+                if(values.size()!=2||!values.contains("acrylicOpacity"))return reject();
+                auto next=Acrylic(scope);
+                for(const auto& field:values.items())
+                    if(!SetAcrylicValue(next,field.key(),field.value()))return reject();
+                nextAcrylic[scope]=next;
+            }else{
+                if(values.size()!=4||!values.contains("tintAlpha"))return reject();
+                auto next=Current(scope);
+                for(const char* key:{"tintRed","tintGreen","tintBlue","tintAlpha"}){
+                    if(!values.contains(key)||!values[key].is_number())return reject();
+                    const auto number=values[key].get<double>();
+                    if(!(number>=0&&number<=(std::string_view(key)=="tintAlpha"?1.:255.))||
+                       !SetValue(next,key,values[key]))return reject();
+                }
+                nextGlass[scope]=next;
+            }
+        }
+        const bool wasDirty=dirty_,wasFailed=saveFailed_;
+        settings_.swap(nextGlass);acrylic_.swap(nextAcrylic);dirty_=true;
+        if(!Flush()){
+            settings_.swap(nextGlass);acrylic_.swap(nextAcrylic);
+            dirty_=wasDirty;saveFailed_=wasFailed;
+            return reject();
+        }
+        for(const auto& change:changes){
+            if(change.second)ApplyAcrylic(change.first);else Apply(change.first);
+        }
+        return State(*id,true);
+    }
+    if(raw.size()>512)return State();
     if(action=="reset") {
         const auto target=text("target");
         if(message.contains("target")&&target!="glass"&&target!="acrylic")return State();

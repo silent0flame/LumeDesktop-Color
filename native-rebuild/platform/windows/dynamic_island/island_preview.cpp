@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <tuple>
 
 namespace lume::platform::windows {
 using Microsoft::WRL::ComPtr;
@@ -52,6 +53,11 @@ struct IslandPreviewRenderer::Impl {
     std::wstring path;std::filesystem::file_time_type stamp{};WidgetBitmap background;
     std::shared_ptr<const AcrylicPreviewBackdrop> acrylicBackdrop;
     IslandShapeMask acrylicMask;
+    // The glass shader depends on the wallpaper and lens geometry, not the
+    // foreground tint. Retain only the last settled base while preview is open.
+    using Lens=std::tuple<IslandMaterial,unsigned,unsigned,unsigned,float,float>;
+    Lens lens{};
+    WidgetBitmap glassBase;
     bool Ready() {
         if(vertex)return true;
         auto hr=D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
@@ -79,6 +85,7 @@ struct IslandPreviewRenderer::Impl {
         std::error_code ec;const auto modified=value.empty()?std::filesystem::file_time_type{}:std::filesystem::last_write_time(value,ec);
         if(!background.pixels.empty()&&path==value&&stamp==modified)return true;
         background=Background(value);path=value;stamp=modified;
+        glassBase={};
         acrylicBackdrop.reset();
         sourceView.Reset();source.Reset();return !background.pixels.empty();
     }
@@ -114,17 +121,29 @@ IslandPreviewRenderer::IslandPreviewRenderer():impl_(std::make_unique<Impl>()){}
 IslandPreviewRenderer::~IslandPreviewRenderer()=default;
 WidgetBitmap IslandPreviewRenderer::Render(const IslandPreviewFrame& fg,const IslandDisplay& display,const std::wstring& wallpaper) {
     if(!fg.width||!fg.height||fg.width>Width||fg.height>Height||fg.pixels.pixels.size()!=std::size_t(fg.width)*fg.height||!impl_->Backdrop(wallpaper))return {};
-    auto output=impl_->background;
+    WidgetBitmap output;
     const unsigned left=(Width-fg.width)/2,top=static_cast<unsigned>(std::lround(fg.topOffset));
+    if(top>Height-fg.height)return {};
     const auto over=[](std::uint32_t src,std::uint32_t dst){
+        if(!(src>>24))return dst;
+        if((src>>24)==255)return src;
         const auto inverse=255-(src>>24);std::uint32_t p=0xff000000;
         for(unsigned shift:{0u,8u,16u})p|=std::min(255u,((src>>shift)&255)+(((dst>>shift)&255)*inverse+127)/255)<<shift;
         return p;
     };
     if(display.material==IslandMaterial::Liquid||display.material==IslandMaterial::Frosted) {
-        const auto glass=impl_->Material(fg,display,left,top);if(glass.pixels.empty())return {};
-        for(std::size_t i=0;i<output.pixels.size();++i)output.pixels[i]=over(glass.pixels[i],output.pixels[i]);
-    } else if(display.material==IslandMaterial::Acrylic) {
+        const Impl::Lens lens{display.material,fg.width,fg.height,top,fg.cornerRadius,fg.shapeMix};
+        if(impl_->lens==lens&&!impl_->glassBase.pixels.empty())output=impl_->glassBase;
+        else {
+            output=impl_->Material(fg,display,left,top);if(output.pixels.empty())return {};
+            for(std::size_t i=0;i<output.pixels.size();++i)output.pixels[i]=over(output.pixels[i],impl_->background.pixels[i]);
+            if(!fg.animating){impl_->lens=lens;impl_->glassBase=output;}
+        }
+    } else {
+        impl_->glassBase={};
+        output=impl_->background;
+    }
+    if(display.material==IslandMaterial::Acrylic) {
         if(!impl_->acrylicBackdrop)impl_->acrylicBackdrop=PrepareAcrylicPreview(impl_->background);
         if(!impl_->acrylicBackdrop)return {};
         const RECT bounds{static_cast<LONG>(left),static_cast<LONG>(top),

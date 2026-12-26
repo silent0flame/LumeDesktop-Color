@@ -18,7 +18,7 @@ for(const [,name,expression] of layoutSource.matchAll(/inline constexpr unsigned
   layoutConstants.set(name,terms.reduce((value,term)=>value+(layoutConstants.has(term)?layoutConstants.get(term):Number(term)),0));
 }
 const exact = new Set([...source.matchAll(/\{\s*L"(v1\|[^"]*)"\s*,\s*PageCommand::\w+\s*\}/g)].map(m => m[1]));
-const numeric = [...source.matchAll(/\{L"(v1\|[^"]*\|)",(\d+),(\d+|dynamic_island::ExpandedLayoutMaximum),PageCommand::\w+\}/g)]
+const numeric = [...source.matchAll(/\{L"(v1\|[^"]*\|)",(\d+),(\d+|0x[\da-fA-F]+|dynamic_island::ExpandedLayoutMaximum),PageCommand::\w+\}/g)]
   .map(m => ({prefix: m[1], min: Number(m[2]), max: m[3]==='dynamic_island::ExpandedLayoutMaximum'?layoutConstants.get('ExpandedLayoutMaximum'):Number(m[3])}));
 const delay = source.match(/delayPrefix = L"(v1\|[^"]*\|)";[\s\S]*?if \(delay < (\d+) \|\| delay > (\d+)\)/);
 numeric.push({prefix: delay[1], min: Number(delay[2]), max: Number(delay[3])});
@@ -28,7 +28,7 @@ const dropMessages = ['v1|wallpaper|dropFiles', 'v1|music|dropFiles'];
 const hostAccepts = message => exact.has(message) || numeric.some(({prefix, min, max}) => {
   if (!message.startsWith(prefix)) return false;
   const digits = message.slice(prefix.length);
-  if (!/^(0|[1-9]\d{0,3})$/.test(digits)) return false;
+  if (!/^(0|[1-9]\d{0,7})$/.test(digits)) return false;
   const value = Number(digits);
   if (value < min || value > max) return false;
   if (prefix === 'v1|dock|summonShortcut|') return hostSummonShortcut(value);
@@ -71,14 +71,16 @@ test('numeric ranges agree at and beyond both ends', () => {
     // Per-style settings carry an extra word: v1|spectrum|blocks|barWidth|9.
     const words = prefix.split('|').slice(1, -1);
     if (words[0] === 'radial' || prefix === 'v1|dock|summonShortcut|') continue;  // checked value by value below
+    // Widget style IDs are strings in the settings model but digits on the wire.
+    const argument=value=>words[1]==='style'?String(value):value;
     for (const value of [min, max]) {
-      const message=pageSends([...words, value]);
+      const message=pageSends([...words, argument(value)]);
       if(prefix==='v1|dynamicIsland|expandedLayout|') {
         assert.equal(message!==null,validExpandedLayout(value),prefix+value);
         if(message!==null)assert.equal(hostAccepts(message),true,message);
       } else assert.equal(message,prefix+value,prefix+value);
     }
-    for (const value of [min - 1, max + 1]) assert.equal(pageSends([...words, value]), null, prefix + value);
+    for (const value of [min - 1, max + 1]) assert.equal(pageSends([...words, argument(value)]), null, prefix + value);
   }
 });
 
@@ -136,7 +138,9 @@ test('settings page controls use the host ranges', () => {
   const expect = (where, prefix, min, max) => found.push({where, prefix, actual: [Number(min), Number(max)]});
   const dock = read('dock.js'), organizer = read('organizer.js'), minimize = read('minimize.js'),
     icons = read('desktop-icons.js'), controls = read('component-settings-commands.js');
-  const dockKey = {'dock-icon-scale': 'iconScale', 'dock-bottom-offset': 'bottomOffset', 'dock-icon-spacing': 'iconSpacing',
+  const tint=read('dynamic-island.js').match(/id="island-tint-strength" type="range" min="(\d+)" max="(\d+)"/);
+  expect('island tint strength','v1|dynamicIsland|tintStrength|',tint[1],tint[2]);
+  const dockKey = {'dock-animation-duration':'animationDuration','dock-icon-scale': 'iconScale', 'dock-bottom-offset': 'bottomOffset', 'dock-icon-spacing': 'iconSpacing',
     'dock-position-offset': 'positionOffset', 'dock-reflection-ratio': 'reflectionRatio', 'dock-reflection-transparency': 'reflectionTransparency',
     'dock-launchpad-scale': 'launchpadScale', 'dock-launchpad-icon-scale': 'launchpadIconScale'};
   for (const m of dock.matchAll(/rangeControl\('([\w-]+)',t\([^)]*\),[^,]+,(\d+),(\d+),/g))

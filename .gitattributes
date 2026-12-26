@@ -12,3 +12,5 @@ native-rebuild/ui/vendor/notes-math/** -text -whitespace
 native-rebuild/ui/vendor/notes-editor/** -text -whitespace
 # Lumiere provenance hashes cover verbatim upstream sources and shader strings.
 native-rebuild/ui/music-visualizers/lumiere/** -text -whitespace
+# The generated QR encoder is checked byte-for-byte against SOURCES.json.
+native-rebuild/ui/music-provider-qr/encoder.js text eol=lf

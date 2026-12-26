@@ -201,13 +201,22 @@ $musicOnlineNotices = [ordered]@{
     'miniz-LICENSE.txt' = 'native-rebuild/vendor/miniz/LICENSE'
     'miniz-SOURCES.md' = 'native-rebuild/vendor/miniz/SOURCES.md'
 }
-$focusedReleaseProbes = @(
+$settingsAccountProbes = @(
+    'lume-account-security-test', 'lume-account-session-test',
+    'lume-account-rotation-test', 'lume-account-background-test',
+    'lume-application-settings-service-test', 'lume-application-settings-file-test',
+    'lume-desktop-settings-account-test', 'lume-webview-application-commands-test',
+    'lume-shell-activation-test'
+)
+# Use the same run list for manifest lookup, hashing and execution in all
+# package scopes, including wallpaper validation.
+$acceptanceRuns = @($settingsAccountProbes | ForEach-Object {
+    [pscustomobject]@{name=$_; mode=''}
+}) + @(
   [pscustomobject]@{name='lume-ui-integrity-test'; mode=''},
   [pscustomobject]@{name='lume-application-settings-protocol-test'; mode=''},
-  [pscustomobject]@{name='lume-application-settings-file-test'; mode=''},
   [pscustomobject]@{name='lume-application-settings-session-test'; mode='data-directory-only'},
   [pscustomobject]@{name='lume-local-settings-file-store-test'; mode=''},
-  [pscustomobject]@{name='lume-desktop-settings-account-test'; mode=''},
   [pscustomobject]@{name='lume-control-center-native-test'; mode=''},
   [pscustomobject]@{name='lume-application-tray-menu-test'; mode=''},
   [pscustomobject]@{name='lume-desktop-dock-settings-test'; mode=''},
@@ -223,8 +232,7 @@ $focusedReleaseProbes = @(
   [pscustomobject]@{name='lume-taskbar-payload-test'; mode=''},
   [pscustomobject]@{name='lume-taskbar-frameworks-test'; mode=''},
   [pscustomobject]@{name='lume-installer-shutdown-test'; mode=''},
-  [pscustomobject]@{name='lume-application-settings-installer-test'; mode=''},
-  [pscustomobject]@{name='lume-shell-activation-test'; mode=''}
+  [pscustomobject]@{name='lume-application-settings-installer-test'; mode=''}
 )
 foreach ($name in $licenses) {
     if (-not (Test-Path -LiteralPath (Join-Path $licenseRoot $name) -PathType Leaf)) { throw "Missing license: $name" }
@@ -238,7 +246,7 @@ $probeManifestPath = Join-Path $releaseRoot 'acceptance-probes-Release.json'
 $probeManifest = Get-Content -LiteralPath $probeManifestPath -Raw | ConvertFrom-Json
 Copy-Item -LiteralPath $probeManifestPath -Destination (Join-Path $packageRoot 'acceptance-probes-Release.json')
 $probeSources = @{}
-foreach ($name in (@('lume-webview-page-window-test', 'lume-organizer-icon-fixture') + @($focusedReleaseProbes.name | Sort-Object -Unique))) {
+foreach ($name in (@('lume-webview-page-window-test', 'lume-organizer-icon-fixture') + @($acceptanceRuns.name | Sort-Object -Unique))) {
     $property = $probeManifest.PSObject.Properties[$name]
     if (-not $property) { throw "Acceptance target missing from current CMake manifest: $name" }
     $source = [string]$property.Value
@@ -647,7 +655,6 @@ Complete-PackagePhase 'webview-startup-smoke'
 # Both release modes use the same focused scope. Quick is a local build check;
 # Incremental additionally requires every selected probe to pass or reuse an
 # identical recent pass without skips.
-$acceptanceRuns = @($focusedReleaseProbes)
 $cacheRoot = Join-Path $repoRoot 'build-artifacts\native-rebuild\package-verification-cache'
 $environment = [ordered]@{
     os = [Environment]::OSVersion.Version.ToString()
@@ -886,6 +893,11 @@ if ($VerificationMode -eq 'Quick' -and $WallpaperValidationOnly) {
     $verificationLines += 'interactive-acceptance-probes=skipped; quick-mode'
     $verificationLines += 'desktop-state-dependent-component-probes=not-run'
 } elseif ($VerificationMode -eq 'Incremental') {
+    foreach ($name in $settingsAccountProbes) {
+        $passed = @($probeResults | Where-Object { $_.name -eq $name -and $_.status -in @('executed','reused') })
+        if ($passed.Count -ne 1) { throw "Missing or duplicate settings/account acceptance result: $name" }
+    }
+    $verificationLines += 'clean-path-settings-account-isolated-and-lifecycle=pass'
     $verificationLines += 'interactive-acceptance-probes=focused-release-matrix; see probe-results.json'
     $verificationLines += 'desktop-state-dependent-component-probes=selected-and-run'
 } elseif ($WallpaperValidationOnly) {

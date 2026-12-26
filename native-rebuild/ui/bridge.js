@@ -1,6 +1,7 @@
 import {islandStyleWidgets} from './island-styles.js';
 import {isGeoWeatherCity} from './weather-location.js';
 import {validIslandToolsCommand,validIslandToolsState} from './island-tools-protocol.js';
+import {validAppearanceCommand} from './island-appearance.js';
 import {validGlassSettingsCommand,validGlassSettingsState} from './glass-settings-protocol.js';
 import {validTodoBoardCommand,validTodoBoardState} from "./todo-board.js";
 import {
@@ -591,6 +592,9 @@ export function createBridge(webview = globalThis.window?.chrome?.webview) {
     islandTools(action,fields={}) {
       return postScoped('island-tools',action,fields,validIslandToolsCommand);
     },
+    islandAppearance(action,fields={}) {
+      return postScoped('island-appearance',action,fields,validAppearanceCommand);
+    },
     // Every component's own liquid glass settings.
     glassSettings(action,fields={}) {
       return postScoped('glass-settings',action,fields,validGlassSettingsCommand);
@@ -703,12 +707,15 @@ export function createBridge(webview = globalThis.window?.chrome?.webview) {
       }
       const allowed =
         (kind === 'dynamicIsland' && ((parts.length===2 && ['reset','resetAppearance','expand','collapse','focus','stopFocus'].includes(action)) ||
-          (parts.length===3 && ((['enabled','locked','hideFullscreen','topmost','hover','autoHide','autoPopupEnabled'].includes(action) && typeof value==='boolean') ||
+          (parts.length===3 && ((['enabled','locked','hideFullscreen','topmost','hover','autoHide','autoPopupEnabled','copyPopupEnabled'].includes(action) && typeof value==='boolean') ||
             (action==='size' && ['small','standard','large'].includes(value)) ||
             (action==='shape' && ['standard','capsule'].includes(value)) ||
             (action==='preview' && ['compact','expanded','stop'].includes(value)) ||
             (['leftWidget','rightWidget'].includes(action) && Number.isInteger(value) && value>=0 && value<=30 && value!==18) ||
             (action==='screen' && integerIn(value,0,64)) ||
+            (action==='tint' && integerIn(value,0,0x1000000)) ||
+            (action==='tintStrength' && integerIn(value,0,100)) ||
+            (['sampleCompact','sampleExpanded'].includes(action) && integerIn(value,0,100)) ||
             (action==='hoverDelayMs' && integerIn(value,100,1000)) ||
             (action==='expandedLayout' && validExpandedLayout(value)) ||
             (action==='countdownDate' && integerIn(value,0,2932896)) ||

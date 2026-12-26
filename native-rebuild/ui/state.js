@@ -90,6 +90,7 @@ const views = [
   "wallpaperLocal",
   "wallpaperOfficial",
   "desktopBeauty",
+  "labs",
   "widgets",
   "clock",
   "calendar",

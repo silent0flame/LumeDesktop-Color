@@ -99,7 +99,7 @@ export function createComponentSettingsCommands({getState,request,send,showNotic
         const key=action.slice('dynamicIsland-'.length);
         if(key==='toggle')request('dynamicIsland','enabled',!state.dynamicIsland.enabled);
         else if(key==='lock')request('dynamicIsland','locked',!state.dynamicIsland.locked);
-        else if(['hideFullscreen','topmost','hover','autoHide','autoPopupEnabled'].includes(key))request('dynamicIsland',key,!state.dynamicIsland[key]);
+        else if(['hideFullscreen','topmost','hover','autoHide','autoPopupEnabled','copyPopupEnabled'].includes(key))request('dynamicIsland',key,!state.dynamicIsland[key]);
         else if(['reset','resetAppearance','expand','collapse','focus','stopFocus'].includes(key)){
           request('dynamicIsland',key);
           if(key==='reset')resetGlass?.('dynamicIsland');

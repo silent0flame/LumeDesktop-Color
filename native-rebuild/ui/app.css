@@ -1541,6 +1541,12 @@ input:-webkit-autofill,input:-webkit-autofill:hover,input:-webkit-autofill:focus
   aspect-ratio: auto;
   height: max(146px, (100cqw - (var(--card-columns) - 1) * var(--card-gap)) / var(--card-columns) * 9 / 16);
 }
+.labs-link { border:1px solid #ffffff20; border-radius:9px; padding:7px 16px; font:inherit; font-size:14px; background:#ffffff08; color:#d8dff5; cursor:pointer; }
+.labs-link:hover,.labs-link:focus-visible { background:#ffffff16; color:white; }
+.labs-heading h2 { margin:0 0 8px; font-size:25px; }
+.labs-heading p { margin:0; line-height:1.6; color:#b5bdcd; }
+.setting-result .Description { color:#a9bdff; }
+.setting-arrival { outline:2px solid var(--beauty-accent,#7397ff); outline-offset:2px; border-radius:8px; }
 .CardGrid > :not(.Card),
 .wallpaper-grid > :not(.Card):not(.wallpaper-card) {
   grid-column: 1 / -1;

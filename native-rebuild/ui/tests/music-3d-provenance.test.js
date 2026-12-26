@@ -18,16 +18,18 @@ test('all recorded source, license and generated artifact hashes match', () => {
 });
 
 test('the shipped entry graph uses only static local ESM without React, Electron or Node', () => {
+  const uiRoot=new URL('../',import.meta.url);
   const queue = [new URL('../music-visualizers/three-d.js', import.meta.url)], visited = new Set();
   while (queue.length) {
     const url = queue.pop(); if (visited.has(url.href)) continue; visited.add(url.href);
-    assert.doesNotMatch(url.pathname,/\/(?:src|source|licenses)\//,'runtime dependencies must survive StageUi exclusions');
+    assert.ok(url.href.startsWith(uiRoot.href),'dependency must stay inside the UI payload');
+    const relative=decodeURIComponent(url.pathname.slice(uiRoot.pathname.length));
+    assert.doesNotMatch(relative,/(?:^|\/)(?:src|source|licenses)\//,'runtime dependencies must survive StageUi exclusions');
     const source = readFileSync(url, 'utf8');
     assert.doesNotMatch(source, /\b(?:require\s*\(|import\s*\(|eval\s*\(|from\s*['"](?:react|electron|node:))/);
     for (const match of source.matchAll(/\b(?:from\s*|import\s*)['"]([^'"]+)['"]/g)) {
       assert.ok(match[1].startsWith('./') || match[1]==='../music-material/registry.js', match[1]);
       const dependency=new URL(match[1],url);
-      assert.ok(dependency.href.startsWith(new URL('../',import.meta.url).href));
       queue.push(dependency);
     }
   }

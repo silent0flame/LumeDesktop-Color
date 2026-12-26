@@ -31,6 +31,9 @@ add_subdirectory(tests/unit)
 # developer tests remain available through CTest and are not a release gate.
 set(lume_acceptance_probe_targets
   lume-webview-page-window-test lume-organizer-icon-fixture lume-ui-integrity-test
+  lume-account-security-test lume-account-session-test lume-account-rotation-test
+  lume-account-background-test lume-application-settings-service-test
+  lume-webview-application-commands-test
   lume-application-settings-protocol-test
   lume-application-settings-file-test lume-application-settings-session-test
   lume-local-settings-file-store-test lume-desktop-settings-account-test

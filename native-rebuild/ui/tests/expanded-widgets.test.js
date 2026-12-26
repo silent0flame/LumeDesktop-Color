@@ -65,9 +65,10 @@ test('the real bridge accepts only validated layouts and waits for a host acknow
   assert.equal(validHostMessage(old),true);
   assert.equal(reduce(state,{type:'host',message:old}).dynamicIsland.expandedLayout,1);
 });
-test('island home exposes expanded widgets and style navigation without compact or live preview controls',()=>{
+test('island home keeps the appearance sample collapsed alongside widget and style navigation',()=>{
   const html=islandPage(initialState(),'home');
   assert.equal(expandedWidgets.length,7);
+  assert.match(html,/<details class="island-sample" data-island-sample>/);
   assert.doesNotMatch(html,/data-island-compact|data-island-preview|data-island-native-preview/);
   assert.match(html,/data-island-expanded-panel>/);
   assert.match(html,/data-island-styles/);

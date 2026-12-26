@@ -192,7 +192,8 @@ std::shared_ptr<const WidgetBitmap> DecodeArtwork(const std::string& value) {
     return bitmap;
 }
 // A lively accent taken from the artwork for the spectrum, like iOS.
-std::uint32_t Accent(const std::shared_ptr<const WidgetBitmap>& cover) {
+std::uint32_t Accent(const std::shared_ptr<const WidgetBitmap>& cover,std::optional<std::uint32_t>& background) {
+    background.reset();
     constexpr std::uint32_t fallback = 0x30d158;
     if (!cover || cover->pixels.empty()) return fallback;
     double r = 0, g = 0, b = 0, weight = 0;
@@ -207,6 +208,11 @@ std::uint32_t Accent(const std::shared_ptr<const WidgetBitmap>& cover) {
     if (weight <= 0) return fallback;
     r /= weight; g /= weight; b /= weight;
     const double high = std::max({r, g, b}), low = std::min({r, g, b});
+    // Keep the cover's hue and grey levels. Cap brightness for white text,
+    // separately from the brighter spectrum bars drawn over this background.
+    const double gain=std::min(1.65,128.0/std::max(1.0,high));
+    const auto tone=[&](double v){return static_cast<std::uint32_t>(v*gain);};
+    background=(tone(r)<<16)|(tone(g)<<8)|tone(b);
     if (high - low < 24) return 0xffffff;  // Grey artwork: white bars.
     // Brighten so the bars read on black.
     const double boost = 235.0 / std::max(1.0, high);
@@ -256,9 +262,11 @@ struct IslandWindow::Impl {
     IslandShapeMask shapeMask;
     std::unique_ptr<Impl> preview;
     std::shared_ptr<const WidgetBitmap> cover;
-    std::string coverKey;
+    bool coverDirty=true;
     std::uint32_t accent = 0x30d158;
+    std::optional<std::uint32_t> coverTint;
     bool expanded = false, hoverExpanded = false, hovered = false, suppressed = false, visible = false;
+    bool retryFrame = false;
     int pressed = -1, hoverHit = -1;
     POINT pressPoint{};
     bool draggingFile=false;
@@ -380,9 +388,10 @@ struct IslandWindow::Impl {
     float drawnWidth = 0, drawnHeight = 0;
     // Retain a stable allocation through transitions; release expanded high
     // water pixels once the compact shape has settled.
-    float canvasWidth=480,canvasHeight=260;
+    float canvasWidth=0,canvasHeight=0;
     ULONGLONG activeUntil = 0;
     ULONGLONG automaticActiveUntil = 0;
+    ULONGLONG copyActiveUntil = 0;
     HWINEVENTHOOK foregroundHook = nullptr;
     bool watchingOutside=false;
     bool menuOpen = false, animating = false;
@@ -501,13 +510,13 @@ struct IslandWindow::Impl {
             width.target=260.f;height.target=36.f;
         }
         presence.target = Wanted() ? 1.f : 0.f;
-        const bool idle = display.autoHide && GetTickCount64() >= std::max(activeUntil, automaticActiveUntil);
+        const bool idle = display.autoHide && GetTickCount64() >= std::max({activeUntil, automaticActiveUntil, copyActiveUntil});
         tuck.target = idle && !hovered && !expanded && !notice ? 1.f : 0.f;
     }
     void SyncIdleTimer() {
         if (!hwnd) return;
         const auto now = GetTickCount64();
-        const auto until = std::max(activeUntil, automaticActiveUntil);
+        const auto until = std::max({activeUntil, automaticActiveUntil, copyActiveUntil});
         if (display.autoHide && until > now) SetTimer(hwnd, IdleTimer, static_cast<UINT>(until - now) + 20, nullptr);
         else KillTimer(hwnd, IdleTimer);
     }
@@ -524,13 +533,14 @@ struct IslandWindow::Impl {
         SyncIdleTimer();
         if (animate && hwnd && display.autoHide) Animate();
     }
-    void ReconcileAutoPopup() {
+    void ReconcileAutoPopup(bool copyChanged) {
         if (!hwnd) return;
         // Keep recording queued clipboard data, including a busy retry, without
         // showing a popup for the clipboard contents from before this change.
-        quietClipboardSequence = GetClipboardSequenceNumber();
-        if (!display.autoPopupEnabled) {
-            automaticActiveUntil = 0;
+        if (copyChanged) quietClipboardSequence = GetClipboardSequenceNumber();
+        if (!display.autoPopupEnabled) automaticActiveUntil = 0;
+        if (!display.copyPopupEnabled) {
+            copyActiveUntil = 0;
             if (copyFeedback) {
                 copyFeedback = false;
                 KillTimer(hwnd, CopyFeedbackTimer);
@@ -575,7 +585,7 @@ struct IslandWindow::Impl {
         StopClock();
         if (presence.x <= 0) { Show(false); return; }
         if (!visible) Show(true);
-        Place();
+        else Place();
     }
     void StopClock() {
         if (animating) { animating = false; clock.Pause(); }
@@ -736,6 +746,7 @@ struct IslandWindow::Impl {
     }
     bool Place() {
         if (!hwnd || !canvas || !visible) return false;
+        retryFrame=true; // A transient monitor or surface failure must not freeze a static pill.
         MONITORINFO info{sizeof(info)};
         if (!ReadMonitor(info)) return false;
         // Centre on the composed bitmap so every animation frame stays symmetric.
@@ -755,6 +766,7 @@ struct IslandWindow::Impl {
         if (!surface.Upload(bitmap, static_cast<unsigned>(liveWidth), static_cast<unsigned>(liveHeight)) ||
             !surface.Compose(hwnd, at, {liveWidth, liveHeight}, {}, opacity)) return false;
         SubmitGlass();
+        retryFrame=false;
         return true;
     }
 
@@ -2599,24 +2611,21 @@ struct IslandWindow::Impl {
         const float w = std::clamp(width.x, 1.f, CanvasWidth), h = std::clamp(height.x, 1.f, CanvasHeight);
         drawnWidth = w;
         drawnHeight = h;
-        if(!expanded&&width.Settled()&&height.Settled()){
-            canvasWidth=480;canvasHeight=260;
-        }
-        if(expanded&&!notificationDetail){
-            const float contentWidth=ToolPage()?ToolPanelWidth():
-                page==IslandPage::History?ToolPanelWidth(HistoryWidth):
-                page==IslandPage::Reminder?PageWidth:Workspace()?WorkspaceSize().width:ExpandedWidth;
-            const float contentHeight=ToolPage()?ToolHeight:
-                page==IslandPage::History?HistoryHeight:
-                page==IslandPage::Reminder?ReminderHeight:Workspace()?WorkspaceSize().height:ExpandedHeight;
-            canvasWidth=std::max(canvasWidth,std::min(CanvasWidth,std::ceil(contentWidth*1.18f)));
-            canvasHeight=std::max(canvasHeight,std::min(CanvasHeight,std::ceil(contentHeight*1.18f)));
-        }
+        // D2D clears and WIC copies the entire backing surface. Keep a small
+        // rounded-up surface at rest and reserve bounce room once per growth.
+        const bool settled=width.Settled()&&height.Settled();
+        const auto extent=[settled](float capacity,float live,float target,float limit,float block){
+            if(!settled&&std::max(live,target)<=capacity)return capacity;
+            const float wanted=settled?live:std::max(live,target)*1.2f;
+            return std::min(limit,std::ceil((wanted+1.f)/block)*block);
+        };
+        canvasWidth=extent(canvasWidth,w,width.target,CanvasWidth,32);
+        canvasHeight=extent(canvasHeight,h,height.target,CanvasHeight,16);
         if (!canvas->Begin(canvasWidth,canvasHeight,CanvasDpi())) return false;
-        if (view.media.artwork != coverKey) {
-            coverKey = view.media.artwork;
-            cover = DecodeArtwork(coverKey);
-            accent = Accent(cover);
+        if (coverDirty) {
+            coverDirty=false;
+            cover = DecodeArtwork(view.media.artwork);
+            accent = Accent(cover,coverTint);
         }
         const float e = Expansion();
         const float radius = Radius();
@@ -2633,6 +2642,16 @@ struct IslandWindow::Impl {
         } else {
             canvas->Rounded({0, 0, w, h}, radius, 0x2a2a2e, 1);
             canvas->Rounded({.75f, .75f, w - 1.5f, h - 1.5f}, radius - .75f, 0x000000, 1);
+        }
+        // Tint only the background so artwork and text keep their original colours.
+        const auto& paint=display.paint;
+        const float tintRadius=shape.x>0?0.f:radius, strength=display.EffectiveTintStrength()/100.f;
+        if (paint.mode==IslandTintMode::Gradient) {
+            canvas->RoundedGradient({0,0,w,h},tintRadius,paint.from,paint.to,paint.direction,strength);
+        } else if (paint.mode==IslandTintMode::Cover && HasMedia() && coverTint) {
+            canvas->Rounded({0,0,w,h},tintRadius,*coverTint,strength);
+        } else if (display.tint) {
+            canvas->Rounded({0,0,w,h},tintRadius,display.tint-1,strength);
         }
         if(copyFeedback){
             const float opacity=std::clamp(1-std::abs(h-34)/30,0.f,1.f);
@@ -2658,6 +2677,7 @@ struct IslandWindow::Impl {
         // reusing that oscillation as opacity made dark print pulse on paper.
         if(Workspace())workspaceReveal=expanded?std::max(workspaceReveal,openingReveal):std::min(workspaceReveal,openingReveal);
         else workspaceReveal=openingReveal;
+        if(!expanded&&workspaceReveal<=0&&e<=.55f)return FinishShape();
         const float content = workspaceReveal * std::clamp(pageFade.x, 0.f, 1.f)*revealed;
         // The new page slides in sideways while it fades in.
         const float slide = (1 - std::clamp(pageFade.x, 0.f, 1.f)) * 56 * static_cast<float>(pageDirection);
@@ -2722,12 +2742,13 @@ struct IslandWindow::Impl {
     bool Start(const widget::Preferences& next, const IslandDisplay& options) {
         prefs = next;
         if (hwnd && display.topmost!=options.topmost) Stop();
-        const bool popupChanged = display.autoPopupEnabled != options.autoPopupEnabled;
+        const bool copyChanged = display.copyPopupEnabled != options.copyPopupEnabled;
+        const bool popupChanged = copyChanged || display.autoPopupEnabled != options.autoPopupEnabled;
         display = options;
         todoCacheValid = false;
         calendarInfo.clear();
         if (hwnd) {
-            if (popupChanged) ReconcileAutoPopup();
+            if (popupChanged) ReconcileAutoPopup(copyChanged);
             window_layer::ConfigureIsland(hwnd,AboveApplications(),transientLayer || display.hideFullscreen);
             SyncFileIcons();
             SyncPerformance();
@@ -2784,9 +2805,10 @@ struct IslandWindow::Impl {
     // Only visible meters consume samples. The sampler reacquires a fresh
     // baseline after suspension; hidden expanded cards do not keep it warm.
     void SyncPerformance() {
-        const bool want = preview != nullptr || (hwnd && (CompactPerformance()||ExpandedPerformance()));
+        const bool sampleVisible=preview&&(preview->expanded?preview->ExpandedPerformance():preview->CompactPerformance());
+        const bool want = sampleVisible || (hwnd && (CompactPerformance()||ExpandedPerformance()));
         if (want) {
-            performance.SetActive(preview!=nullptr||(window_layer::ContentVisible(hwnd)&&
+            performance.SetActive(sampleVisible||(window_layer::ContentVisible(hwnd)&&
                 (expanded?(!notificationDetail&&page==IslandPage::Music&&ExpandedPerformance()):(!notice&&CompactPerformance()))));
             // A preview may have started sampling before the HWND existed.
             performanceTarget = hwnd;
@@ -2808,7 +2830,7 @@ struct IslandWindow::Impl {
         draggingFile=false;
         fileDragOver=false;fileArrivalAt=-1;arrivingFiles.clear();stagedCount=0;clipboardRetries=0;
         copyFeedback=false;copiedHit=-1;
-        automaticActiveUntil=0;quietClipboardSequence=0;
+        automaticActiveUntil=copyActiveUntil=0;quietClipboardSequence=0;
         fileIconTarget=nullptr;fileIcons.Stop();
         ClearNotifications();
         notificationDetail = false;
@@ -2840,7 +2862,7 @@ struct IslandWindow::Impl {
         notificationIcons.Clear();
         notificationDisplayStatus.clear();
         bitmap = {};
-        canvasWidth=480;canvasHeight=260;
+        canvasWidth=canvasHeight=0;
         expanded = hoverExpanded = hovered = visible = false;
         pressed = hoverHit = -1;
     }
@@ -3043,14 +3065,14 @@ struct IslandWindow::Impl {
         if(!hwnd||suppressed||window_layer::Suppressed(hwnd))return;
         if(expanded)copiedHit=hit;
         else {
-            if(!display.autoPopupEnabled||notice)return;
+            if(!display.copyPopupEnabled||notice)return;
             copyFeedback=true;SyncNoticeLayer();
         }
         if(!SetTimer(hwnd,CopyFeedbackTimer,CopyFeedbackDurationMs,nullptr)){
             copyFeedback=false;copiedHit=-1;SyncNoticeLayer();return;
         }
         if(expanded)Activity(CopyFeedbackDurationMs,false);
-        else AutomaticActivity(CopyFeedbackDurationMs,false);
+        else {copyActiveUntil=GetTickCount64()+CopyFeedbackDurationMs;SyncIdleTimer();}
         Animate();
     }
     void NotifyTools(bool save=true,DWORD clipboardSequence=0){
@@ -3092,7 +3114,7 @@ struct IslandWindow::Impl {
         }
         copiedHit=-1;
         const bool previousSequence = quietClipboardSequence && sequence == quietClipboardSequence;
-        if(display.autoPopupEnabled&&!previousSequence&&!expanded&&supported&&!notice&&NotificationsAllowed())ShowCopyFeedback();
+        if(display.copyPopupEnabled&&!previousSequence&&!expanded&&supported&&!notice&&NotificationsAllowed())ShowCopyFeedback();
         if(visible&&expanded&&page==IslandPage::Clipboard&&!animating)Place();
     }
     void CopyEntry(const IslandClip& clip,int hit=-1){
@@ -3377,7 +3399,7 @@ struct IslandWindow::Impl {
             self->copiedHit=-1;
             // Clipboard history is shared across displays. A refresh from a
             // peer must also respect the popup preference and quiet sequence.
-            const bool quietCopy=w&&(!self->display.autoPopupEnabled||
+            const bool quietCopy=w&&(!self->display.copyPopupEnabled||
                 (self->quietClipboardSequence&&self->quietClipboardSequence==static_cast<DWORD>(l)));
             self->RefreshTools(!quietCopy);
             if(quietCopy)self->Animate();
@@ -3433,9 +3455,14 @@ struct IslandWindow::Impl {
                     return 0;
                 }
                 self->SyncPerformance();
-                self->compactData.Refresh();self->compactData.files=static_cast<unsigned>(self->tools->files.size());
+                if(self->expanded||self->HasCompactWidgets()){
+                    self->compactData.Refresh();self->compactData.files=static_cast<unsigned>(self->tools->files.size());
+                }
                 self->TickClockFlip();
-                if(self->visible&&!self->animating)self->Place();
+                // Keep polling visibility and reminders, but a static opaque
+                // capsule needs no rasterization or layered-window upload.
+                if(self->visible&&!self->animating&&(self->retryFrame||self->expanded||self->notice||self->copyFeedback||
+                   self->Glass()||self->Acrylic()||self->HasCompactWidgets()||self->BarsShown()))self->Place();
                 self->CheckForeground();
                 if (const auto now = Today(); now != self->today) {
                     self->today = now;
@@ -3629,7 +3656,8 @@ bool IslandWindow::SetDisplay(const IslandDisplay& d) {
         else impl_->display = previous;
         return false;
     }
-    if (startAutoHide || d.shape!=previous.shape || d.size!=previous.size || d.material!=previous.material)
+    if (startAutoHide || d.shape!=previous.shape || d.size!=previous.size || d.material!=previous.material ||
+        d.tint!=previous.tint || d.tintStrength!=previous.tintStrength || !(d.paint==previous.paint))
         impl_->Activity();  // Show changed appearance briefly before tucking again.
     if(d.hoverExpand!=previous.hoverExpand||d.hoverDelayMs!=previous.hoverDelayMs){
         impl_->SyncHoverExpansion();
@@ -3640,23 +3668,29 @@ bool IslandWindow::SetDisplay(const IslandDisplay& d) {
     }
     return true;
 }
-void IslandWindow::SetAutoPopupEnabled(bool enabled) {
-    if (impl_->display.autoPopupEnabled == enabled) return;
-    impl_->display.autoPopupEnabled = enabled;
-    impl_->ReconcileAutoPopup();
-    if (!enabled) impl_->Animate();
+void IslandWindow::SetPopupPreferences(bool playback, bool copy) {
+    const bool copyChanged=impl_->display.copyPopupEnabled!=copy;
+    if (!copyChanged && impl_->display.autoPopupEnabled==playback) return;
+    impl_->display.autoPopupEnabled=playback;
+    impl_->display.copyPopupEnabled=copy;
+    impl_->ReconcileAutoPopup(copyChanged);
+    if (!playback || !copy) impl_->Animate();
 }
 void IslandWindow::Update(IslandPresentation view) {
     const bool had = impl_->HasMedia();
-    const auto oldId = impl_->view.media.id;
+    const bool trackChanged = impl_->view.media.id!=view.media.id;
     const bool oldPlaying = impl_->view.media.playing;
+    if(impl_->view.media.artwork!=view.media.artwork)impl_->coverDirty=true;
     impl_->view = std::move(view);
     impl_->mediaAt = GetTickCount64();
     if (!impl_->hwnd) return;
     impl_->Pulse();
     // A new track or a play/pause change briefly brings a tucked island out.
-    if (oldId != impl_->view.media.id || oldPlaying != impl_->view.media.playing) impl_->AutomaticActivity();
+    if (trackChanged || oldPlaying != impl_->view.media.playing) impl_->AutomaticActivity();
     if (had != impl_->HasMedia()) impl_->Animate();  // Grow from idle to compact or hide.
+    else if(!impl_->expanded&&!impl_->notice&&!impl_->copyFeedback&&impl_->tuck.x>=1.f&&
+            !impl_->animating&&impl_->display.material==IslandMaterial::None&&
+            !(impl_->coverDirty&&impl_->display.paint.mode==IslandTintMode::Cover))return;
     else if (impl_->visible && !impl_->animating && !IsIconic(impl_->hwnd)) impl_->Place();
 }
 void IslandWindow::Expand(bool expanded) { impl_->Expand(expanded); }
@@ -3729,14 +3763,15 @@ IslandPreviewFrame IslandWindow::Preview(const IslandDisplay& display,bool expan
     }
     auto& p=*impl_->preview;
     impl_->compactData.Refresh();impl_->compactData.files=static_cast<unsigned>(impl_->tools->files.size());
-    impl_->SyncPerformance();impl_->performanceSample=impl_->performance.Latest();
+    p.display=display;p.expanded=expanded;
+    impl_->SyncPerformance();
     p.compactData=impl_->compactData;p.weather=impl_->weather;p.performanceSample=impl_->performanceSample;p.view.english=impl_->view.english;
     wchar_t time[16]{};swprintf_s(time,L"%02u:%02u",p.compactData.time.wHour,p.compactData.time.wMinute);
     p.view.time=time;p.today=Today();p.todos.forDay=impl_->todos.forDay;
     p.view.remaining=impl_->view.remaining;p.view.focusing=impl_->view.focusing;p.view.finished=impl_->view.finished;
     if(!p.canvas)p.canvas=std::make_unique<WidgetCanvas>();
-    p.display=display;p.dpi=96;p.page=IslandPage::Music;p.mediaAt=GetTickCount64();
-    p.expanded=expanded;p.hovered=false;p.suppressed=false;p.pageFade.Snap(1);p.tuck.Snap(0);
+    p.dpi=96;p.page=IslandPage::Music;p.mediaAt=GetTickCount64();
+    p.hovered=false;p.suppressed=false;p.pageFade.Snap(1);p.tuck.Snap(0);
     const bool first=!p.sampleRendering;
     p.sampleRendering=true;
     p.Targets();p.previewScale.target=Scale(display.size);

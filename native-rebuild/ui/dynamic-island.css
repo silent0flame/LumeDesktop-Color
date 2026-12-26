@@ -106,6 +106,62 @@
 .island-appearance__segments { display: flex; min-width: 0; gap: 2px; padding: 3px; border-radius: 8px; background: #25282e; }
 .island-appearance__segments button { flex: 1; min-width: 0; min-height: 28px; padding: 4px 7px; border: 0; border-radius: 6px; background: transparent; color: #e0e4ed; font: inherit; font-size: 12px; font-weight: 500; white-space: nowrap; }
 .island-appearance__segments button[aria-pressed="true"] { background: var(--beauty-accent); color: white; box-shadow: 0 1px 3px #0003; }
+.island-appearance [aria-labelledby="island-material-label"] { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+.island-appearance [aria-labelledby="island-material-label"] button { padding-inline:2px; white-space:normal; overflow-wrap:anywhere; }
+.island-tints { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); align-items:center; gap:5px; }
+.island-tints button, .island-tints input { box-sizing:border-box; padding:3px; height:28px; min-width:28px; border:1px solid transparent; border-radius:8px; background:#25282e; color:inherit; font:inherit; font-size:12px; cursor:pointer; }
+.island-tints button:first-child { grid-area:2 / 1 / 3 / 3; }
+.island-tints button span { display:block; margin:auto; width:18px; height:18px; border-radius:50%; pointer-events:none; }
+.island-tints button[aria-pressed=true], .island-tints :is(button,input):hover { border-color:#fff; }
+.island-tints input { grid-area:2 / 3 / 3 / 6; width:100%; background:linear-gradient(120deg,#ff829d,#ad83ff,#5bcbea,#74dfab); }
+.island-tints input::-webkit-color-swatch-wrapper { padding:0; }
+.island-tints input::-webkit-color-swatch { border:1px solid #fff9; border-radius:5px; }
+.island-paint { display:grid; gap:9px; grid-template-columns:minmax(0,1fr); }
+.island-paint [hidden] { display:none !important; }
+.island-paint .island-appearance__segments button { padding-inline:2px; cursor:pointer; }
+.island-paint [data-gradient-direction] { font-size:16px; line-height:1; }
+.island-paint p { color:#b4bdcf; font-size:12px; line-height:1.6; margin:0; }
+.island-gradient { display:flex; justify-content:space-between; align-items:center; padding:6px; border-radius:10px; margin-bottom:6px; }
+.island-gradient :is(input,button) { box-sizing:border-box; cursor:pointer; padding:0; border-radius:50%; width:26px; height:26px; background:#10152866; box-shadow:0 1px 4px #0003; color:white; border:0; font-size:17px; line-height:1; }
+.island-gradient input::-webkit-color-swatch-wrapper { padding:0; }
+.island-gradient input::-webkit-color-swatch { border-radius:50%; border:2px solid white; }
+.island-gradient button:hover { background:#10152899; }
+.island-looks summary span { float:right; font-size:12px; line-height:20px; font-weight:500; color:#abb4c6; }
+.island-looks p,.island-looks__hint { margin:0 16px 10px; color:#abb4c6; font-size:12px; line-height:1.55; }
+.island-looks__hint:empty { display:none; }
+.island-looks__save,.island-look { display:flex; align-items:center; gap:9px; flex-wrap:wrap; margin:0 16px; padding-bottom:12px; }
+.island-looks button,.island-looks input { font:inherit; font-size:12px; border-radius:8px; padding:7px 12px; color:#eef1f8; min-height:32px; }
+.island-looks input { min-width:0; background:#12151a; border:1px solid #ffffff1f; flex:1 1 135px; user-select:text; }
+.island-looks button { border:none; background:#ffffff0c; cursor:pointer; }
+.island-looks button:is([data-look-action="save"],[data-look-action="apply"]) { background:var(--beauty-accent); color:white; }
+.island-looks button:hover:not(:disabled) { filter:brightness(1.14); box-shadow:inset 0 0 0 1px #ffffff40; }
+.island-looks button:disabled { opacity:.5; cursor:default; }
+.island-looks [data-look-action="remove"],.island-look__confirm[data-action="remove"] [data-look-action="confirm"] { color:#ff999d; }
+.island-look { padding-top:12px; border-top:1px solid #ffffff0e; }
+.island-look__chip { display:grid; place-items:center; width:42px; height:25px; border:1px solid #ffffff22; border-radius:16px; flex:none; color:white; text-shadow:0 1px 3px #000; }
+.island-look__info { flex:1 1 138px; min-width:0; }
+.island-look__info strong { display:block; color:#f0f2fa; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:13px; }
+.island-look__info small { color:#abb4c6; font-size:11px; }
+.island-look__info small span { color:#9bb7ff; }
+.island-look[aria-current="false"] small span { display:none; }
+.island-look__actions,.island-look__confirm { display:flex; flex-wrap:wrap; gap:6px; margin-left:auto; }
+.island-looks :is(input,button):focus-visible,.island-paint :is(input,button):focus-visible { outline:2px solid #bcd6ff; outline-offset:2px; }
+.island-appearance .island-tint-strength { margin:12px 0 0; }
+.island-appearance [hidden],.island-sample [hidden] { display:none !important; }
+.island-base-link,.island-sample__stage button { padding:6px 0; border:0; background:transparent; color:#9bb7ff; font:inherit; font-size:12px; cursor:pointer; }
+.island-base-link { margin-top:5px; }
+.island-sample,.island-base-material,.island-looks { margin:10px 0; border-radius:14px; background:#ffffff07; border:1px solid #ffffff0e; }
+.island-sample summary,.island-base-material summary,.island-looks summary { padding:12px 16px; color:#e6eaf3; cursor:pointer; font-size:14px; font-weight:600; }
+.island-sample summary::marker,.island-base-material summary::marker,.island-looks summary::marker { color:var(--beauty-accent); }
+.island-sample__switch { display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px; margin:0 14px 12px; }
+.island-sample__switch .island-appearance__segments { min-width:148px; }
+.island-sample__switch span,.island-base-material > p,.island-sample__stage { font-size:12px; line-height:1.5; color:#abb4c6; }
+.island-sample__stage { display:flex; align-items:center; justify-content:center; gap:8px; aspect-ratio:16/5; background:#11141a; overflow:hidden; border-radius:0 0 14px 14px; }
+.island-sample__stage img { width:100%; height:100%; object-fit:contain; }
+.island-base-material > p { margin:0 16px 14px; }
+.island-base-material .glass-settings { padding:0 14px 14px; min-width:0; }
+.island-base-material .glass-settings__grid { grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); }
+.island-base-material .glass-settings__tabs { flex-wrap:wrap; }
 .island-appearance button:disabled { opacity: .5; }
 /* Short saves lock interaction without pulsing the whole page's brightness. */
 .settings--island button[data-island-pending]:disabled,

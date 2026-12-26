@@ -1,4 +1,16 @@
-# Lume Desktop
+# 桌面调色版
+
+本仓库是基于 [HloongDev/Lumedesktop](https://github.com/HloongDev/Lumedesktop/tree/a0435a714804e553391f0d1aa25cfaed06e42820) 1.1.7 的非官方修改版，仅发布源码。原项目的版本记录和许可说明保留在下方。
+
+## 本版改动
+
+- 在「桌面美化 → 概览」统一设置 Dock、灵动岛与桌面组件的颜色和材质，支持选择应用范围及撤销。任务栏仅同步透明效果。
+- 灵动岛增加渐变、封面取色、外观方案和预览，并减少静态画面重复绘制。
+- 调整 Windows 媒体会话的播放与暂停控制，处理连续点击、延迟确认和切歌后的过期请求。
+
+Windows x64 的构建步骤见 [BUILDING.md](BUILDING.md)。发行修改版前，请阅读下方的[许可与商标说明](#许可)。
+
+## 上游项目说明
 
 这是 Lume Windows 桌面客户端（壁纸、桌面组件、任务栏、Dock、灵动岛、音乐等）的源码。
 本次导出的版本和源码提交写在 [`SOURCE-REVISION.txt`](SOURCE-REVISION.txt)。

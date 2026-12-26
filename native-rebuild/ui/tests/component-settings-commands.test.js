@@ -80,7 +80,7 @@ test('component buttons toggle the current confirmed property and preserve speci
   assert.deepEqual(f.direct.at(-1),['weather','location-settings']);
   assert.equal(f.controller.action('weather-location-retry'),true);
   assert.deepEqual(f.direct.at(-1),['weather','refresh']);
-  for(const key of ['toggle','lock','hideFullscreen','topmost','hover','autoHide','autoPopupEnabled']) {
+  for(const key of ['toggle','lock','hideFullscreen','topmost','hover','autoHide','autoPopupEnabled','copyPopupEnabled']) {
     const property=key==='toggle'?'enabled':key==='lock'?'locked':key;
     f.controller.action(`dynamicIsland-${key}`);assert.deepEqual(f.commands.at(-1),['dynamicIsland',property,!f.state.dynamicIsland[property]]);
   }

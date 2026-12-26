@@ -157,10 +157,12 @@ struct DynamicIslandSession::Impl {
     ULONGLONG screensChecked=0;
     std::string error;
     IslandDisplay display;
+    nlohmann::json looks=nlohmann::json::array();
+    static constexpr std::size_t MaxLooks=8,MaxDisplayBytes=32768;
     int lastCountdownNoticeDay=0;
     std::unique_ptr<IslandPreviewRenderer> previewRenderer;
     bool stopped = false, english = false;
-    bool weatherRequested = false, previewActive = false;
+    bool weatherRequested = false;
     // True while the island shows another player's Windows media session.
     bool external = false;
     std::atomic<bool> analysisVisible{false};
@@ -496,13 +498,75 @@ struct DynamicIslandSession::Impl {
     }
     static const char* SpeedName(IslandAnimationSpeed speed){return speed==IslandAnimationSpeed::Slow?"slow":speed==IslandAnimationSpeed::Fast?"fast":"normal";}
     static const char* BounceName(IslandBounce bounce){return bounce==IslandBounce::Subtle?"subtle":bounce==IslandBounce::Bouncy?"bouncy":"normal";}
+    static nlohmann::json PaintSettings(const IslandPaint& paint) {
+        const auto mode=paint.mode==IslandTintMode::Gradient?"gradient":paint.mode==IslandTintMode::Cover?"cover":"solid";
+        return {{"mode",mode},{"from",paint.from},{"to",paint.to},{"direction",paint.direction}};
+    }
+    static bool InRange(const nlohmann::json& object,const char* key,unsigned maximum) {
+        const auto value=object.find(key);
+        return value!=object.end()&&value->is_number_integer()&&*value>=0&&*value<=maximum;
+    }
+    static bool ReadPaint(const nlohmann::json& json,IslandPaint& paint) {
+        if(!json.is_object()||json.size()!=4||!json.contains("mode")||!InRange(json,"from",0xffffff)||
+           !InRange(json,"to",0xffffff)||!InRange(json,"direction",3))return false;
+        if(json["mode"]=="gradient")paint.mode=IslandTintMode::Gradient;
+        else if(json["mode"]=="cover")paint.mode=IslandTintMode::Cover;
+        else if(json["mode"]=="solid")paint.mode=IslandTintMode::Solid;
+        else return false;
+        paint.from=json["from"].get<std::uint32_t>();paint.to=json["to"].get<std::uint32_t>();
+        paint.direction=json["direction"].get<int>();
+        return true;
+    }
+    static bool ValidLookName(const nlohmann::json& name) {
+        if(!name.is_string())return false;
+        const auto& value=name.get_ref<const std::string&>();
+        if(value.empty()||value.size()>96||std::any_of(value.begin(),value.end(),[](unsigned char c){return c<32||c==127;}))return false;
+        const auto wide=lume::text::Wide(value);
+        // Match the settings page's String.trim regardless of the desktop locale.
+        constexpr auto padding=L" \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
+        return !wide.empty()&&wide.size()<=24&&wide.find_first_of(padding)!=0&&wide.find_last_of(padding)!=wide.size()-1;
+    }
+    nlohmann::json CurrentLook(const nlohmann::json& name)const {
+        return {{"name",name},{"shape",ShapeName(display.shape)},{"size",SizeName(display.size)},
+                {"material",MaterialName(display.material)},{"tint",display.tint},
+                {"tintStrength",display.EffectiveTintStrength()},{"paint",PaintSettings(display.paint)}};
+    }
+    static bool ReadLook(const nlohmann::json& json,IslandDisplay& next) {
+        if(!json.is_object()||json.size()!=7||!json.contains("name")||!ValidLookName(json["name"])||
+           !json.contains("shape")||!json.contains("size")||!json.contains("material")||
+           !InRange(json,"tint",0x1000000)||!InRange(json,"tintStrength",100)||
+           !json.contains("paint")||!ReadPaint(json["paint"],next.paint))return false;
+        if(json["shape"]=="standard")next.shape=IslandShape::Standard;
+        else if(json["shape"]=="capsule")next.shape=IslandShape::Capsule;
+        else return false;
+        if(json["size"]=="small")next.size=IslandSize::Small;
+        else if(json["size"]=="large")next.size=IslandSize::Large;
+        else if(json["size"]=="standard")next.size=IslandSize::Standard;
+        else return false;
+        if(json["material"]=="liquid-glass")next.material=IslandMaterial::Liquid;
+        else if(json["material"]=="frosted-glass")next.material=IslandMaterial::Frosted;
+        else if(json["material"]=="acrylic")next.material=IslandMaterial::Acrylic;
+        else if(json["material"]=="none")next.material=IslandMaterial::None;
+        else return false;
+        next.tint=json["tint"].get<int>();next.tintStrength=json["tintStrength"].get<int>();
+        return true;
+    }
+    auto FindLook(const nlohmann::json& name) {
+        return std::find_if(looks.begin(),looks.end(),[&](const auto& look){return look["name"]==name;});
+    }
     void LoadDisplay() {
         std::string text;const auto path=DisplayPath();
         // Earlier builds included custom side/workspace data. Ignore those
         // fields while retaining the ordinary display options in the same file.
-        if(path.empty()||!files.Exists(path)||!files.ReadBounded(path,8192,text))return;
+        if(path.empty()||!files.Exists(path)||!files.ReadBounded(path,MaxDisplayBytes,text))return;
         const auto json=nlohmann::json::parse(text,nullptr,false);
-        if(!json.is_object()||json.value("version",0)!=1)return;
+        if(!json.is_object())return;
+        const auto version=json.find("version");
+        if(version==json.end()||!version->is_number_integer()||*version!=1)return;
+        const auto stringField=[&](const char* key){
+            const auto field=json.find(key);
+            return field!=json.end()&&field->is_string()?field->get<std::string>():std::string{};
+        };
         const auto screen=json.find("screen");
         if(screen!=json.end()&&screen->is_number_integer()&&*screen>=-1&&*screen<=64)display.screen=screen->get<int>();
         const auto identity=json.find("screenIdentity");
@@ -515,6 +579,9 @@ struct DynamicIslandSession::Impl {
         flag("hideFullscreen",display.hideFullscreen);
         flag("topmost",display.topmost);flag("hoverExpand",display.hoverExpand);flag("autoHide",display.autoHide);
         flag("autoPopupEnabled",display.autoPopupEnabled);
+        // Before separate controls, one switch governed both triggers.
+        display.copyPopupEnabled=display.autoPopupEnabled;
+        flag("copyPopupEnabled",display.copyPopupEnabled);
         // Legacy chat-message preferences are intentionally no longer consumed.
         const auto layout=json.find("expandedLayout");
         if(layout!=json.end()&&layout->is_number_integer()&&*layout>=0&&*layout<=dynamic_island::ExpandedLayoutMaximum)
@@ -538,10 +605,22 @@ struct DynamicIslandSession::Impl {
             if(value==dynamic_island::CompactWidget::Files)value=dynamic_island::CompactWidget::None;
             (std::string_view(key)=="leftWidget"?display.leftWidget:display.rightWidget)=value;
         }
-        const auto size=json.value("size",std::string{});
+        const auto size=stringField("size");
+        if(json.contains("paint"))ReadPaint(json["paint"],display.paint);
+        if(json.contains("looks")&&json["looks"].is_array()){
+            for(const auto& look:json["looks"]){
+                IslandDisplay sample;
+                if(ReadLook(look,sample)&&FindLook(look["name"])==looks.end())looks.push_back(look);
+                if(looks.size()==MaxLooks)break;
+            }
+        }
         if(size=="small")display.size=IslandSize::Small;else if(size=="large")display.size=IslandSize::Large;
         else if(size=="standard")display.size=IslandSize::Standard;
-        const auto material=json.value("material",std::string{});
+        if (const auto tint=json.find("tint"); tint!=json.end() && tint->is_number_unsigned() && *tint<=0x1000000)
+            display.tint=tint->get<int>();
+        if(const auto strength=json.find("tintStrength");strength!=json.end()&&strength->is_number_unsigned()&&*strength<=100)
+            display.tintStrength=strength->get<int>();
+        const auto material=stringField("material");
         if(material=="liquid-glass")display.material=IslandMaterial::Liquid;
         else if(material=="frosted-glass")display.material=IslandMaterial::Frosted;
         else if(material=="acrylic")display.material=IslandMaterial::Acrylic;
@@ -597,9 +676,9 @@ struct DynamicIslandSession::Impl {
         const auto path=DisplayPath();if(path.empty())return true;
         auto json=nlohmann::json{{"version",1},{"screen",next.screen},{"hideFullscreen",next.hideFullscreen},
             {"topmost",next.topmost},{"hoverExpand",next.hoverExpand},{"autoHide",next.autoHide},{"size",SizeName(next.size)},
-            {"autoPopupEnabled",next.autoPopupEnabled},
+            {"autoPopupEnabled",next.autoPopupEnabled},{"copyPopupEnabled",next.copyPopupEnabled},
             {"expandedLayout",dynamic_island::EncodeExpandedLayout(next.expandedWidgets)},
-            {"material",MaterialName(next.material)},{"shape",ShapeName(next.shape)},{"clockStyle",ClockStyleName(next.clockStyle)},
+            {"tint",next.tint},{"material",MaterialName(next.material)},{"shape",ShapeName(next.shape)},{"clockStyle",ClockStyleName(next.clockStyle)},
             {"calendarStyle",CalendarStyleName(next.calendarStyle)},
             {"countdownStyle",CountdownStyleName(next.countdownStyle)},
             {"countdownDate",next.countdownDate},{"lastCountdownNoticeDay",lastCountdownNoticeDay},
@@ -612,8 +691,11 @@ struct DynamicIslandSession::Impl {
             {"hoverDelayMs",next.hoverDelayMs},{"animationSpeed",SpeedName(next.animationSpeed)},{"bounce",BounceName(next.bounce)},
             {"leftWidget",dynamic_island::CompactWidgetId(next.leftWidget)},
             {"rightWidget",dynamic_island::CompactWidgetId(next.rightWidget)}};
+        json["paint"]=PaintSettings(next.paint);json["looks"]=looks;
+        if(next.tintStrength>=0)json["tintStrength"]=next.tintStrength;
         if(next.screen>0&&!next.screenIdentity.empty())json["screenIdentity"]=lume::text::Utf8(next.screenIdentity);
         const auto text=json.dump();
+        if(text.size()>MaxDisplayBytes)return false;
         const auto temporary=path+".tmp";
         if(files.Write(temporary,text)&&files.Rename(temporary,path))return true;
         files.Remove(temporary);return false;
@@ -740,6 +822,40 @@ struct DynamicIslandSession::Impl {
     void SetToolsVisible(bool visible){
         toolsVisible=visible&&!stopped;
         if(!toolsVisible){toolsWatching=false;ClearToolsWake();}
+    }
+    std::optional<std::wstring> HandleAppearance(std::wstring_view raw){
+        if(stopped||raw.size()>2048||raw.find(L"island-appearance")==std::wstring_view::npos)return {};
+        const auto message=nlohmann::json::parse(raw,nullptr,false);
+        if(!message.is_object()||!message.contains("scope")||message["scope"]!="island-appearance")return {};
+        const auto invalid=[&]{error="appearance";return State(true,false);};
+        if(message.size()!=4||!message.contains("version")||!message["version"].is_number_integer()||
+           message["version"]!=1||!message.contains("action")||!message["action"].is_string())return invalid();
+        const auto& action=message["action"];
+        const auto apply=[&](const IslandDisplay& next){
+            const bool saved=CommitDisplay(next);
+            if(saved){load=widget::LoadState::Loaded;Paint();}
+            return State(true,saved);
+        };
+        if(action=="paint"){
+            auto next=display;
+            if(!message.contains("paint")||!ReadPaint(message["paint"],next.paint))return invalid();
+            return apply(next);
+        }
+        if(!message.contains("name")||!ValidLookName(message["name"]))return invalid();
+        const auto& name=message["name"];
+        const auto found=FindLook(name);
+        if(action=="apply"){
+            auto next=display;
+            if(found==looks.end()||!ReadLook(*found,next))return invalid();
+            return apply(next);
+        }
+        const auto previous=looks;
+        if(action=="save"&&found==looks.end()&&looks.size()<MaxLooks)looks.push_back(CurrentLook(name));
+        else if(action=="replace"&&found!=looks.end())*found=CurrentLook(name);
+        else if(action=="remove"&&found!=looks.end())looks.erase(found);
+        else return invalid();
+        if(!SaveDisplay(display)){looks=previous;error="save";return State(true,false);}
+        load=widget::LoadState::Loaded;error.clear();return State(true,true);
     }
     std::optional<std::wstring> HandleTools(std::wstring_view raw){
         using Json=nlohmann::json;
@@ -1026,8 +1142,10 @@ struct DynamicIslandSession::Impl {
             {"screen",DisplayedScreen()},{"screens",std::move(ids)},{"screenNames",std::move(names)},
             {"remaining",model.RemainingSeconds()},{"hideFullscreen",display.hideFullscreen},
             {"topmost",display.topmost},{"hover",display.hoverExpand},{"autoHide",display.autoHide},{"size",SizeName(display.size)},
-            {"autoPopupEnabled",display.autoPopupEnabled},
-            {"material",MaterialName(display.material)},{"shape",ShapeName(display.shape)},{"clockStyle",ClockStyleName(display.clockStyle)},
+            {"autoPopupEnabled",display.autoPopupEnabled},{"copyPopupEnabled",display.copyPopupEnabled},
+            {"tintStrength",display.EffectiveTintStrength()},
+            {"paint",PaintSettings(display.paint)},{"looks",looks},
+            {"tint",display.tint},{"material",MaterialName(display.material)},{"shape",ShapeName(display.shape)},{"clockStyle",ClockStyleName(display.clockStyle)},
             {"calendarStyle",CalendarStyleName(display.calendarStyle)},
             {"countdownStyle",CountdownStyleName(display.countdownStyle)},
             {"countdownDate",display.countdownDate},
@@ -1045,8 +1163,9 @@ struct DynamicIslandSession::Impl {
         wchar_t clock[16]{},date[96]{};
         swprintf_s(clock,L"%02u:%02u",time.wHour,time.wMinute);
         GetDateFormatEx(english?L"en-US":L"zh-CN",DATE_LONGDATE,&time,nullptr,date,96,nullptr);
-        const IslandPresentation view{model.Playback(),clock,date,model.RemainingSeconds(),model.Focusing(),model.Finished(),english};
-        EachWindow([&](auto& target){target.Update(view);});
+        IslandPresentation view{model.Playback(),clock,date,model.RemainingSeconds(),model.Focusing(),model.Finished(),english};
+        if(mirrors.empty())window.Update(std::move(view));
+        else EachWindow([&](auto& target){target.Update(view);});
     }
     bool Runtime(const widget::Preferences& next) {
         if(!ProjectDisplay(next,display))return false;
@@ -1066,13 +1185,7 @@ struct DynamicIslandSession::Impl {
         }
         external=true;
         Expect(media);
-        const auto old=model.Playback();
-        model.Update(std::move(media));
-        const auto& next=model.Playback();
-        if(old.session!=next.session||old.id!=next.id||old.artwork!=next.artwork||old.title!=next.title||old.artist!=next.artist||
-           old.playing!=next.playing||old.available!=next.available||old.duration!=next.duration||old.lyrics!=next.lyrics||
-           static_cast<std::uint64_t>(old.position)!=static_cast<std::uint64_t>(next.position)||
-           old.energy!=next.energy||old.spectrum!=next.spectrum)Paint();
+        if(model.Update(std::move(media)))Paint();
     }
     bool Commit(widget::Preferences next) {
         if(stopped)return false;
@@ -1179,6 +1292,18 @@ struct DynamicIslandSession::Impl {
             const bool saved=CommitDisplay(value);if(saved){load=widget::LoadState::Loaded;Paint();}
             return State(true,saved);
         }
+        if(number>=static_cast<int>(PageCommand::IslandTintStrengthFirst)&&number<=static_cast<int>(PageCommand::IslandTintStrengthLast)){
+            auto value=display;
+            value.tintStrength=number-static_cast<int>(PageCommand::IslandTintStrengthFirst);
+            const bool saved=CommitDisplay(value);if(saved){load=widget::LoadState::Loaded;Paint();}
+            return State(true,saved);
+        }
+        if(number>=static_cast<int>(PageCommand::IslandTintFirst)&&number<=static_cast<int>(PageCommand::IslandTintLast)){
+            auto value=display;
+            value.tint=number-static_cast<int>(PageCommand::IslandTintFirst);
+            const bool saved=CommitDisplay(value);if(saved){load=widget::LoadState::Loaded;Paint();}
+            return State(true,saved);
+        }
         if(number>=static_cast<int>(PageCommand::IslandScreenFirst)&&number<=static_cast<int>(PageCommand::IslandScreenLast)){
             const int screen=number-static_cast<int>(PageCommand::IslandScreenFirst);
             const auto identity=ScreenIdentity(screen);
@@ -1200,19 +1325,29 @@ struct DynamicIslandSession::Impl {
             if(saved){load=widget::LoadState::Loaded;Paint();}
             return State(true,saved);
         }
-        switch(command) {
-        case PageCommand::Ready:RefreshScreens();return State();
-        case PageCommand::IslandPreviewStop:ReleasePreview();return std::wstring{};
-        case PageCommand::IslandPreviewCompact:case PageCommand::IslandPreviewExpanded:{
+        const auto sampleStrength=[number](PageCommand first,PageCommand last){
+            return number>=static_cast<int>(first)&&number<=static_cast<int>(last)?number-static_cast<int>(first):-1;
+        };
+        const int compactStrength=sampleStrength(PageCommand::IslandSampleCompactFirst,PageCommand::IslandSampleCompactLast);
+        const int expandedStrength=sampleStrength(PageCommand::IslandSampleExpandedFirst,PageCommand::IslandSampleExpandedLast);
+        if(command==PageCommand::IslandPreviewCompact||command==PageCommand::IslandPreviewExpanded||
+           compactStrength>=0||expandedStrength>=0){
             if(GetTickCount64()-screensChecked>=1000)RefreshScreens();
-            const bool expanded=command==PageCommand::IslandPreviewExpanded;
-            previewActive=true;SyncWeatherConsumer(prefs.enabled);
-            RefreshWeather();
-            if(!previewRenderer)previewRenderer=std::make_unique<IslandPreviewRenderer>();
-            const auto foreground=window.Preview(ReleasedDisplay(display),expanded,1.f/30);
-            const auto frame=previewRenderer->Render(foreground,ReleasedDisplay(display),options.previewWallpaper?options.previewWallpaper():std::wstring{});
+            const bool expanded=command==PageCommand::IslandPreviewExpanded||expandedStrength>=0;
+            auto sample=ReleasedDisplay(display);
+            // Dragging a slider only changes the offscreen sample, never the live island or its file.
+            if(compactStrength>=0||expandedStrength>=0)sample.tintStrength=expanded?expandedStrength:compactStrength;
+            // Preview readings are captured once per visit. Weather changes
+            // already reach the window through RefreshWeather on the UI thread.
+            const bool first=!previewRenderer;
+            if(first){
+                RefreshWeather();
+                previewRenderer=std::make_unique<IslandPreviewRenderer>();
+            }
+            const auto foreground=window.Preview(sample,expanded,1.f/30);
+            const auto frame=previewRenderer->Render(foreground,sample,options.previewWallpaper?options.previewWallpaper():std::wstring{});
             const auto image=IslandPreviewRenderer::JpegDataUrl(frame);
-            const auto readings=nlohmann::json::parse(window.CompactReadings());
+            const auto readings=first?nlohmann::json::parse(window.CompactReadings()):nlohmann::json::array();
             const auto value=nlohmann::json{{"version",1},{"type","dynamicIsland-preview"},{"mode",expanded?"expanded":"compact"},
                 {"shape",ShapeName(display.shape)},{"material",MaterialName(display.material)},{"size",SizeName(display.size)},
                 {"clockStyle",ClockStyleName(display.clockStyle)},
@@ -1221,10 +1356,13 @@ struct DynamicIslandSession::Impl {
                 {"width",image.empty()?0u:frame.width},{"height",image.empty()?0u:frame.height},{"image",image},
                 {"animating",foreground.animating&&!image.empty()},
                 {"leftWidget",static_cast<int>(display.leftWidget)},{"rightWidget",static_cast<int>(display.rightWidget)},
-                {"expandedLayout",dynamic_island::EncodeExpandedLayout(ReleasedDisplay(display).expandedWidgets)},
+                {"expandedLayout",dynamic_island::EncodeExpandedLayout(sample.expandedWidgets)},
                 {"readings",readings},{"error",image.empty()?"render":""}}.dump(-1,' ',true);
             return std::wstring(value.begin(),value.end());
         }
+        switch(command) {
+        case PageCommand::Ready:RefreshScreens();return State();
+        case PageCommand::IslandPreviewStop:ReleasePreview();return std::wstring{};
         case PageCommand::IslandEnable:next.enabled=true;break;
         case PageCommand::IslandDisable:next.enabled=false;break;
         case PageCommand::IslandLock:case PageCommand::IslandUnlock:next.locked=true;break;
@@ -1232,7 +1370,8 @@ struct DynamicIslandSession::Impl {
             const IslandDisplay defaults;
             auto value=display;
             value.size=defaults.size;
-            value.material=defaults.material;
+            value.material=defaults.material;value.tint=defaults.tint;
+            value.tintStrength=defaults.tintStrength;value.paint=defaults.paint;
             value.hideFullscreen=defaults.hideFullscreen;
             value.topmost=defaults.topmost;
             value.hoverExpand=defaults.hoverExpand;
@@ -1241,6 +1380,7 @@ struct DynamicIslandSession::Impl {
             value.bounce=defaults.bounce;
             value.autoHide=defaults.autoHide;
             value.autoPopupEnabled=defaults.autoPopupEnabled;
+            value.copyPopupEnabled=defaults.copyPopupEnabled;
             if(dynamic_island::HasExpandedWidget(value.expandedWidgets,dynamic_island::ExpandedWidget::Countdown)){
                 if(value.countdownStyle==IslandCountdownStyle::Violet){
                     value.countdownSolidColor=defaults.countdownSolidColor;
@@ -1256,16 +1396,20 @@ struct DynamicIslandSession::Impl {
             if(saved){load=widget::LoadState::Loaded;model.CancelFocus();Paint();}
             return State(true,saved);
         }
-        case PageCommand::IslandAutoPopupOn:case PageCommand::IslandAutoPopupOff:{
+        case PageCommand::IslandAutoPopupOn:case PageCommand::IslandAutoPopupOff:
+        case PageCommand::IslandCopyPopupOn:case PageCommand::IslandCopyPopupOff:{
             auto value=display;
-            value.autoPopupEnabled=command==PageCommand::IslandAutoPopupOn;
+            if(command==PageCommand::IslandCopyPopupOn||command==PageCommand::IslandCopyPopupOff)
+                value.copyPopupEnabled=command==PageCommand::IslandCopyPopupOn;
+            else value.autoPopupEnabled=command==PageCommand::IslandAutoPopupOn;
             // A rejected save should leave existing popup feedback visible.
             if(!SaveDisplay(value)){
                 error="save";
                 return State(true,false);
             }
             display.autoPopupEnabled=value.autoPopupEnabled;
-            EachWindow([enabled=value.autoPopupEnabled](auto& target){target.SetAutoPopupEnabled(enabled);});
+            display.copyPopupEnabled=value.copyPopupEnabled;
+            EachWindow([&](auto& target){target.SetPopupPreferences(value.autoPopupEnabled,value.copyPopupEnabled);});
             load=widget::LoadState::Loaded;
             error.clear();
             return State(true,true);
@@ -1323,7 +1467,8 @@ struct DynamicIslandSession::Impl {
             case PageCommand::IslandResetAppearance:{
                 const IslandDisplay defaults;
                 value.size=defaults.size;
-                value.material=defaults.material;
+                value.material=defaults.material;value.tint=defaults.tint;
+                value.tintStrength=defaults.tintStrength;value.paint=defaults.paint;
                 break;
             }
             default:break;
@@ -1342,7 +1487,7 @@ struct DynamicIslandSession::Impl {
         const bool saved=Commit(next);return State(true,saved);
     }
     void Open() {if(stopped)return;auto next=prefs;next.enabled=true;if(Commit(next))EachWindow([](auto& target){target.Expand(true);});Notify();}
-    void ReleasePreview(){previewRenderer.reset();window.ReleasePreview();previewActive=false;SyncWeatherConsumer(prefs.enabled);}
+    void ReleasePreview(){previewRenderer.reset();window.ReleasePreview();}
     void Shutdown() {if(stopped)return;tools->onChanged={};SetToolsVisible(false);ClearNotifications();notificationReceiver.SetWakeTarget(nullptr,0,0);remoteMessageReceiver.SetWakeTarget(nullptr,0,0);notificationReceiver.Shutdown();remoteMessageReceiver.Shutdown();SyncNotificationWake(false);notificationsEnabled=false;ReleasePreview();EachWindow([](auto& target){target.SetTodoSource({});});StopWindows();SyncWeatherConsumer(false);stopped=true;model.CancelFocus();options.notify={};options.control={};options.openSettings={};options.editWidget={};options.weatherActive={};}
     ~Impl(){Shutdown();}
 };
@@ -1357,6 +1502,7 @@ std::optional<std::wstring> DynamicIslandSession::HandleNotifications(std::wstri
     return impl_->HandleNotifications(message);
 }
 std::optional<std::wstring> DynamicIslandSession::HandleTools(std::wstring_view message){return impl_->HandleTools(message);}
+std::optional<std::wstring> DynamicIslandSession::HandleAppearance(std::wstring_view message){return impl_->HandleAppearance(message);}
 void DynamicIslandSession::SetToolsVisible(bool visible){impl_->SetToolsVisible(visible);}
 std::wstring DynamicIslandSession::NotificationsState()const{return impl_->NotificationsState();}
 void DynamicIslandSession::PollNotifications(){impl_->PollNotifications();}
@@ -1367,12 +1513,7 @@ void DynamicIslandSession::Update(dynamic_island::Media media){
     if(!media.available&&impl_->external)return;
     if(media.available)impl_->external=false;
     impl_->Expect(media);
-    const auto old=impl_->model.Playback();impl_->model.Update(std::move(media));
-    const auto& next=impl_->model.Playback();
-    if(old.session!=next.session||old.id!=next.id||old.artwork!=next.artwork||old.title!=next.title||old.artist!=next.artist||
-       old.playing!=next.playing||old.available!=next.available||old.duration!=next.duration||old.lyrics!=next.lyrics||
-       static_cast<std::uint64_t>(old.position)!=static_cast<std::uint64_t>(next.position)||
-       old.energy!=next.energy||old.spectrum!=next.spectrum)impl_->Paint();
+    if(impl_->model.Update(std::move(media)))impl_->Paint();
 }
 void DynamicIslandSession::UpdateExternal(dynamic_island::Media media){impl_->UpdateExternalMedia(std::move(media));}
 void DynamicIslandSession::SetEnglish(bool english){

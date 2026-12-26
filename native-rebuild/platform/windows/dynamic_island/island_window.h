@@ -91,6 +91,15 @@ enum class IslandBounce { Subtle, Normal, Bouncy };
 inline unsigned SnapIslandHoverDelay(unsigned ms) { return ms<100?100:ms>1000?1000:((ms+25)/50)*50; }
 using IslandMonitor = DisplayMonitor;
 std::vector<IslandMonitor> ConnectedIslandMonitors();
+enum class IslandTintMode { Solid, Gradient, Cover };
+struct IslandPaint {
+    IslandTintMode mode = IslandTintMode::Solid;
+    std::uint32_t from = 0x508eff, to = 0xa882ff;
+    int direction = 0; // Right, down, down-right, up-right.
+};
+inline bool operator==(const IslandPaint& a, const IslandPaint& b) {
+    return a.mode==b.mode && a.from==b.from && a.to==b.to && a.direction==b.direction;
+}
 // User-facing visibility and layering choices.
 struct IslandDisplay {
     int screen=-1;               // -1 follows the primary display; 0 means all; 1..64 selects a connected screen.
@@ -101,9 +110,16 @@ struct IslandDisplay {
     IslandAnimationSpeed animationSpeed = IslandAnimationSpeed::Normal;
     IslandBounce bounce = IslandBounce::Normal;
     bool autoHide = true;        // Idle: tuck against the screen top, leaving a sliver to hover.
-    bool autoPopupEnabled = true;  // Surface playback changes and external clipboard copies.
+    bool autoPopupEnabled = true;  // Playback changes.
+    bool copyPopupEnabled = true;  // External clipboard copies, independent of history.
     IslandSize size = IslandSize::Standard;
     IslandMaterial material = IslandMaterial::None;
+    int tint = 0; // 0 preserves the original material, otherwise RGB + 1.
+    int tintStrength = -1; // -1 keeps the original material-specific strength.
+    IslandPaint paint;
+    int EffectiveTintStrength() const {
+        return tintStrength < 0 ? (material == IslandMaterial::None ? 44 : 32) : tintStrength;
+    }
     IslandShape shape = IslandShape::Capsule;
     IslandClockStyle clockStyle = IslandClockStyle::Simple;
     IslandCalendarStyle calendarStyle = IslandCalendarStyle::Default;
@@ -129,6 +145,7 @@ inline bool operator==(const IslandDisplay& a, const IslandDisplay& b) {
            a.hoverExpand == b.hoverExpand && a.hoverDelayMs == b.hoverDelayMs &&
            a.animationSpeed == b.animationSpeed && a.bounce == b.bounce && a.size == b.size && a.material == b.material &&
            a.autoHide == b.autoHide && a.autoPopupEnabled == b.autoPopupEnabled &&
+           a.copyPopupEnabled == b.copyPopupEnabled && a.tint == b.tint && a.tintStrength == b.tintStrength && a.paint==b.paint &&
            a.shape == b.shape && a.clockStyle == b.clockStyle && a.calendarStyle == b.calendarStyle &&
            a.countdownDate == b.countdownDate && a.countdownTitle == b.countdownTitle &&
            a.countdownCountUp == b.countdownCountUp &&
@@ -173,7 +190,7 @@ public:
     void Stop();
     // Applies new display options; recreates the window when layering changes.
     bool SetDisplay(const IslandDisplay&);
-    void SetAutoPopupEnabled(bool);
+    void SetPopupPreferences(bool playback, bool copy);
     void Update(IslandPresentation);
     // Shared weather readings for the compact widgets.
     void SetWeather(dynamic_island::Weather);

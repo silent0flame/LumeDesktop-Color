@@ -9,7 +9,8 @@ import {fileURLToPath} from 'node:url';
 
 test('production CSP loads QQ and Kugou covers in desktop and mobile layouts',
   {skip:process.env.LUME_UI_BROWSER_TESTS!=='1',timeout:60000},async t=>{
-  const ui=path.resolve(fileURLToPath(new URL('..',import.meta.url)));
+  const sourceUi=fileURLToPath(new URL('..',import.meta.url));
+  const ui=path.resolve(process.env.LUME_UI_PAYLOAD_ROOT||sourceUi);
   const csp=(await readFile(path.join(ui,'index.html'),'utf8'))
     .match(/<meta\s+http-equiv="Content-Security-Policy"[\s\S]*?>/)[0];
   const server=createServer(async(req,res)=>{
@@ -35,12 +36,13 @@ test('production CSP loads QQ and Kugou covers in desktop and mobile layouts',
   const png=new PNG({width:32,height:32});
   for(let i=0;i<png.data.length;i+=4)png.data.set([40,180,120,255],i);
   const image=PNG.sync.write(png);
-  const evidence=path.resolve(ui,'../../build-artifacts/native-rebuild/music-cover-csp');
+  const evidence=path.resolve(sourceUi,'../../build-artifacts/native-rebuild/music-cover-csp');
   await mkdir(evidence,{recursive:true});
   browser=await chromium.launch({headless:true,channel:'msedge'});
   const origin=`http://127.0.0.1:${server.address().port}`;
   const covers=['https://qpic.y.qq.com/music_cover/fixture.jpg','https://music-file.y.qq.com/playlist/fixture.jpg','https://img.kgimg.com/stdmusic/fixture.jpg'];
-  const avatars=['https://thirdqq.qlogo.cn/fixture.png','https://qpic.y.qq.com/qqmusic/avatar/fixture/140'];
+  const avatars=['https://thirdqq.qlogo.cn/fixture.png','https://qpic.y.qq.com/qqmusic/avatar/fixture/140',
+    'https://p3.douyinpic.com/fixture.png','https://p1-douyin.byteimg.com/fixture.png'];
   for(const width of [1440,390]) {
     const page=await browser.newPage({viewport:{width,height:900}});
     const errors=[],violations=[];
@@ -74,6 +76,7 @@ test('production CSP loads QQ and Kugou covers in desktop and mobile layouts',
     await images.evaluateAll(nodes=>Promise.all(nodes.map(node=>node.decode())));
     assert.ok((await images.evaluateAll(nodes=>nodes.map(node=>node.naturalWidth))).every(width=>width===32));
     const avatarImages=page.locator('.avatar-fixture');
+    assert.equal(await avatarImages.count(),avatars.length);
     await avatarImages.evaluateAll(nodes=>Promise.all(nodes.map(node=>node.decode())));
     assert.ok((await avatarImages.evaluateAll(nodes=>nodes.map(node=>node.naturalWidth))).every(width=>width===32));
     violations.push(...await page.evaluate(()=>coverViolations));

@@ -30,6 +30,8 @@ void TestExactVersionedCommands() {
     Expect(ParsePageCommand(L"v1|dynamicIsland|countdownStyle|standard") == PageCommand::IslandCountdownStandard &&
            ParsePageCommand(L"v1|dynamicIsland|countdownStyle|violet") == PageCommand::IslandCountdownViolet,
            "countdown style commands");
+    Expect(ParsePageCommand(L"v1|dynamicIsland|tint|16777217") == PageCommand::Invalid &&
+           ParsePageCommand(L"v1|dynamicIsland|tint|00") == PageCommand::Invalid, "invalid tint");
     Expect(ParsePageCommand(L"v1|dynamicIsland|countdownStyle|anniversary") == PageCommand::Invalid &&
            ParsePageCommand(L"v1|dynamicIsland|countdownStyle|unknown") == PageCommand::Invalid,
            "unknown countdown style is rejected");
@@ -146,6 +148,8 @@ void TestExactVersionedCommands() {
         {L"v1|dynamicIsland|preview|compact", PageCommand::IslandPreviewCompact},
         {L"v1|dynamicIsland|preview|expanded", PageCommand::IslandPreviewExpanded},
         {L"v1|dynamicIsland|preview|stop", PageCommand::IslandPreviewStop},
+        {L"v1|dynamicIsland|tint|0", PageCommand::IslandTintFirst},
+        {L"v1|dynamicIsland|tint|16777216", PageCommand::IslandTintLast},
         {L"v1|dynamicIsland|screen|0", PageCommand::IslandScreenFirst},
         {L"v1|dynamicIsland|screen|1", static_cast<PageCommand>(static_cast<int>(PageCommand::IslandScreenFirst)+1)},
         {L"v1|dynamicIsland|screen|64", PageCommand::IslandScreenLast},
@@ -170,6 +174,16 @@ void TestExactVersionedCommands() {
         L"v1|dynamicIsland|hoverDelayMs|0100",L"v1|dynamicIsland|hoverDelayMs|100.0",L"v1|dynamicIsland|hoverDelayMs|+100",
         L"v1|dynamicIsland|hoverDelayMs|-100",L"v1|dynamicIsland|animationSpeed|Slow",L"v1|dynamicIsland|bounce|large"})
         Expect(ParsePageCommand(message)==PageCommand::Invalid,"invalid island animation preferences rejected");
+    Expect(ParsePageCommand(L"v1|dynamicIsland|copyPopupEnabled|false")==PageCommand::IslandCopyPopupOff&&
+           ParsePageCommand(L"v1|dynamicIsland|copyPopupEnabled|true")==PageCommand::IslandCopyPopupOn&&
+           ParsePageCommand(L"v1|dynamicIsland|tintStrength|0")==PageCommand::IslandTintStrengthFirst&&
+           ParsePageCommand(L"v1|dynamicIsland|tintStrength|100")==PageCommand::IslandTintStrengthLast&&
+           ParsePageCommand(L"v1|dynamicIsland|sampleExpanded|100")==PageCommand::IslandSampleExpandedLast&&
+           ParsePageCommand(L"v1|dynamicIsland|sampleCompact|0")==PageCommand::IslandSampleCompactFirst,
+           "independent copy popup and tint commands");
+    for(const auto* message:{L"v1|dynamicIsland|tintStrength|-1",L"v1|dynamicIsland|tintStrength|101",
+        L"v1|dynamicIsland|sampleCompact|101",L"v1|dynamicIsland|sampleExpanded|01",L"v1|dynamicIsland|copyPopupEnabled|1"})
+        Expect(ParsePageCommand(message)==PageCommand::Invalid,"invalid strength or popup argument rejected");
     Expect(lume::ui::ParsePageJson(L"\"v1|dynamicIsland|autoPopupEnabled|true\"")==PageCommand::IslandAutoPopupOn &&
            lume::ui::ParsePageJson(L"\"v1|dynamicIsland|autoPopupEnabled|false\"")==PageCommand::IslandAutoPopupOff,
            "automatic popup accepts both exact boolean commands from WebView JSON");

@@ -7,6 +7,7 @@ import {todoBoardMarkup} from './todo-board.js';
 import {islandNotificationsPage,syncIslandNotifications} from './island-notifications.js';
 import {islandToolsPage} from './island-tools.js';
 import {islandStyles,syncIslandStyles} from './island-styles.js';
+import {paintControls,lookControls,syncAppearance,tintActive,validPaint,validLooks} from './island-appearance.js';
 
 // Focus remains hidden; music, the calendar, to-dos, clock, performance and countdown
 // are offered. The host keeps any saved layout and projects
@@ -27,11 +28,15 @@ export function validIslandState(m) {
   const screens=Object.hasOwn(m||{},'screen')&&Array.isArray(m.screens);
   const hasScreenNames=Object.hasOwn(m||{},'screenNames');
   const animation=['hoverDelayMs','animationSpeed','bounce'].some(key=>Object.hasOwn(m||{},key));
-  const hasAutoPopup=Object.hasOwn(m||{},'autoPopupEnabled');
-  return !!m && typeof m==='object' && !Array.isArray(m) && Object.keys(m).length===keys.length+(Object.hasOwn(m,'expandedLayout')?1:0)+(Object.hasOwn(m,'clockStyle')?1:0)+(Object.hasOwn(m,'calendarStyle')?1:0)+(Object.hasOwn(m,'countdownStyle')?1:0)+['countdownDate','countdownTitle','countdownReminder'].filter(key=>Object.hasOwn(m,key)).length+(Object.hasOwn(m,'shape')?1:0)+(compact?2:0)+(screens?2:0)+(hasScreenNames?1:0)+(animation?3:0)+(hasAutoPopup?1:0) &&
+  const optional=['autoPopupEnabled','copyPopupEnabled','tint','tintStrength','paint','looks'].filter(key=>Object.hasOwn(m||{},key));
+  return !!m && typeof m==='object' && !Array.isArray(m) && Object.keys(m).length===keys.length+(Object.hasOwn(m,'expandedLayout')?1:0)+(Object.hasOwn(m,'clockStyle')?1:0)+(Object.hasOwn(m,'calendarStyle')?1:0)+(Object.hasOwn(m,'countdownStyle')?1:0)+['countdownDate','countdownTitle','countdownReminder'].filter(key=>Object.hasOwn(m,key)).length+(Object.hasOwn(m,'shape')?1:0)+(compact?2:0)+(screens?2:0)+(hasScreenNames?1:0)+(animation?3:0)+optional.length &&
+    (!Object.hasOwn(m,'tint')||Number.isInteger(m.tint)&&m.tint>=0&&m.tint<=0x1000000) &&
+    (!Object.hasOwn(m,'paint')||validPaint(m.paint))&&(!Object.hasOwn(m,'looks')||validLooks(m.looks))&&
     keys.every(key=>Object.hasOwn(m,key)) && m.version===1 && m.type==='dynamicIsland-state' &&
     ['enabled','running','locked','expanded','focusing','finished','saved','hideFullscreen','topmost','hover','autoHide'].every(key=>typeof m[key]==='boolean') &&
-    (!hasAutoPopup||typeof m.autoPopupEnabled==='boolean') &&
+    (!Object.hasOwn(m,'autoPopupEnabled')||typeof m.autoPopupEnabled==='boolean') &&
+    (!Object.hasOwn(m,'copyPopupEnabled')||typeof m.copyPopupEnabled==='boolean') &&
+    (!Object.hasOwn(m,'tintStrength')||Number.isInteger(m.tintStrength)&&m.tintStrength>=0&&m.tintStrength<=100) &&
     islandSizes.includes(m.size) && islandMaterials.includes(m.material) &&
     (!Object.hasOwn(m,'shape')||['standard','capsule'].includes(m.shape)) &&
     (!Object.hasOwn(m,'expandedLayout')||validExpandedLayout(m.expandedLayout)) &&
@@ -46,7 +51,7 @@ export function validIslandState(m) {
     (!hasScreenNames||screens&&validScreenNames(m.screenNames,m.screens.length))&&
     (!animation||(validIslandHoverDelay(m.hoverDelayMs)&&islandAnimationSpeeds.includes(m.animationSpeed)&&islandBounces.includes(m.bounce)))&&
     Number.isInteger(m.remaining) && m.remaining>=0 && m.remaining<=1500 &&
-    ['fresh','loaded','recovered','failed'].includes(m.loadStatus) && ['','runtime','save','rollback','screen'].includes(m.error) &&
+    ['fresh','loaded','recovered','failed'].includes(m.loadStatus) && ['','runtime','save','rollback','screen','appearance'].includes(m.error) &&
     ['snapshot','applied'].includes(m.result) && (!m.running || m.enabled) &&
     (!m.saved || (m.result==='applied' && !m.error && m.loadStatus==='loaded'));
 }
@@ -85,16 +90,52 @@ export function validIslandPreview(m) {
     (m.error==='render'?m.image===''&&m.width===0&&m.height===0:
       m.width===960&&m.height===300&&m.image.length<1500000&&/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+=*$/.test(m.image));
 }
+const tintHex=value=>'#'+(value?value-1:0).toString(16).padStart(6,'0');
+export function showTintStrength(input,value){
+  input.value=String(value);
+  input.setAttribute('aria-valuetext',value+'%');
+  input.style.setProperty('--range-progress',value+'%');
+  input.closest('[data-tint-range]').querySelector('output').textContent=value+'%';
+}
+function appearancePreview(){
+  return `<details class="island-sample" data-island-sample>
+    <summary>${t('外观预览','Appearance preview')}</summary>
+    <div class="island-sample__switch">
+      <div class="island-appearance__segments" role="group" aria-label="${t('预览状态','Preview mode')}">
+        <button type="button" data-sample-mode="compact" aria-pressed="true">${t('收起','Compact')}</button>
+        <button type="button" data-sample-mode="expanded" aria-pressed="false">${t('展开','Expanded')}</button>
+      </div>
+      <span>${t('示例背景，玻璃效果以桌面为准','Sample background. Glass may look different on your desktop.')}</span>
+    </div>
+    <div class="island-sample__stage">
+      <img hidden alt="${t('灵动岛外观预览','Island appearance preview')}">
+      <span role="status">${t('正在生成预览…','Rendering preview…')}</span>
+      <button type="button" data-sample-retry hidden>${t('重试','Retry')}</button>
+    </div>
+  </details>`;
+}
+function tintControls(value,disabled){
+  const colors=[[0,t('默认','Default')],[0x508eff+1,t('蓝色','Blue')],[0xa882ff+1,t('紫色','Purple')],
+    [0xff79a7+1,t('粉色','Pink')],[0xffac52+1,t('琥珀色','Amber')],[0x36d6ae+1,t('薄荷绿','Mint')]];
+  const custom=t('自定义颜色','Custom color');
+  return `<div class="island-tints" role="group" aria-labelledby="island-tint-label">
+    ${colors.map(([id,name])=>`<button type="button" data-island-tint="${id}" title="${name}" aria-label="${name}" aria-pressed="${value===id}" ${disabled?'disabled':''}>${id?`<span style="background:${tintHex(id)}"></span>`:name}</button>`).join('')}
+    <input type="color" data-island-custom-tint aria-label="${custom}" title="${custom}" value="${tintHex(value)}" ${disabled?'disabled':''}>
+  </div>`;
+}
 const materialOptions=()=>[['none',t('纯黑','Black')],['liquid-glass',t('液态玻璃','Liquid glass')],['frosted-glass',t('磨砂玻璃','Frosted glass')],['acrylic',t('亚克力材质','Acrylic')]];
 const sizeOptions=()=>[['small',t('小','Small')],['standard',t('标准','Standard')],['large',t('大','Large')]];
 const behaviorToggles=()=>[
   ['autoHide',t('空闲时隐藏','Hide when idle')],
   ['autoPopupEnabled',t('播放弹出','Pop up on playback'),
-    t('开始播放或切换歌曲、视频，以及复制内容时显示胶囊。','Show the island when a song or video starts or changes, or when you copy something.')],
+    t('播放、暂停或切换歌曲和视频时显示胶囊。','Show the island when media plays, pauses or changes.')],
+  ['copyPopupEnabled',t('复制弹出','Pop up on copy'),
+    t('复制内容时显示胶囊。关闭后不影响剪贴板历史。','Show the island when you copy something. Clipboard history is independent.')],
 ];
 export function islandStatus(state) {
   const status=state.dynamicIslandStatus;
   if(status==='loading')return t('正在读取设置…','Loading settings…');
+  if(status==='error'&&state.dynamicIslandError==='appearance')return t('外观设置无效，请检查配色或方案名称。','Check the colors or look name and try again.');
   if(status==='saving')return '';
   if(status==='unavailable')return t('桌面宿主未连接，设置未保存','Desktop host disconnected. Settings were not saved.');
   if(status==='error'&&state.dynamicIslandError==='screen')return t('所选屏幕已断开，请选择其他屏幕','The selected screen was disconnected. Choose another screen.');
@@ -114,6 +155,13 @@ function islandHome(state) {
   return `<div class="island-home" data-island-home>
     <div class="island-home__main" role="region" aria-label="${t('展开态组件与样式','Expanded widgets and styles')}">
     <div class="island-home__components-scroll">
+    ${appearancePreview()}
+    ${lookControls(p,busy(state))}
+    <details class="island-base-material" data-glass-wrap hidden>
+      <summary>${t('高级材质设置','Advanced material settings')}</summary>
+      <p>${t('先调整底层材质，再叠加右侧的背景颜色。此处恢复默认只重置材质参数。','The background tint is applied over this base. Reset here changes only material settings.')}</p>
+      ${glassSettingsSection('dynamicIsland')}
+    </details>
     <section class="island-component-workspace is-expanded" data-island-component-workspace>
     <div class="island-component-workspace__head">
       <div class="island-component-workspace__title"><h2 data-island-component-title>${t('展开态组件','Expanded widgets')}</h2><span class="island-component-summary" data-island-component-summary aria-label="${t('已启用组件','Enabled widgets')}">${expandedSelectionSummary(p.expandedLayout??1)}</span></div>
@@ -126,7 +174,7 @@ function islandHome(state) {
     <aside class="island-appearance" aria-label="${t('灵动岛设置','Island settings')}">
       <h2 class="island-inspector-title">${t('设置','Settings')}</h2>
       <div class="island-appearance__scroll">
-      <div class="island-appearance__head"><h2>${t('外观','Appearance')}</h2>${settingsResetButton('dynamicIsland-resetAppearance',busy(state),{title:t('恢复当前样式的默认外观','Restore default appearance for the current style'),className:'island-appearance__reset'})}</div>
+      <div class="island-appearance__head"><h2>${t('外观','Appearance')}</h2>${settingsResetButton('dynamicIsland-resetAppearance',busy(state),{title:t('重置大小、材质选择、背景颜色和浓度，保留形态和高级参数','Reset size, material selection, background tint and strength. Keep shape and advanced settings.'),className:'island-appearance__reset'})}</div>
       <div class="island-appearance__body">
         <div class="island-appearance__row island-appearance__row--inline">
           <div class="island-appearance__label" id="island-shape-label">${t('灵动岛形态','Island shape')}</div>
@@ -139,6 +187,18 @@ function islandHome(state) {
           <div class="island-appearance__segments" role="group" aria-labelledby="island-material-label">
             ${materialOptions().map(([value,label])=>`<button type="button" data-island-preference="material" data-value="${value}" aria-pressed="${p.material===value}" ${busy(state)?'disabled':''}>${label}</button>`).join('')}
           </div>
+        </div>
+        <div class="island-appearance__row">
+          <div class="island-appearance__label" id="island-tint-label">${t('背景叠色','Background tint')}</div>
+          ${paintControls(p,tintControls(p.tint??0,busy(state)),busy(state))}
+          <div class="setting-range island-tint-strength" data-tint-range ${tintActive(p)?'':'hidden'}>
+            <label for="island-tint-strength">${t('叠色浓度','Tint strength')}</label>
+            <div class="island-animation__delay">
+              <input id="island-tint-strength" type="range" min="0" max="100" step="1" value="${p.tintStrength??44}" ${busy(state)||!tintActive(p)?'disabled':''}>
+              <output for="island-tint-strength">${p.tintStrength??44}%</output>
+            </div>
+          </div>
+          <button type="button" class="island-base-link" data-base-link ${p.material==='none'?'hidden':''}>${t('调整底层材质','Adjust base material')}</button>
         </div>
         <div class="island-appearance__row">
           <div class="island-appearance__label" id="island-size-label">${t('大小','Size')}</div>
@@ -220,7 +280,6 @@ export function islandPage(state,tab='settings') {
           </div>`;
         }).join('')}
       </section>
-      <section class="island-settings__section" data-glass-wrap hidden>${glassSettingsSection('dynamicIsland')}</section>
       ${settingsReset('dynamicIsland-reset',disabled,{currentStyle:true})}
     </div>`;
   const details=
@@ -255,6 +314,24 @@ export function syncIslandControls(root,state) {
       button.setAttribute('aria-pressed',String(p[button.dataset.islandPreference]===button.dataset.value));
       syncBusy(button);
     });
+    home.querySelectorAll('[data-island-tint]').forEach(button=>{
+      button.setAttribute('aria-pressed',String(Number(button.dataset.islandTint)===(p.tint??0)));
+      syncBusy(button);
+    });
+    const picker=home.querySelector('[data-island-custom-tint]');
+    if(picker){picker.value=tintHex(p.tint);syncBusy(picker);}
+    syncAppearance(home,p,disabled,syncBusy);
+    const strength=home.querySelector('#island-tint-strength');
+    if(strength){
+      const pending=state.dynamicIslandStatus==='saving';
+      strength.closest('[data-tint-range]').hidden=!tintActive(p);
+      if(!pending)delete strength.dataset.submitted;
+      if(!strength.hasAttribute('data-dragging')||disabled)
+        showTintStrength(strength,Number(strength.dataset.submitted??p.tintStrength??44));
+      syncBusy(strength,disabled||!tintActive(p));
+    }
+    const baseLink=home.querySelector('[data-base-link]');
+    if(baseLink)baseLink.hidden=p.material==='none';
     const screens=home.querySelector('[data-island-screen-options]');
     if(screens){
       const ids=screenIds(p).join(',');

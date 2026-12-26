@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import {writeFile} from 'node:fs/promises';
+import {readFile,writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {createBrowserHarness} from './component-settings-browser.mjs';
 import {validHostMessage} from '../bridge.js';
@@ -13,7 +13,7 @@ const island={version:1,type:'dynamicIsland-state',enabled:true,running:true,loc
 const settings={version:1,type:'app-settings-state',revision:1,language:'zh-CN',performanceSettings:{fullscreenBehavior:'pause',focusBehavior:'ignore',batteryBehavior:'ignore',powerSaverBehavior:'ignore',remoteDesktopBehavior:'pause',restartAfterLockScreen:false,displayPausePolicy:'per-display',algorithm:'grid'},
   autostart:false,busy:false,error:'',update:{status:'idle',version:'',progress:0}};
 
-function installFixture({island,settings,language}) {
+function installFixture({island,settings,language,sample}) {
   const listeners=new Set(),commands=[];
   let current=structuredClone(island),pending=null,revision=1;
   const receive=message=>listeners.forEach(listener=>listener({data:message}));
@@ -43,14 +43,33 @@ function installFixture({island,settings,language}) {
       } else if(typeof command==='string'&&/^v1\|dynamicIsland\|screen\|\d+$/.test(command)) {
         if(pending!==null)throw new Error('Duplicate display policy request while saving');
         pending={key:'screen',value:Number(command.split('|')[3])};
-      } else if(typeof command==='string'&&/^v1\|dynamicIsland\|(hover|autoPopupEnabled)\|(true|false)$/.test(command)) {
+      } else if(typeof command==='string'&&/^v1\|dynamicIsland\|(hover|autoPopupEnabled|copyPopupEnabled)\|(true|false)$/.test(command)) {
         if(pending!==null)throw new Error('Duplicate island setting request while saving');
         const [, , key, value]=command.split('|');
         pending={key,value:value==='true'};
-      } else if(typeof command==='string'&&/^v1\|dynamicIsland\|(hoverDelayMs|animationSpeed|bounce)\|[^|]+$/.test(command)) {
+      } else if(typeof command==='string'&&/^v1\|dynamicIsland\|(hoverDelayMs|animationSpeed|bounce|tint|tintStrength|material)\|[^|]+$/.test(command)) {
         if(pending!==null)throw new Error('Duplicate animation request while saving');
         const [, , key, value]=command.split('|');
-        pending={key,value:key==='hoverDelayMs'?Number(value):value};
+        pending={key,value:['hoverDelayMs','tint','tintStrength'].includes(key)?Number(value):value};
+      } else if(typeof command==='string'&&/^v1\|dynamicIsland\|(preview\|(compact|expanded)|sample(Compact|Expanded)\|\d+)$/.test(command)){
+        const mode=command.toLowerCase().includes('expanded')?'expanded':'compact';
+        if(sample&&sample.mode===mode){queueMicrotask(()=>receive(sample));return;}
+        queueMicrotask(()=>receive({version:1,type:'dynamicIsland-preview',mode,shape:current.shape,
+          size:current.size,material:current.material,width:960,height:300,error:'',
+          image:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='}));
+      } else if(command?.scope==='island-appearance'){
+        const {action,name}=command;
+        const {shape,material,size,tint=0,tintStrength=44,paint,looks=[]}=current;
+        const look={name,shape,material,size,tint,tintStrength,paint};
+        if(action==='paint')current.paint=command.paint;
+        if(action==='save')current.looks=[...looks,look];
+        if(action==='replace')current.looks=looks.map(x=>x.name===name?look:x);
+        if(action==='remove')current.looks=looks.filter(x=>x.name!==name);
+        if(action==='apply'){
+          const {name:ignored,...rest}=looks.find(x=>x.name===name);
+          Object.assign(current,rest);
+        }
+        queueMicrotask(()=>receive({...structuredClone(current),result:'applied',saved:true,error:''}));
       } else if(command?.scope==='app-settings'&&command.action==='snapshot') {
         queueMicrotask(()=>receive({...settings,language,revision:++revision}));
       }
@@ -86,6 +105,9 @@ test('real settings entry: display, expansion and animation settings follow nati
           for(const viewport of [{width:1712,height:960},{width:1536,height:864},{width:1280,height:720},{width:960,height:540},{width:680,height:864}]) {
             await page.setViewportSize(viewport);
             await page.evaluate(()=>new Promise(requestAnimationFrame));
+            assert.ok(await page.locator('[data-island-preference="material"]').evaluateAll(buttons=>
+              buttons.length===4&&buttons.every(button=>button.scrollWidth<=button.clientWidth+1)),
+              'each material name fits inside its own button');
             const columns=await page.evaluate(()=>{
               const box=selector=>{
                 const element=document.querySelector(selector),r=element.getBoundingClientRect();
@@ -326,6 +348,109 @@ test('real settings entry: display, expansion and animation settings follow nati
   t.diagnostic(`Screenshots and layout evidence: ${harness.output}`);
 });
 
+test('appearance preview, setting shortcuts and experiment navigation in the manager',{
+  skip:process.env.LUME_UI_BROWSER_TESTS!=='1',timeout:45000,
+},async()=>{
+  const harness=await createBrowserHarness(fileURLToPath(new URL('../../../build-artifacts/native-rebuild/color-review/browser',import.meta.url)));
+  try{
+    const page=await harness.browser.newPage({viewport:{width:1280,height:800},reducedMotion:'reduce'});
+    page.setDefaultTimeout(5000);
+    const errors=[];
+    page.on('pageerror',error=>errors.push(error.message));
+    const sample=process.env.LUME_NATIVE_SAMPLE?JSON.parse(await readFile(process.env.LUME_NATIVE_SAMPLE,'utf8')):null;
+    if(sample)assert.ok(validHostMessage(sample),'accept the actual native preview frame');
+    await page.addInitScript(installFixture,{island:{...island,tint:0,tintStrength:44,copyPopupEnabled:true,autoPopupEnabled:true},settings,language:'zh-CN',sample});
+    await page.goto(harness.origin);
+    const click=selector=>page.locator(selector).first().click();
+    const reply=()=>page.evaluate(()=>window.islandScreensFixture.reply());
+    const waitCommand=command=>page.waitForFunction(command=>window.islandScreensFixture.commands.includes(command),command);
+    await click('[data-island-tint]:nth-child(2)');
+    await reply();
+    await click('[data-tint-mode="gradient"]');
+    await page.locator('[data-gradient-color="from"]').waitFor({state:'visible'});
+    await click('[data-island-sample] summary');
+    await page.locator('[data-island-sample] img').waitFor({state:'visible'});
+    await click('[data-sample-mode="expanded"]');
+    await waitCommand('v1|dynamicIsland|preview|expanded');
+    const slider=page.locator('#island-tint-strength');
+    await slider.evaluate(input=>{input.value='61';input.dispatchEvent(new Event('input',{bubbles:true}));});
+    await waitCommand('v1|dynamicIsland|sampleExpanded|61');
+    assert.equal(await page.evaluate(()=>window.islandScreensFixture.commands.includes('v1|dynamicIsland|tintStrength|61')),false);
+    await slider.dispatchEvent('change');
+    await reply();
+    assert.equal(await slider.inputValue(),'61');
+    if(sample)await page.waitForFunction(()=>document.querySelector('[data-island-sample] img')?.naturalWidth===960);
+    await click('[data-island-looks] summary');
+    const name=page.locator('[data-look-name]');
+    await name.fill('蓝紫暮色');
+    await name.press('Enter');
+    await page.locator('[data-look-index="0"]').waitFor();
+    assert.equal(await name.inputValue(),'');
+    await page.screenshot({path:path.join(harness.output,'appearance.png')});
+    await name.fill('蓝紫暮色');
+    assert.ok(await page.locator('[data-look-action="save"]').isDisabled());
+    await name.fill('');
+    await click('[data-gradient-direction="3"]');
+    await click('[data-gradient-swap]');
+    const from=page.locator('[data-gradient-color="from"]');
+    assert.equal(await from.inputValue(),'#a882ff');
+    await from.evaluate(input=>{input.value='#ff6347';input.dispatchEvent(new Event('change',{bubbles:true}));});
+    await click('[data-tint-mode="cover"]');
+    assert.equal(await page.locator('[data-look-index]').getAttribute('aria-current'),'false');
+    assert.ok(await page.locator('[data-paint-panel="cover"]').isVisible());
+    assert.ok(await slider.isVisible());
+    await click('[data-look-action="apply"]');
+    assert.equal(await page.locator('[data-look-index]').getAttribute('aria-current'),'true');
+    assert.equal(await from.inputValue(),'#508eff');
+    assert.equal(await page.locator('[data-gradient-direction="0"]').getAttribute('aria-pressed'),'true');
+    await click('[data-tint-mode="cover"]');
+    await click('[data-look-action="replace"]');
+    await click('[data-look-action="confirm"]');
+    assert.match(await page.locator('.island-look__info').textContent(),/封面/);
+    await click('[data-look-action="remove"]');
+    await click('[data-look-action="cancel"]');
+    assert.equal(await page.locator('[data-look-index]').count(),1);
+    await click('[data-look-action="remove"]');
+    await click('[data-look-action="confirm"]');
+    assert.equal(await page.locator('[data-look-index]').count(),0);
+    await click('[data-tint-mode="solid"]');
+    assert.equal(await page.locator('[data-island-custom-tint]').inputValue(),'#508eff');
+    await click('[data-island-looks] summary');
+    await click('[data-island-sample] summary');
+    await waitCommand('v1|dynamicIsland|preview|stop');
+    await click('[data-island-preference="material"][data-value="liquid-glass"]');
+    await reply();
+    await click('[data-base-link]');
+    await page.locator('[data-glass-color="tint"]').waitFor({state:'visible'});
+    await page.screenshot({path:path.join(harness.output,'base-material.png')});
+    await click('[data-tab="settings"]');
+    await click('[data-action="dynamicIsland-copyPopupEnabled"]');
+    await reply();
+    assert.equal(await page.locator('[data-action="dynamicIsland-autoPopupEnabled"]').getAttribute('aria-checked'),'true');
+    assert.equal(await page.locator('[data-action="dynamicIsland-copyPopupEnabled"]').getAttribute('aria-checked'),'false');
+    await click('[data-action="back"]');
+    await click('[data-view="labs"]');
+    for(const id of ['radial','minimize','notes'])assert.equal(await page.locator(`[data-open="${id}"]`).count(),1);
+    await page.screenshot({path:path.join(harness.output,'labs.png')});
+    await click('[data-open="radial"]');
+    await page.locator('[data-settings-scope="radial"]').waitFor();
+    await click('[data-action="back"]');
+    await click('[data-open="minimize"]');
+    await page.locator('[data-settings-scope="minimize"]').waitFor();
+    await click('[data-action="back"]');
+    await click('[data-action="back"]');
+    const search=page.locator('.SearchInput');
+    await search.fill('clipboard history');await search.press('Enter');
+    await click('[data-setting-result]');
+    await page.locator('[data-island-tools]').waitFor();
+    await click('[data-action="back"]');
+    await search.fill('自启');await search.press('Enter');
+    await click('[data-setting-result]');
+    await page.locator('[data-setting="autostart"]').waitFor();
+    assert.deepEqual(errors,[]);
+  }finally{await harness.close();}
+});
+
 test('real settings entry: playback popup waits for native confirmation and preserves focus',{
   skip:process.env.LUME_UI_BROWSER_TESTS!=='1',timeout:30000,
 },async t=>{
@@ -339,12 +464,23 @@ test('real settings entry: playback popup waits for native confirmation and pres
         await page.addInitScript(installFixture,{island:{...island,enabled:false,running:false},settings,language});
         await page.goto(harness.origin);
         await page.locator('[data-island-screen-options]').waitFor();
+        await page.locator('[data-tint-mode="gradient"]').click();
+        if(language==='en')await page.evaluate(()=>document.documentElement.dataset.uiTheme='light-blue');
+        await page.locator('[data-island-looks] summary').click();
+        await page.locator('[data-look-name]').fill('A very long example name');
+        await page.locator('[data-look-action="save"]').click();
+        await page.locator('[data-look-index]').waitFor();
+        assert.deepEqual(await page.evaluate(()=>Array.from(document.querySelectorAll('.island-look,.island-looks,.island-paint,.island-paint button'))
+          .filter(el=>el.scrollWidth>el.clientWidth+1).map(el=>el.outerHTML.slice(0,120))),[]);
+        await page.screenshot({path:path.join(harness.output,`looks-${width}-${language}.png`)});
         await page.locator('[data-tab="settings"]').click();
         const popup=page.getByRole('switch',{name:language==='zh-CN'?'播放弹出':'Pop up on playback',exact:true});
         const commands=()=>page.evaluate(()=>window.islandScreensFixture.commands.filter(
           command=>typeof command==='string'&&command.startsWith('v1|dynamicIsland|autoPopupEnabled|')));
         assert.equal(await popup.getAttribute('aria-checked'),'true');
-        assert.match(await page.locator(`#${await popup.getAttribute('aria-describedby')}`).textContent(),language==='zh-CN'?/复制内容/:/copy something/);
+        const copyPopup=page.getByRole('switch',{name:language==='zh-CN'?'复制弹出':'Pop up on copy',exact:true});
+        assert.match(await page.locator(`#${await copyPopup.getAttribute('aria-describedby')}`).textContent(),language==='zh-CN'?/复制内容/:/copy something/);
+        assert.doesNotMatch(await page.locator(`#${await popup.getAttribute('aria-describedby')}`).textContent(),/复制内容|copy something/);
         await popup.click();
         assert.equal(await popup.getAttribute('aria-disabled'),'true');
         assert.equal(await popup.getAttribute('aria-checked'),'true');

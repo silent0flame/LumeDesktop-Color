@@ -39,14 +39,26 @@ export function glassValue(key,value) {
 export const glassDecimals=key=>{const step=glassRanges[key][2];return step>=1?0:step>=0.1?1:step>=0.01?2:3;};
 export function validGlassSettingsCommand(action,fields={}) {
   if(action==='snapshot')return exact(fields,[]);
+  if(action==='palette'){
+    if(!exact(fields,['paletteId','values'])||!validPaletteId(fields.paletteId)||
+       !fields.values||typeof fields.values!=='object'||Array.isArray(fields.values))return false;
+    const entries=Object.entries(fields.values);
+    return entries.length>0&&entries.length<=13&&entries.every(([scope,values])=>
+      glassComponents.includes(scope)&&!['notes','radial'].includes(scope)&&
+      (exact(values,['acrylicColor','acrylicOpacity'])||exact(values,['tintRed','tintGreen','tintBlue','tintAlpha']))&&
+      Object.entries(values).every(([key,value])=>validGlassValue(key,value)));
+  }
   if(action==='reset')return glassComponents.includes(fields?.component)&&(exact(fields,['component'])||
     (exact(fields,['component','target'])&&['glass','acrylic'].includes(fields.target)));
   return action==='set'&&exact(fields,['component','key','value','final'])&&glassComponents.includes(fields.component)&&
     validGlassValue(fields.key,fields.value)&&typeof fields.final==='boolean';
 }
+const validPaletteId=value=>Number.isInteger(value)&&value>0&&value<=2147483647;
 export function validGlassSettingsState(message) {
   const keys=Object.keys(glassDefaults());
-  return exact(message,['version','type','components','saved'])&&message.version===1&&message.type==='glass-settings-state'&&
+  const extra=Object.hasOwn(message??{},'paletteId')?['paletteId','paletteSaved']:[];
+  return exact(message,['version','type','components','saved',...extra])&&message.version===1&&message.type==='glass-settings-state'&&
+    (!extra.length||validPaletteId(message.paletteId)&&typeof message.paletteSaved==='boolean'&&(!message.paletteSaved||message.saved))&&
     typeof message.saved==='boolean'&&exact(message.components,glassComponents)&&
     glassComponents.every(component=>exact(message.components[component],keys)&&
       keys.every(key=>validGlassValue(key,message.components[component][key])));

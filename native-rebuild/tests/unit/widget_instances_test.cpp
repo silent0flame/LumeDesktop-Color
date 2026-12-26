@@ -165,6 +165,26 @@ int main() {
         };
         const auto almanacPart = [](const std::wstring& state) { return state.substr(state.find(L"\"almanac\":")); };
         {
+            const auto palettePath=(root/"palette.json").u8string();
+            constexpr auto apply=LR"({"version":1,"scope":"glass-settings","action":"palette","paletteId":17,"values":{"dock":{"acrylicColor":1234,"acrylicOpacity":75},"almanac":{"tintRed":80,"tintGreen":100,"tintBlue":160,"tintAlpha":0.35}}})";
+            lume::shell::GlassSettingsSession palette(palettePath);
+            palette.SetResolver([&](uint32_t kind){return kind==scope::Almanac?added:kind;});
+            const auto reply=palette.Handle(apply);
+            Expect(reply&&Has(*reply,L"\"paletteSaved\":true")&&Has(*reply,L"\"paletteId\":17")&&
+                Has(*reply,L"\"acrylicColor\":1234")&&Has(*reply,L"\"tintAlpha\":0.35"),"one batch sets the selected widget and dock");
+            const auto before=palette.State();
+            const auto rejected=palette.Handle(LR"({"version":1,"scope":"glass-settings","action":"palette","paletteId":18,"values":{"dock":{"acrylicColor":0,"acrylicOpacity":30},"weather":{"acrylicColor":1,"acrylicOpacity":101}}})");
+            Expect(rejected&&Has(*rejected,L"\"paletteSaved\":false")&&palette.State()==before,"invalid field rejects whole palette");
+            lume::shell::GlassSettingsSession restored(palettePath);
+            Expect(!Has(restored.State(),L"\"tintAlpha\":0.35"),"other instances keep their own settings");
+            restored.SetResolver([&](uint32_t kind){return kind==scope::Almanac?added:kind;});
+            Expect(restored.State()==before,"palette survives restart");
+            lume::shell::GlassSettingsSession failed((root/"palette.json"/"cannot-write.json").u8string());
+            const auto defaults=failed.State();
+            const auto bad=failed.Handle(apply);
+            Expect(bad&&Has(*bad,L"\"paletteSaved\":false")&&failed.State()==defaults,"failed palette write restores previous settings");
+        }
+        {
             uint32_t shown = scope::Almanac;
             lume::shell::GlassSettingsSession glass(glassPath);
             glass.SetResolver([&](uint32_t kind) { return kind == scope::Almanac ? shown : kind; });
@@ -281,7 +301,7 @@ int main() {
         reply = clocks.HandlePage(PageCommand::ClockSimple);
         Expect(reply && clocks.Selected().Snapshot().style == "simple" && clocks->Snapshot().style == "welfare", "a style chosen for the second leaves the first alone");
         // The page's size slider moves in single percents; sizes are kept in tens.
-        reply = clocks.HandlePage(static_cast<PageCommand>(static_cast<int>(PageCommand::ClockScaleFirst) + 137 - 50));
+        reply = clocks.HandlePage(lume::ui::ParsePageCommand(L"v1|clock|scale|137"));
         Expect(reply && clocks.Selected().Snapshot().Active().scale == 140 && clocks->Snapshot().Active().scale == 100, "and so does its size");
         Expect(saved.size() == 2 && saved[clockPath].style == "welfare", "each time widget saved its own settings");
         reply = clocks.HandlePage(PageCommand::ClockDisable, clocks.Handle());

@@ -104,6 +104,8 @@ set_target_properties(lume-dynamic-island-test PROPERTIES RUNTIME_OUTPUT_DIRECTO
 lume_enable_native_warnings(lume-dynamic-island-test)
 add_test(NAME lume-dynamic-island-test COMMAND lume-dynamic-island-test)
 set_tests_properties(lume-dynamic-island-test PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE LABELS "isolated;dynamic-island")
+add_test(NAME lume-island-external-playback-test COMMAND lume-dynamic-island-test --external-playback-only)
+set_tests_properties(lume-island-external-playback-test PROPERTIES TIMEOUT 20 RUN_SERIAL TRUE LABELS "isolated;dynamic-island")
 add_test(NAME lume-island-reminder-history-test COMMAND lume-dynamic-island-test --reminder-history-only)
 set_tests_properties(lume-island-reminder-history-test PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE LABELS "isolated;dynamic-island")
 add_test(NAME lume-island-browser-overlay-test COMMAND lume-dynamic-island-test --browser-overlay-only)
