@@ -23,6 +23,8 @@ public:
     // one this reads and its window shows the times; starts reading on demand
     // and stops when not asked for a few seconds.
     std::optional<Reading> Read(const std::string& app, const std::wstring& title, bool playing);
+    // Query local metadata off the UI and transport threads.
+    double NetEaseDuration(const std::wstring& title, const std::wstring& artist);
 private:
     struct Impl;
     std::shared_ptr<Impl> impl_;

@@ -1032,6 +1032,41 @@ struct IslandWindow::Impl {
         Triangle(*canvas, cx - (left ? 6.f : -6.f), cy, 10, 15, left, alpha);
         Triangle(*canvas, cx + (left ? 6.f : -6.f), cy, 10, 15, left, alpha);
     }
+    void PlaybackProgress(float left, float centerY, float widthDip, float alpha, bool card) {
+        const auto& media = view.media;
+        const bool measured = media.positionKnown || (media.app.empty() && media.duration > 0);
+        const bool estimated = !measured && media.estimatedPosition.has_value();
+        const bool hasTime = measured || estimated;
+        const bool hasLength = media.duration > 0;
+        double seconds = Position();
+        if (estimated) {
+            seconds = *media.estimatedPosition;
+            if (media.playing) seconds += static_cast<double>(GetTickCount64() - mediaAt) / 1000;
+        }
+        seconds = std::clamp(seconds, 0., hasLength ? media.duration : 604800.);
+        const auto elapsed = hasTime ? (estimated ? L"≈" : L"") + Duration(static_cast<unsigned>(seconds)) : L"--:--";
+        const auto right = !hasLength ? L"--:--" : measured ?
+            L"-" + Duration(static_cast<unsigned>(std::ceil(media.duration - seconds))) :
+            Duration(static_cast<unsigned>(std::round(media.duration)));
+        const float label = card ? 38.f : 44.f, font = card ? 10.f : 11.f;
+        const float x = left + label + 5, span = widthDip - 2 * (label + 5);
+        if (span <= 0) return;
+        canvas->Text(elapsed, {left, centerY - 8, label, 16}, font, 0xffffff, .76f * alpha);
+        canvas->Text(right, {left + widthDip - label, centerY - 8, label, 16}, font, 0xffffff,
+                     .76f * alpha, WidgetTextWeight::Normal, WidgetTextAlign::Right);
+        canvas->Rounded({x, centerY - 2, span, 4}, 2, 0xffffff, .3f * alpha);
+        if (hasLength && hasTime) {
+            const float fill = span * static_cast<float>(seconds / media.duration);
+            if (fill > 0) canvas->Rounded({x, centerY - 2, std::max(4.f, fill), 4}, 2, 0xffffff, .96f * alpha);
+            canvas->Rounded({x + fill - 3, centerY - 3, 6, 6}, 3, 0xffffff, alpha);
+        } else if (media.playing) {
+            // The total is unavailable for some streams. A traveling segment
+            // communicates activity without suggesting a percentage.
+            const float phase = static_cast<float>(GetTickCount64() % 2600) / 2600.f;
+            const float offset = .5f - .5f * std::cos(phase * 6.2831853f);
+            canvas->Rounded({x + offset * span * .78f, centerY - 2, span * .22f, 4}, 2, 0xffffff, .9f * alpha);
+        }
+    }
     void Expanded(float w, float alpha) {
         if (alpha <= .01f) return;
         if (!HasMedia()) {
@@ -1051,15 +1086,7 @@ struct IslandWindow::Impl {
         else canvas->Text(FitWeightedText(*canvas, media.artist, textWidth, 12.5f, WidgetTextWeight::Normal), {88, 46, textWidth, 20}, 12.5f,
                      0xa1a1a6, alpha);
         Bars(w - 18 - 5 * 3 - 4 * 2.5f, 58, 26, 5, 3, 2.5f, alpha);
-        const auto elapsed = Duration(static_cast<unsigned>(std::max(0.0, media.position)));
-        const auto remaining = L"-" + Duration(static_cast<unsigned>(std::max(0.0, media.duration - media.position)));
-        canvas->Text(elapsed, {18, 89, 42, 16}, 11, 0xffffff, .6f * alpha);
-        canvas->Text(remaining, {w - 60, 89, 42, 16}, 11, 0xffffff, .6f * alpha, WidgetTextWeight::Normal,
-                     WidgetTextAlign::Right);
-        const float barLeft = 64, barWidth = w - 128;
-        canvas->Rounded({barLeft, 95, barWidth, 4}, 2, 0xffffff, .22f * alpha);
-        const float fraction = media.duration > 0 ? static_cast<float>(std::clamp(media.position / media.duration, 0.0, 1.0)) : 0;
-        if (fraction > 0) canvas->Rounded({barLeft, 95, barWidth * fraction, 4}, 2, 0xffffff, .92f * alpha);
+        PlaybackProgress(18, 97, w - 36, alpha, false);
         const float cx = w / 2;
         Control(1, cx - 72, 128, alpha);
         Control(2, cx, 128, alpha);
@@ -1931,13 +1958,7 @@ struct IslandWindow::Impl {
                         0xffffff,alpha,WidgetTextWeight::Semibold);
                     if(ShowLyric())Lyric({x+64,y+33,cardWidth-64,18},11,0xe5e5ea,alpha);
                     else text(view.media.artist,{x+64,y+33,cardWidth-64,18},11,0xffffff,.58f);
-                    const float progress=view.media.duration>0?static_cast<float>(std::clamp(Position()/view.media.duration,0.,1.)):0;
-                    const float barX=x+38,barWidth=cardWidth-76;
-                    c.Rounded({barX,y+85,barWidth,3},1.5f,0xffffff,.16f*alpha);
-                    if(progress>0)c.Rounded({barX,y+85,barWidth*progress,3},1.5f,0xffffff,.92f*alpha);
-                    c.Text(Duration(static_cast<unsigned>(std::max(0.,Position()))),{x,y+79,34,14},9.5f,0xffffff,.34f*alpha);
-                    c.Text(L"-"+Duration(static_cast<unsigned>(std::max(0.,view.media.duration-Position()))),{x+cardWidth-34,y+79,34,14},9.5f,
-                        0xffffff,.34f*alpha,WidgetTextWeight::Normal,WidgetTextAlign::Right);
+                    PlaybackProgress(x, y+86.5f, cardWidth, alpha, true);
                     for(int id=1;id<=3;++id){
                         const float at=cx+static_cast<float>(id-2)*56;
                         Control(id,at,y+124,alpha);

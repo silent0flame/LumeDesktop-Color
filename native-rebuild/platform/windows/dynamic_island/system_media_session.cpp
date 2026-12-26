@@ -1,5 +1,6 @@
 #include "platform/windows/dynamic_island/system_media_session.h"
 #include "platform/windows/dynamic_island/external_media_playback_intent.h"
+#include "platform/windows/dynamic_island/media_session_cache.h"
 #include "platform/windows/dynamic_island/media_timeline.h"
 #include "platform/windows/diagnostics/runtime_log.h"
 #include <windows.h>
@@ -74,8 +75,9 @@ struct SystemMediaSession::Impl {
     void Run() {
         winrt::init_apartment(winrt::apartment_type::multi_threaded);
         {
-            GlobalSystemMediaTransportControlsSessionManager manager{nullptr};
-            GlobalSystemMediaTransportControlsSession session{nullptr};
+            using Manager = GlobalSystemMediaTransportControlsSessionManager;
+            MediaSessionCache<Manager> sessions;
+            CloudMusicProgress progress;
             std::wstring artworkKey;
             std::string artwork;
             for (;;) {
@@ -91,8 +93,10 @@ struct SystemMediaSession::Impl {
                     if (!intent && pending.empty() && GetTickCount64() - requested > 3000) { latest.reset(); continue; }
                 }
                 try {
-                    if (!manager) manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
-                    session = manager ? manager.GetCurrentSession() : nullptr;
+                    // Renew before dispatch AND on confirmation. Otherwise a
+                    // stale pause can swallow the next pause after a real play.
+                    const auto session = sessions.Current(GetTickCount64(), intent.has_value() || !pending.empty(),
+                        [] { return Manager::RequestAsync().get(); });
                     for (const auto action : pending) {
                         if (!session) break;
                         if (action == dynamic_island::Action::Previous) session.TrySkipPreviousAsync().get();
@@ -109,23 +113,32 @@ struct SystemMediaSession::Impl {
                         }
                     }
                     Command command = Command::None;
-                    bool unconfirmed = false;
+                    const char* outcome = nullptr;
                     {
                         std::lock_guard lock(mutex);
                         if (stop) break;
-                        latest = std::move(media);
                         latestAt = GetTickCount64();
+                        if (media && _stricmp(media->app.c_str(), "cloudmusic.exe") == 0) {
+                            const bool same = latest && latest->app == media->app &&
+                                latest->title == media->title && latest->artist == media->artist;
+                            media->estimatedPosition = progress.Update(same, media->playing,
+                                {media->position, media->duration, media->positionKnown}, latestAt);
+                        }
+                        latest = std::move(media);
                         if (!pending.empty()) fastUntil = latestAt + 1500;
                         if (intent) {
                             const auto target = latest ? std::optional<ExternalMediaTarget>(Target(*latest)) : std::nullopt;
                             const auto active = playbackIntent.Pending();
                             command = playbackIntent.Observe(*intent, target, latest && latest->playing,
                                 canToggle, canSet, latestAt);
-                            unconfirmed = active && active->revision == intent->revision && !playbackIntent.Pending() &&
-                                target && *target == intent->target && latest->playing != intent->playing;
+                            if (active && active->revision == intent->revision && !playbackIntent.Pending()) {
+                                if (!target || *target != intent->target) outcome = "Playback target changed or unavailable";
+                                else if (latest->playing != intent->playing) outcome = "Playback command timed out without a matching player state";
+                                else outcome = intent->playing ? "Playback confirmed playing" : "Playback confirmed paused";
+                            }
                         }
                     }
-                    if (unconfirmed) diag::Log("media", "Playback command timed out without a matching player state");
+                    if (outcome) diag::Log("media", outcome);
                     if (intent && command != Command::None) {
                         const bool accepted = ExternalMediaPlaybackIntent::Send(session, command);
                         if (!accepted) diag::Log("media", command == Command::Toggle ? "Player rejected toggle" :
@@ -136,7 +149,8 @@ struct SystemMediaSession::Impl {
                         fastUntil = now + 1500;
                     }
                 } catch (...) {
-                    manager = nullptr;
+                    sessions.Reset();
+                    if (intent) diag::Log("media", "Playback session query failed");
                     std::lock_guard lock(mutex);
                     latest.reset();
                     if (intent) playbackIntent.Observe(*intent, std::nullopt, false, false, false, GetTickCount64());
@@ -194,6 +208,27 @@ struct SystemMediaSession::Impl {
         return ExternalMediaTargetOf(media.session, media.id);
     }
 
+    // Called under mutex for both polling and the immediate click response.
+    // Metadata lookups only queue work here; never open a file on the UI thread.
+    std::optional<dynamic_island::Media> Projected(PlayerPosition& position) const {
+        auto media = latest;
+        if (!media || !media->available) return media;
+        const double age = static_cast<double>(requested - latestAt) / 1000;
+        if (media->playing && media->positionKnown)
+            media->position = std::min(media->duration > 0 ? media->duration : 604800.0, media->position + age);
+        if (_stricmp(media->app.c_str(), "cloudmusic.exe") == 0) {
+            if (media->duration <= 0) media->duration = position.NetEaseDuration(media->title, media->artist);
+            if (media->playing && media->estimatedPosition) *media->estimatedPosition += age;
+        } else if (!media->positionKnown) {
+            if (const auto reading = position.Read(media->app, media->title, media->playing)) {
+                media->position = reading->position;
+                media->duration = reading->duration;
+                media->positionKnown = true;
+            }
+        }
+        media->playing = playbackIntent.Project(Target(*media), media->playing, requested);
+        return media;
+    }
 };
 
 SystemMediaSession::SystemMediaSession() : impl_(std::make_shared<Impl>()) {
@@ -217,23 +252,7 @@ SystemMediaSession::~SystemMediaSession() {
 std::optional<dynamic_island::Media> SystemMediaSession::Snapshot() {
     std::lock_guard lock(impl_->mutex);
     impl_->requested = GetTickCount64();
-    auto media = impl_->latest;
-    const auto target = media && media->available
-        ? std::optional<ExternalMediaTarget>(Impl::Target(*media)) : std::nullopt;
-    if (media && target)
-        media->playing = impl_->playbackIntent.Project(*target, media->playing, impl_->requested);
-    // Read up to a second ago: carry a playing position forward to now.
-    if (media && media->playing && media->positionKnown)
-        media->position = std::min(media->duration > 0 ? media->duration : 604800.0,
-            media->position + static_cast<double>(impl_->requested - impl_->latestAt) / 1000);
-    // QQ Music and the like publish no timeline: read it from their window.
-    if (media && !media->positionKnown)
-        if (const auto reading = position_.Read(media->app, media->title, media->playing)) {
-            media->position = reading->position;
-            media->duration = reading->duration;
-            media->positionKnown = true;
-        }
-    return media;
+    return impl_->Projected(position_);
 }
 void SystemMediaSession::Control(dynamic_island::Action action) {
     if (action == dynamic_island::Action::Toggle) return;
@@ -261,8 +280,7 @@ std::optional<dynamic_island::Media> SystemMediaSession::SetPlaying(
         impl_->fastUntil = now + 1500;
         impl_->requested = now;
 
-        result = impl_->latest;
-        result->playing = impl_->playbackIntent.Project(target, result->playing, impl_->requested);
+        result = impl_->Projected(position_);
     }
     impl_->wake.notify_all();
     return result;

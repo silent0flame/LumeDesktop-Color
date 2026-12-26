@@ -1,6 +1,9 @@
 #include "apps/shell/dynamic_island_session.h"
 #include "platform/windows/dynamic_island/island_window.h"
 #include "platform/windows/dynamic_island/external_media_playback_intent.h"
+#include "platform/windows/dynamic_island/media_session_cache.h"
+#include "platform/windows/dynamic_island/media_timeline.h"
+#include "platform/windows/dynamic_island/cloud_music_duration.h"
 #include "platform/windows/widget_ui/window_layer_policy.h"
 #include "platform/windows/dynamic_island/island_preview.h"
 #include "platform/windows/dynamic_island/notification_icon.h"
@@ -204,8 +207,119 @@ void CheckIslandPreviewCache(const std::wstring& wallpaper){
     check(true,wallpaper);
     Check(!window.PerformanceReading(),"appearance-only previews do not acquire system metrics");
 }
+void CheckStaleMediaSession() {
+    using namespace platform::windows;
+    using Intent = ExternalMediaPlaybackIntent;
+    // Mirrors CloudMusic: GetCurrentSession on the same manager keeps
+    // reporting its initial status even after the player changes state.
+    struct FrozenManager {
+        std::wstring app;
+        bool playing = false;
+        FrozenManager(std::nullptr_t) {}
+        FrozenManager(const wchar_t* name, bool state) : app(name), playing(state) {}
+        explicit operator bool() const { return !app.empty(); }
+        FrozenManager GetCurrentSession() const { return *this; }
+        const std::wstring& SourceAppUserModelId() const { return app; }
+    };
+    MediaSessionCache<FrozenManager> cache;
+    const wchar_t* app = L"CloudMusic.exe";
+    bool playing = false;
+    unsigned acquisitions = 0;
+    const auto poll = [&](std::uint64_t now, bool controlling) {
+        return cache.Current(now, controlling, [&] {
+            ++acquisitions;
+            return FrozenManager(app, playing);
+        });
+    };
+    const ExternalMediaTarget track{7,"system:7:track"};
+    Intent intent;
+    const auto initial = poll(0, false);
+    Check(!initial.playing, "start with a paused session");
+    for (const bool desired : {true, false}) {
+        const auto now = desired ? 10u : 300u;
+        const auto request = *intent.Set(track, track, desired, now);
+        const auto before = poll(now, true);
+        const auto command = intent.Observe(request, track, before.playing, true, true, now);
+        Check(command == Intent::Command::Toggle, "a stale session cannot swallow a reverse click");
+        playing = desired;
+        intent.Complete(request, command, true, now + 1);
+        Check(before.playing != playing, "the old manager still reports the pre-command state");
+        const auto after = poll(now + 100, true);
+        Check(after.playing == desired &&
+            intent.Observe(request, track, after.playing, true, true, now + 100) == Intent::Command::None &&
+            !intent.Pending(), "confirm the actual state before retiring the optimistic icon");
+    }
+    Check(acquisitions == 5, "both dispatch and confirmation use fresh sessions");
+    playing = true;  // An external change, without an island request.
+    Check(!poll(500, false).playing && acquisitions == 5, "ordinary fast polling reuses the manager");
+    Check(poll(1400, false).playing, "NetEase changes outside Lume are picked up on regular polls");
+    app = L"another-player.exe";
+    Check(poll(2400, false).app == app && poll(5000, false).app == app && acquisitions == 7,
+        "other players retain their normal cached manager");
+    cache.Reset();
+    Check(poll(5050, false).app == app && acquisitions == 8, "query failure discards the manager");
+}
+void CheckCloudMusicProgress() {
+    using namespace platform::windows;
+    constexpr auto track = R"({"name":"Song","artists":[{"name":"Artist"}],"duration":347881,"position":9})";
+    Check(std::abs(MatchCloudMusicDuration(track,"Song","Artist / Guest") - 347.881) < .001,
+        "local metadata provides milliseconds, never the disc index");
+    Check(!MatchCloudMusicDuration(track,"Song","Another Artist") &&
+        !MatchCloudMusicDuration(track,"Other","Artist") && !MatchCloudMusicDuration("invalid","Song","Artist"),
+        "unrelated recordings and corrupt metadata do not provide durations");
+    CloudMusicProgress clock;
+    Check(!clock.Update(false,false,{},100),"no estimated position on an initially paused track");
+    Check(clock.Update(true,true,{},200)==0. && clock.Update(true,true,{},1200)==1.,
+        "advance only while playing");
+    Check(clock.Update(true,false,{},1700)==1.5 && clock.Update(true,false,{},3700)==1.5 &&
+        clock.Update(true,true,{},3900)==1.5 && clock.Update(true,true,{},4900)==2.5,
+        "pause freezes the estimate and resume continues it");
+    Check(clock.Update(true,true,{},50000)==2.5,"do not count a suspended interval");
+    Check(!clock.Update(true,true,{70,180,true},50100) && clock.Update(true,true,{},51100)==71.,
+        "a measured seek takes precedence and re-anchors the display");
+    Check(clock.Update(false,true,{},51200)==0.,"new track clears old estimate");
+    dynamic_island::Model model;
+    dynamic_island::Media media{7,"progress",GreenArtwork,L"Forest",L"Lume",true,true,0,180};
+    media.app="cloudmusic.exe";
+    media.estimatedPosition=65;
+    model.Update(media);
+    Check(!model.Playback().positionKnown && model.Playback().position==0 &&
+        model.Playback().estimatedPosition==65.,"display estimate never becomes a synchronized position");
+    media.positionKnown=true;media.position=10;
+    model.Update(media);
+    Check(!model.Playback().estimatedPosition && model.Playback().position==10.,"real time replaces the estimate");
+    using W=dynamic_island::ExpandedWidget;
+    for(const bool card:{false,true}) {
+        IslandWindow window(GetModuleHandleW(nullptr),{});
+        widget::Preferences prefs;prefs.enabled=true;
+        IslandDisplay display;display.autoHide=false;
+        if(card)display.expandedWidgets={W::Music,W::CalendarWeather,W::Clock,W::System};
+        Check(window.Start(prefs,display),"start native progress fixture");
+        const auto frame=[&](double seconds,bool measured) {
+            media.positionKnown=measured;media.position=measured?seconds:0;
+            media.estimatedPosition=measured?std::nullopt:std::optional<double>(seconds);
+            window.Update({media,L"10:08",L"",0,false,false,false});
+            window.Expand(true);window.Settle();
+            return window.Frame();
+        };
+        const auto early=frame(12,false),late=frame(97,false),real=frame(97,true);
+        const auto dpi=static_cast<int>(GetDpiForWindow(window.Handle()));
+        const auto scale=static_cast<float>(early.width)/(card?1098.f:372.f);
+        const auto x=static_cast<unsigned>(std::lround((card?105:155)*scale));
+        const auto y=static_cast<unsigned>(card?IslandPx(30,dpi)+std::lround(86.5f*scale):IslandPx(109,dpi));
+        const auto sample=[&](const auto& image) {
+            Check(x<image.width&&y<image.height,"progress is within the island");
+            return image.pixels[static_cast<std::size_t>(y)*image.width+x]&255u;
+        };
+        Check(sample(late)>sample(early)+60 && sample(real)>sample(early)+60,
+            "estimated and measured bars fill the same visible track");
+        SaveFrame(late,card?L"cloud-progress-workspace.png":L"cloud-progress-single.png");
+        window.Stop();
+    }
+}
 void ExternalPlaybackScenario() {
     using namespace platform::windows;
+    CheckStaleMediaSession();
     using Intent = ExternalMediaPlaybackIntent;
     using Command = Intent::Command;
     struct Result {
@@ -267,6 +381,7 @@ void ExternalPlaybackScenario() {
         }
     }
     Check(SUCCEEDED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED)),"initialize external playback fixture");
+    CheckCloudMusicProgress();
     {
         Files files;
         shell::DynamicIslandSessionOptions options;
@@ -293,8 +408,23 @@ void ExternalPlaybackScenario() {
         Click(island.Handle(),100,15);
         Pump(900);
         Check(State(island)["expanded"]==true,"open real island music controls");
-        for(unsigned n=1;n<=6;++n) {
-            Click(island.Handle(),186,140);
+        for(unsigned n=1;n<=8;++n) {
+            if(n<=6) Click(island.Handle(),186,140);
+            else {
+                if(n==7) {
+                    using W=dynamic_island::ExpandedWidget;
+                    const auto layout=dynamic_island::EncodeExpandedLayout({W::Music,W::CalendarWeather,W::Clock,W::System});
+                    island.HandlePage(ui::ParsePageCommand(L"v1|dynamicIsland|expandedLayout|"+std::to_wstring(layout)));
+                    Pump(900);
+                    Check(State(island)["expandedLayout"]==layout,"restore a four-card music workspace");
+                }
+                const auto hwnd=island.Handle();
+                RECT rect{};GetClientRect(hwnd,&rect);
+                const float scale=static_cast<float>(rect.right)/1098.f;
+                const auto point=MAKELPARAM(std::lround(134*scale),
+                    IslandPx(30,static_cast<int>(GetDpiForWindow(hwnd)))+std::lround(124*scale));
+                SendMessageW(hwnd,WM_LBUTTONDOWN,0,point);SendMessageW(hwnd,WM_LBUTTONUP,0,point);
+            }
             Check(clicks==n && intent.Queued(),"every real button press sends a request");
             const auto req=*intent.Pending();
             const auto action=intent.Observe(req,target,player.playing,true,true,GetTickCount64());

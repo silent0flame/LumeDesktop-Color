@@ -27,8 +27,11 @@ struct Media {
     // line itself from position, carried forward while playing.
     LyricCues lyrics;
     // An external player's position is measured, even if its total is unknown.
-    // A missing timeline must never be replaced by a clock started by Lume.
+    // Only a measured position may drive synchronized lyrics.
     bool positionKnown = false;
+    // Display-only fallback for NetEase when Windows omits its timeline.
+    // Never reported as a measured position or used to synchronize lyrics.
+    std::optional<double> estimatedPosition;
 };
 enum class Action { Toggle, Previous, Next, Focus, CancelFocus, Settings, Close, Tick, ExpansionChanged,
                     MaterialNone, MaterialLiquid, MaterialFrosted, Reset, WeatherSettings, PerformanceSettings, MaterialAcrylic };

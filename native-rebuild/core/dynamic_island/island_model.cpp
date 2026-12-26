@@ -12,6 +12,10 @@ bool Model::Update(Media media) {
     if (!std::isfinite(media.position)) media.position = 0;
     const bool measured = media.positionKnown || (media.app.empty() && media.duration > 0);
     media.position = std::clamp(media.position, 0.0, measured ? (media.duration > 0 ? media.duration : 604800.0) : 0.0);
+    if (measured || !media.estimatedPosition || !std::isfinite(*media.estimatedPosition))
+        media.estimatedPosition.reset();
+    else
+        media.estimatedPosition = std::clamp(*media.estimatedPosition, 0.0, media.duration > 0 ? media.duration : 604800.0);
     if (!measured) media.lyrics.reset();
     media.energy = std::isfinite(media.energy) ? std::clamp(media.energy, 0.0f, 1.0f) : 0.0f;
     for (auto& value : media.spectrum)
@@ -22,6 +26,8 @@ bool Model::Update(Media media) {
         media_.playing!=media.playing||media_.available!=media.available||
         media_.energy!=media.energy||media_.spectrum!=media.spectrum||
         static_cast<std::uint64_t>(media_.position)!=static_cast<std::uint64_t>(media.position)||
+        media_.estimatedPosition.has_value()!=media.estimatedPosition.has_value()||
+        static_cast<unsigned>(media_.estimatedPosition.value_or(0))!=static_cast<unsigned>(media.estimatedPosition.value_or(0))||
         media_.duration!=media.duration||media_.positionKnown!=media.positionKnown||
         media_.lyrics!=media.lyrics||media_.title!=media.title||media_.artist!=media.artist||
         media_.app!=media.app||media_.artwork!=media.artwork;
