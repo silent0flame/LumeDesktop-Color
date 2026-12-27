@@ -53,7 +53,6 @@ const resets=new Map(['calendar','performance','spectrum','todayTodo','almanac',
 export function createComponentSettingsCommands({getState,request,send,showNotice,resetGlass}) {
   return {
     select(id,value) {
-      if(id==='spectrum-form'){request('spectrum',getState().spectrum.style,'form',value);return true;}
       if(Object.hasOwn(selects,id)){request(...selects[id],value);return true;}
       if(Object.hasOwn(dockRanges,id)){request('dock',dockRanges[id],Number(value));return true;}
       if(id==='dynamicIsland-layer') {

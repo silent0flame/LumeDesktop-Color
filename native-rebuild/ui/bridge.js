@@ -571,8 +571,7 @@ export function validHostMessage(m) {
     // A bare widget over the wallpaper: no material, wide and short bounds.
     const window={...m,material:"liquid-glass"};
     const motion=["sensitivity","amplitude","fallSpeed"];
-    const bar=value=>exactKeys(value,["barWidth","barGap"],[...motion,"form"]) &&
-      (!Object.hasOwn(value,"form")||["curve","bars"].includes(value.form)) &&
+    const bar=value=>exactKeys(value,["barWidth","barGap"],motion) &&
       integerIn(value.barWidth,2,24) && integerIn(value.barGap,0,12) &&
       (motion.every(key=>!Object.hasOwn(value,key))||motion.every(key=>integerIn(value[key],50,200)));
     return exactKeys(m,[...widgetKeys,"style","scale","pulse","blocks","waves","color","instance","instances"]) && validInstances(m) && hexColor(m.color) && m.material==="none" &&
@@ -820,7 +819,6 @@ export function createBridge(webview = globalThis.window?.chrome?.webview) {
             (action==="style" && ["pulse","blocks","waves"].includes(value)) || (action==="size" && integerIn(value,50,300)))) ||
           (parts.length===4 && ["pulse","blocks","waves"].includes(action) && ((value==="barWidth" && integerIn(parts[3],2,24)) ||
             (value==="barGap" && integerIn(parts[3],0,12)) ||
-            (value==="form" && ["curve","bars"].includes(parts[3])) ||
             (["sensitivity","amplitude","fallSpeed"].includes(value) && integerIn(parts[3],50,200)))))) ||
         (kind === "weather" && action === "refresh" && parts.length === 2) ||
         (kind === "weather" && action === "location-settings" && parts.length === 2) ||

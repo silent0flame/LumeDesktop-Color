@@ -39,8 +39,7 @@ test('the settings page offers style, size, bar width and spacing sliders',()=>{
   const state=reduce(initialState(),{type:'host',message:message()});
   const html=spectrumPage(state,'settings');
   assert.match(html,/音频样式/);assert.match(html,/样式一/);
-  assert.match(html,/组件大小/);assert.match(html,/线条宽度/);assert.match(html,/采样间隔/);
-  assert.match(html,/跃动形式/);assert.match(html,/平滑波浪/);assert.match(html,/经典柱条/);
+  assert.match(html,/组件大小/);assert.match(html,/线条宽度/);assert.match(html,/线条间隔/);
   assert.match(html,/id="spectrum-size" type="range"[^>]*data-numeric-key="size"[^>]*min="50" max="300"[^>]*value="100"/);
   assert.match(html,/id="spectrum-bar-width" type="range"[^>]*data-numeric-key="pulse.barWidth"[^>]*value="8"/);
   assert.match(html,/id="spectrum-bar-gap" type="range"[^>]*data-numeric-key="pulse.barGap"[^>]*min="0" max="12"[^>]*value="2"/);
@@ -55,13 +54,6 @@ test('motion settings accept complete per-style values and fall back to 100% for
   const motion={sensitivity:156,amplitude:88,fallSpeed:125};
   for(const style of ['pulse','blocks','waves']){
     const bar={...message()[style],...motion};
-    for(const form of ['curve','bars']){
-      assert.ok(validHostMessage(message({[style]:{...bar,form}})));
-      assert.ok(bridge.send('spectrum',style,'form',form));
-      assert.equal(sent.at(-1),['v1','spectrum',style,'form',form].join('|'));
-    }
-    assert.equal(validHostMessage(message({[style]:{...bar,form:'unknown'}})),false);
-    assert.equal(bridge.send('spectrum',style,'form','unknown'),false);
     const snapshot=message({style,[style]:bar});
     assert.ok(validHostMessage(snapshot));
     const html=spectrumPage(reduce(initialState(),{type:'host',message:snapshot}));
@@ -95,16 +87,6 @@ test('spectrum responds to a slider, a numeric input, style changes and a failed
         const last=()=>page.evaluate(()=>componentFixture.commands.filter(s=>typeof s==='string'&&s.startsWith('v1|spectrum|')).at(-1));
         await host({});
         await page.evaluate(()=>componentFixture.navigate('spectrum'));
-        const choose=async form=>{
-          await page.locator('#spectrum-form').click();
-          await page.locator('[data-select-owner="spectrum-form"][data-select-value="'+form+'"]').click();
-          assert.equal(await last(),'v1|spectrum|pulse|form|'+form);
-          await host({result:'applied',saved:true,loadStatus:'loaded',pulse:{...message().pulse,form}});
-        };
-        await choose('bars');
-        assert.equal(await page.locator('label[for="spectrum-bar-gap"]').textContent(),'线条间隔');
-        await choose('curve');
-        assert.equal(await page.locator('label[for="spectrum-bar-gap"]').textContent(),'采样间隔');
         const slider=page.locator('#spectrum-sensitivity');
         await slider.press('ArrowRight');
         assert.equal(await last(),'v1|spectrum|pulse|sensitivity|101');

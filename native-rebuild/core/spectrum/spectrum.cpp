@@ -24,13 +24,13 @@ bool ReadPercent(const nlohmann::json& value,const char* key,int& out){
 bool ReadBar(const nlohmann::json& value,BarStyle& out,bool colored){
     const bool hasColor=colored&&value.contains("color");
     const bool hasMotion=value.contains("sensitivity");
-    const auto fields=2u+(hasColor?2u:0u)+(hasMotion?3u:0u)+value.contains("form");
+    // Wave-Explorer saved a form choice on some styles. Ignore only that
+    // retired choice so the rest of the user's settings still load.
+    const bool hasForm=value.contains("form");
+    if(hasForm&&value["form"]!="bars"&&value["form"]!="curve")return false;
+    const auto fields=2u+(hasColor?2u:0u)+(hasMotion?3u:0u)+hasForm;
     if(!value.is_object()||value.size()!=fields||!value.contains("barWidth")||!value["barWidth"].is_number_integer()||
        !value.contains("barGap")||!value["barGap"].is_number_integer())return false;
-    if(value.contains("form")){
-        if(value["form"]!="curve"&&value["form"]!="bars")return false;
-        out.curve=value["form"]=="curve";
-    }
     if(hasMotion&&(!ReadPercent(value,"sensitivity",out.motion.sensitivity)||
         !ReadPercent(value,"amplitude",out.motion.amplitude)||!ReadPercent(value,"fallSpeed",out.motion.fallSpeed)))return false;
     out.barWidth=value["barWidth"].get<int>();out.barGap=value["barGap"].get<int>();
@@ -51,8 +51,7 @@ std::string WriteBar(const BarStyle& b,bool colored){
         motion=",\"sensitivity\":"+std::to_string(m.sensitivity)+",\"amplitude\":"+std::to_string(m.amplitude)+
             ",\"fallSpeed\":"+std::to_string(m.fallSpeed);
     return "{\"barWidth\":"+std::to_string(b.barWidth)+",\"barGap\":"+std::to_string(b.barGap)+
-        (colored?",\"color\":"+std::to_string(b.color)+",\"alpha\":"+std::to_string(b.alpha):std::string())+
-        motion+(b.curve?"":",\"form\":\"bars\"")+"}";
+        (colored?",\"color\":"+std::to_string(b.color)+",\"alpha\":"+std::to_string(b.alpha):std::string())+motion+"}";
 }
 }
 const char* StyleName(Style style){return style==Style::Pulse?"pulse":style==Style::Blocks?"blocks":"waves";}
@@ -263,32 +262,6 @@ std::vector<float> StereoBands(const std::vector<float>& left,const std::vector<
     return out;
 }
 
-void UpdateCurve(std::vector<float>& curve,const std::vector<float>& levels,float seconds,int fallSpeed){
-    if(levels.empty()){curve.clear();return;}
-    // Overlapping triangular windows pool energy rather than following every
-    // FFT spike. A narrow tone can cross a window boundary without popping.
-    const auto count=std::clamp<std::size_t>((levels.size()+3)/4,5,64);
-    const bool fresh=curve.size()!=count+2;
-    if(fresh)curve.assign(count+2,0.f);
-    const float step=static_cast<float>(levels.size())/static_cast<float>(count);
-    const float radius=std::max(1.f,1.35f*step);
-    const float dt=std::clamp(seconds,0.f,.1f);
-    const float rise=fresh?1.f:1.f-std::exp(-dt/.042f);
-    const float drop=fresh?1.f:1.f-std::exp(-dt*static_cast<float>(fallSpeed)/6.f);
-    for(std::size_t j=0;j<count;++j){
-        const float center=(static_cast<float>(j)+.5f)*step-.5f;
-        const auto begin=static_cast<std::size_t>(std::max(0.f,center-radius));
-        const auto end=std::min(levels.size(),static_cast<std::size_t>(center+radius)+1);
-        float sum=0,weight=0;
-        for(auto i=begin;i<end;++i){
-            const float w=std::max(0.f,1.f-std::abs(static_cast<float>(i)-center)/radius);
-            sum+=w*levels[i]*levels[i];weight+=w;
-        }
-        const float target=std::clamp(std::sqrt(sum/std::max(.001f,weight)),0.f,1.f);
-        auto& sample=curve[j+1];
-        sample+=(target-sample)*(target>sample?rise:drop);
-    }
-}
 void Motion::Rest(std::vector<float>& shown){
     // Clear the envelope, keeping the device gain settled for the next sound.
     for(auto* levels:{&shown,&peak_,&fall_,&memory_,&previous_})std::fill(levels->begin(),levels->end(),0.f);

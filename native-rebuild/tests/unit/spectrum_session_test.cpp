@@ -133,14 +133,22 @@ int main(){
     Expect(decoded.blocks.motion.sensitivity==100&&decoded.pulse.motion.amplitude==100&&
         decoded.waves.motion.fallSpeed==100&&text.find("sensitivity")==std::string::npos,
         "original preferences preserve the original response and format");
-    Expect(decoded.pulse.curve&&decoded.blocks.curve&&decoded.waves.curve,"default to a continuous wave");
     {
-        spectrum::Preferences classic=prefs;classic.blocks.curve=false;
-        spectrum::Preferences restored;std::string encoded;
-        Expect(spectrum::EncodePreferences(classic,encoded)&&spectrum::DecodePreferences(encoded,restored)&&
-            !restored.blocks.curve&&restored.pulse.curve&&restored.waves.curve,"classic bars persist independently");
-        encoded.replace(encoded.find("\"form\":\"bars\""),13,"\"form\":\"unknown\"");
-        Expect(!spectrum::DecodePreferences(encoded,restored),"reject unrecognized motion form");
+        auto prior=prefs;
+        prior.blocks.color=0x3377cc;prior.blocks.motion={156,98,82};
+        std::string original;
+        Expect(spectrum::EncodePreferences(prior,original),"prepare previous spectrum profile");
+        for(const auto form:{"bars","curve"}){
+            auto profile=original;
+            profile.insert(profile.find('{',profile.find("\"blocks\""))+1,
+                std::string("\"form\":\"")+form+"\",");
+            spectrum::Preferences restored;
+            std::string saved;
+            Expect(spectrum::DecodePreferences(profile,restored)&&spectrum::EncodePreferences(restored,saved)&&
+                saved==original,"retired form must not discard color, motion or sizing preferences");
+        }
+        Expect(lume::ui::ParsePageCommand(L"v1|spectrum|pulse|form|curve")==PageCommand::Invalid,
+            "retired curve command is no longer available");
     }
     {
         auto tuned=prefs;
@@ -266,27 +274,6 @@ int main(){
         Expect(shown.front()==0.f,"no stale peak after resuming");
     }
     Expect(spectrum::BarCount(880,9,1)==86&&spectrum::BarCount(10,9,1)==0,"bar count fits width");
-    {
-        std::vector<float> levels(128,0.f),curve;
-        levels[62]=1.f;
-        spectrum::UpdateCurve(curve,levels,1.f/60,100);
-        Expect(curve.size()==34&&curve.front()==0&&curve.back()==0&&curve[15]>0&&curve[16]>0&&curve[17]>0,
-            "a narrow peak spreads across adjacent control points with quiet endpoints");
-        const auto peak=curve[16];
-        auto slow=curve,fast=curve;
-        std::fill(levels.begin(),levels.end(),0.f);
-        spectrum::UpdateCurve(slow,levels,1.f/60,50);
-        spectrum::UpdateCurve(fast,levels,1.f/60,200);
-        Expect(peak>slow[16]&&slow[16]>fast[16]&&fast[16]>0,"smooth release respects fall speed");
-        auto halfSteps=curve;
-        for(int i=0;i<2;++i)spectrum::UpdateCurve(halfSteps,levels,1.f/120,100);
-        spectrum::UpdateCurve(curve,levels,1.f/60,100);
-        Expect(std::abs(halfSteps[16]-curve[16])<.0001f,"curve settling is independent of frame rate");
-        spectrum::UpdateCurve(curve,std::vector<float>(512,1.f),1.f/60,100);
-        Expect(curve.size()==66&&curve[32]==1.f,"bounded control points on large displays");
-        spectrum::UpdateCurve(curve,{},0,100);
-        Expect(curve.empty(),"clear curve for empty input");
-    }
 
     Expect(SUCCEEDED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED)),"COM");
     {
@@ -326,34 +313,6 @@ int main(){
         const auto green=[](std::uint32_t p){return (p>>8)&255;};
         Expect(green(pixel(waveX+2,150))>red(pixel(waveX+2,150)),"样式三 starts green");
         SavePreview(bitmap,L"waves");
-        using lume::platform::windows::DrawSpectrumCurve;
-        std::vector<float> curve;
-        for(std::size_t i=0;i<levels.size();++i){
-            const float x=static_cast<float>(i)/static_cast<float>(levels.size()-1);
-            levels[i]=(.2f+.8f*std::sin(x*3.14159f))*(.54f+.27f*std::sin(x*35.f)+.16f*std::sin(x*57.f));
-        }
-        spectrum::UpdateCurve(curve,levels,1.f/60,100);
-        for(const auto form:{spectrum::Style::Pulse,spectrum::Style::Blocks,spectrum::Style::Waves}){
-            auto settings=spectrum::Preferences{};settings.style=form;
-            settings.blocks=cyan;
-            Expect(canvas.Begin(880,300,96),"begin smooth spectrum");
-            DrawSpectrumCurve(canvas,880,300,curve,form,settings.Current());
-            Expect(canvas.Finish(bitmap),"render smooth spectrum");
-            for(unsigned x=24;x<856;++x){
-                unsigned top=0,bottom=0;
-                const unsigned center=form==spectrum::Style::Waves?150:210;
-                for(unsigned y=0;y<center;++y)top=std::max(top,static_cast<unsigned>(pixel(x,y)>>24));
-                for(unsigned y=center;y<300;++y)bottom=std::max(bottom,static_cast<unsigned>(pixel(x,y)>>24));
-                Expect(top>150,"curve covers every column without gaps");
-                if(form==spectrum::Style::Waves)Expect(bottom>150,"continuous mirrored curve");
-                if(form==spectrum::Style::Blocks)Expect(bottom>20&&bottom<top,"subtle reflection below main curve");
-            }
-            SavePreview(bitmap,form==spectrum::Style::Pulse?L"curve-pulse":form==spectrum::Style::Blocks?L"curve-blocks":L"curve-waves");
-        }
-        Expect(canvas.Begin(880,120,144),"recreate gradient after DPI change");
-        DrawSpectrumCurve(canvas,880,120,{},spectrum::Style::Blocks,cyan);
-        Expect(canvas.Finish(bitmap)&&blue(pixel(660,126))>red(pixel(660,126))&&(pixel(660,90)>>24)==0,
-            "silence leaves one line in the chosen color");
         // LUME_SPECTRUM_SONG names raw stereo (interleaved) 48 kHz float samples: played through
         // the real analysis at 60 frames a second, a few moments are written as
         // <prefix>-song-<second>.png on a dark backdrop for comparing by eye.
@@ -442,11 +401,6 @@ int main(){
         Expect(reply&&reply->find(L"\"barWidth\":12")!=std::wstring::npos&&reply->find(L"\"saved\":true")!=std::wstring::npos,"bar width applied and saved");
         Expect(files.values["spectrum.json"].find("\"barWidth\":12")!=std::string::npos,"bar width persisted");
         Expect(!session.HandlePage(PageCommand::PerformanceEnable),"spectrum ignores other widgets");
-        reply=session.HandlePage(lume::ui::ParsePageCommand(L"v1|spectrum|pulse|form|bars"));
-        Expect(reply&&reply->find(L"\"form\":\"bars\"")!=std::wstring::npos&&!session.Snapshot().pulse.curve&&
-            session.Snapshot().blocks.curve,"switch form without changing another style");
-        reply=session.HandlePage(lume::ui::ParsePageCommand(L"v1|spectrum|pulse|form|curve"));
-        Expect(reply&&session.Snapshot().pulse.curve,"switch back to the wave");
         for(const auto style:{L"pulse",L"blocks",L"waves"}){
             const auto prefix=std::wstring(L"v1|spectrum|")+style+L"|";
             for(const auto key:{L"sensitivity|139",L"amplitude|115",L"fallSpeed|77"}){

@@ -60,7 +60,7 @@ struct SpectrumSession::Impl{
         ports.contentVisibilityChanged=[this](bool visible){
             capture.SetActive(visible);
             last={};
-            if(!visible){motion.Rest(shown);curve.clear();}
+            if(!visible)std::fill(shown.begin(),shown.end(),0.f);
         };
         return ports;
     }
@@ -72,7 +72,7 @@ struct SpectrumSession::Impl{
         const auto bar=[](const spectrum::BarStyle& b){
             return L"{\"barWidth\":"+std::to_wstring(b.barWidth)+L",\"barGap\":"+std::to_wstring(b.barGap)+
                 L",\"sensitivity\":"+std::to_wstring(b.motion.sensitivity)+L",\"amplitude\":"+std::to_wstring(b.motion.amplitude)+
-                L",\"fallSpeed\":"+std::to_wstring(b.motion.fallSpeed)+L",\"form\":\""+(b.curve?L"curve":L"bars")+L"\"}";
+                L",\"fallSpeed\":"+std::to_wstring(b.motion.fallSpeed)+L"}";
         };
         const std::string style=spectrum::StyleName(prefs.style);
         return json+L",\"style\":\""+std::wstring(style.begin(),style.end())+
@@ -95,14 +95,13 @@ struct SpectrumSession::Impl{
     void Draw(WidgetCanvas& canvas,float w,float h){
         const auto& bar=prefs.Current();
         const auto count=spectrum::BarCount(w,bar.barWidth,bar.barGap);
-        if(shown.size()!=count){shown.assign(count,0.f);curve.clear();}
-        if(bar.curve)DrawSpectrumCurve(canvas,w,h,curve,prefs.style,bar);
-        else if(prefs.style==spectrum::Style::Pulse)DrawSpectrumPulse(canvas,w,h,shown,bar);
+        if(shown.size()!=count)shown.assign(count,0.f);
+        if(prefs.style==spectrum::Style::Pulse)DrawSpectrumPulse(canvas,w,h,shown,bar);
         else if(prefs.style==spectrum::Style::Waves)DrawSpectrumWaves(canvas,w,h,shown,bar);
         else DrawSpectrumBlocks(canvas,w,h,shown,bar);
     }
     void StopRuntime(){
-        target=nullptr;capture.Stop();pending=false;shown.clear();curve.clear();last={};
+        target=nullptr;capture.Stop();pending=false;shown.clear();
         const auto hwnd=window.Handle();MSG message{};
         if(hwnd)while(PeekMessageW(&message,hwnd,NativeWidgetWindow::UpdateMessage,NativeWidgetWindow::UpdateMessage,PM_REMOVE)){}
         window.Stop();
@@ -194,12 +193,6 @@ struct SpectrumSession::Impl{
             case PageCommand::SpectrumStylePulse:next.style=spectrum::Style::Pulse;break;
             case PageCommand::SpectrumStyleBlocks:next.style=spectrum::Style::Blocks;break;
             case PageCommand::SpectrumStyleWaves:next.style=spectrum::Style::Waves;break;
-            case PageCommand::SpectrumPulseCurve:case PageCommand::SpectrumPulseBars:
-                next.pulse.curve=command==PageCommand::SpectrumPulseCurve;break;
-            case PageCommand::SpectrumBlocksCurve:case PageCommand::SpectrumBlocksBars:
-                next.blocks.curve=command==PageCommand::SpectrumBlocksCurve;break;
-            case PageCommand::SpectrumWavesCurve:case PageCommand::SpectrumWavesBars:
-                next.waves.curve=command==PageCommand::SpectrumWavesCurve;break;
             case PageCommand::SpectrumReset:ResetCurrentStyle(next);break;
             default:return {};
         }
@@ -252,20 +245,18 @@ struct SpectrumSession::Impl{
         const auto now=std::chrono::steady_clock::now();
         const float seconds=last.time_since_epoch().count()?std::chrono::duration<float>(now-last).count():0.f;last=now;
         const auto frame=capture.Latest();
-        if(frame.idle){motion.Rest(shown);curve.clear();window.Paint();return;}
+        if(frame.idle){motion.Rest(shown);window.Paint();return;}
         const auto count=shown.size();
         const auto levels=frame.left.empty()?std::vector<float>(count,0.f):
             spectrum::StereoBands(frame.left,frame.right,frame.sampleRate,count);
         motion.Step(shown,levels,std::min(seconds,.1f),prefs.Current().motion);
-        if(prefs.Current().curve)spectrum::UpdateCurve(curve,shown,seconds,prefs.Current().motion.fallSpeed);
-        else curve.clear();
         window.Paint();
     }
     void Shutdown(){if(stopped)return;stopped=true;StopRuntime();}
     std::string path;Notify notify;std::function<void()> openSettings;
     std::function<void()> create;
     LocalSettingsFileStore localFiles;spectrum::PreferencesStore store;spectrum::LoadedPreferences loaded;spectrum::Preferences prefs;
-    std::vector<float> shown,curve;spectrum::Motion motion;std::chrono::steady_clock::time_point last{};
+    std::vector<float> shown;spectrum::Motion motion;std::chrono::steady_clock::time_point last{};
     bool stopped=false,applying=false;std::wstring error;
     std::atomic<HWND> target{nullptr};std::atomic<bool> pending{false};
     NativeWidgetWindow window;SpectrumCapture capture;

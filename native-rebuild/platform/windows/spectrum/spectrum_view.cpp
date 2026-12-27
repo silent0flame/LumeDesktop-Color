@@ -13,32 +13,6 @@ std::uint32_t Hue(float degrees,float saturation=.78f){
     return byte(r)<<16|byte(g)<<8|byte(b);
 }
 }
-void DrawSpectrumCurve(WidgetCanvas& canvas,float width,float height,const std::vector<float>& curve,
-                       spectrum::Style style,const spectrum::BarStyle& bar){
-    if(width<=16||height<=0)return;
-    const bool mirrored=style==spectrum::Style::Waves,solid=style==spectrum::Style::Blocks;
-    const float baseline=std::floor(height*(mirrored?.5f:.7f));
-    const float alpha=solid?static_cast<float>(bar.alpha)/255.f:1.f;
-    std::array<std::uint32_t,7> colors{};
-    for(std::size_t i=0;i<colors.size();++i){
-        const float t=static_cast<float>(i)/6.f;
-        colors[i]=solid?static_cast<std::uint32_t>(bar.color):
-            mirrored?Hue(130+t*190,.82f):Hue(330-t*300,.88f);
-    }
-    static const std::vector<float> quiet{0.f,0.f};
-    const float peak=curve.empty()?0.f:*std::max_element(curve.begin(),curve.end());
-    const float weight=std::clamp(peak*16.f,0.f,1.f);
-    const float stroke=2.f+(static_cast<float>(bar.barWidth)-2.f)*weight;
-    const float pad=stroke*.5f+2.f,left=8.f+pad,right=width-left;
-    const float room=std::max(0.f,baseline-pad);
-    const auto& points=peak<.001f?quiet:curve;
-    if(weight>0.f){
-        const float depth=std::min(mirrored?room:room*.4f,height-baseline-pad);
-        if(depth>0.f)canvas.SmoothLine(left,right,baseline,depth,points,colors,
-            alpha*weight*(mirrored?.90f:.27f),mirrored?stroke:stroke*.7f);
-    }
-    canvas.SmoothLine(left,right,baseline,-room,points,colors,alpha*.96f,stroke);
-}
 void DrawSpectrumBlocks(WidgetCanvas& canvas,float width,float height,const std::vector<float>& levels,
                         const spectrum::BarStyle& style){
     if(levels.empty())return;

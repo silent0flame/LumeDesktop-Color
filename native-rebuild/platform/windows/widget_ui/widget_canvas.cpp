@@ -43,9 +43,6 @@ struct WidgetCanvas::State {
     Com<ID2D1RenderTarget> target;
     Com<ID2D1SolidColorBrush> brush;
     Com<ID2D1LinearGradientBrush> gradient;
-    Com<ID2D1LinearGradientBrush> lineGradient;
-    std::array<std::uint32_t,7> lineColors{};
-    Com<ID2D1StrokeStyle> roundStroke;
     std::uint32_t gradientFrom=0,gradientTo=0;
     Com<ID2D1StrokeStyle> dashedStroke;
     Com<IDWriteRenderingParams> serifRendering;
@@ -132,7 +129,7 @@ bool WidgetCanvas::Begin(float width,float height,unsigned dpi){
     if(!s.factories){s.factories=AcquireFactories();if(!s.factories)return false;}
     const auto w=static_cast<unsigned>(pixelWidth),h=static_cast<unsigned>(pixelHeight);
     if(!s.target.value||s.width!=w||s.height!=h||s.dpi!=dpi){
-        s.images.clear();s.preparedImages.clear();s.frameImages.clear();s.brush.Reset();s.gradient.Reset();s.lineGradient.Reset();s.target.Reset();s.bitmap.Reset();
+        s.images.clear();s.preparedImages.clear();s.frameImages.clear();s.brush.Reset();s.gradient.Reset();s.target.Reset();s.bitmap.Reset();
         auto properties=D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
             D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED),static_cast<float>(dpi),static_cast<float>(dpi));
         if(FAILED(s.factories->imaging->CreateBitmap(w,h,GUID_WICPixelFormat32bppPBGRA,WICBitmapCacheOnLoad,s.bitmap.Put()))||
@@ -153,7 +150,7 @@ bool WidgetCanvas::Finish(WidgetBitmap& out){
     auto& s=*state_;if(!s.drawing)return false;
     while(s.clips)PopClip();
     s.drawing=false;
-    if(FAILED(s.target->EndDraw())){s.images.clear();s.preparedImages.clear();s.frameImages.clear();s.gradient.Reset();s.lineGradient.Reset();s.target.Reset();s.brush.Reset();return false;}
+    if(FAILED(s.target->EndDraw())){s.images.clear();s.preparedImages.clear();s.frameImages.clear();s.gradient.Reset();s.target.Reset();s.brush.Reset();return false;}
     s.preparedImages.erase(std::remove_if(s.preparedImages.begin(),s.preparedImages.end(),
         [](const auto& image){return !image.used;}),s.preparedImages.end());
     s.frameImages.erase(std::remove_if(s.frameImages.begin(),s.frameImages.end(),
@@ -376,48 +373,6 @@ void WidgetCanvas::Polygon(const std::vector<float>& points,std::uint32_t rgb,fl
 void WidgetCanvas::Line(float x,float y,float endX,float endY,std::uint32_t rgb,float alpha,float thickness){
     auto& s=*state_;if(!s.drawing)return;
     s.Color(rgb,alpha);s.target->DrawLine(D2D1::Point2F(x,y),D2D1::Point2F(endX,endY),s.brush.value,thickness);
-}
-void WidgetCanvas::SmoothLine(float left,float right,float baseline,float scale,const std::vector<float>& samples,
-                              const std::array<std::uint32_t,7>& colors,float alpha,float thickness){
-    auto& s=*state_;
-    if(!s.drawing||right<=left||samples.size()<2||alpha<=0||thickness<=0)return;
-    if(!s.roundStroke.value){
-        const auto style=D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND,D2D1_CAP_STYLE_ROUND,
-            D2D1_CAP_STYLE_ROUND,D2D1_LINE_JOIN_ROUND);
-        if(FAILED(s.factories->draw->CreateStrokeStyle(style,nullptr,0,s.roundStroke.Put())))return;
-    }
-    const auto a=D2D1::Point2F(left,baseline),b=D2D1::Point2F(right,baseline);
-    if(!s.lineGradient.value||s.lineColors!=colors){
-        D2D1_GRADIENT_STOP stops[7]{};
-        for(std::size_t i=0;i<colors.size();++i)
-            stops[i]={static_cast<float>(i)/6.f,D2D1::ColorF(colors[i])};
-        Com<ID2D1GradientStopCollection> palette;
-        if(FAILED(s.target->CreateGradientStopCollection(stops,7,palette.Put()))||
-           FAILED(s.target->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(a,b),palette.value,s.lineGradient.Put())))return;
-        s.lineColors=colors;
-    }
-    s.lineGradient->SetStartPoint(a);s.lineGradient->SetEndPoint(b);
-    Com<ID2D1PathGeometry> path;Com<ID2D1GeometrySink> sink;
-    if(FAILED(s.factories->draw->CreatePathGeometry(path.Put()))||FAILED(path->Open(sink.Put())))return;
-    const float step=(right-left)/static_cast<float>(samples.size()-1);
-    const auto point=[&](std::size_t i){
-        return D2D1::Point2F(left+static_cast<float>(i)*step,baseline+scale*samples[i]);
-    };
-    auto previous=point(0);
-    sink->BeginFigure(previous,D2D1_FIGURE_BEGIN_HOLLOW);
-    // Midpoint joins keep a shared tangent with no overshoot at a sharp peak.
-    for(std::size_t i=1;i<samples.size();++i){
-        const auto next=point(i);
-        const auto mid=D2D1::Point2F((previous.x+next.x)*.5f,(previous.y+next.y)*.5f);
-        sink->AddQuadraticBezier(D2D1::QuadraticBezierSegment(previous,mid));
-        previous=next;
-    }
-    sink->AddLine(previous);sink->EndFigure(D2D1_FIGURE_END_OPEN);
-    if(FAILED(sink->Close()))return;
-    s.lineGradient->SetOpacity(alpha*.11f);
-    s.target->DrawGeometry(path.value,s.lineGradient.value,thickness+4.f,s.roundStroke.value);
-    s.lineGradient->SetOpacity(alpha);
-    s.target->DrawGeometry(path.value,s.lineGradient.value,thickness,s.roundStroke.value);
 }
 std::uint64_t WidgetCanvas::SurfaceGeneration() const{return state_->generation;}
 std::size_t WidgetCanvas::CachedImages() const{return state_->images.size();}
