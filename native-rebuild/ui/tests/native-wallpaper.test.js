@@ -7,6 +7,7 @@ import {home, library, search, wallpaperCard, wallpaperDetail} from "../pages.js
 import * as model from "../wallpapers.js";
 import {getLanguage,setLanguage} from "../localization.js";
 import {escapeHTML} from "../dom.js";
+import {localCollection} from "../wallpaper-folders.js";
 
 const localUrl = "https://lume-wallpaper.local/library-1.mp4";
 test("download admission distinguishes hard daily quota from authorization failure",()=>{
@@ -69,6 +70,39 @@ const message = (fields = {}) => ({
   download:{id:"",status:"idle",received:0,total:0,error:""},pauseFullscreen:false,...fields,
 });
 const ready = fields => reduce(initialState(),{type:"host",message:message(fields)});
+test("folder view keeps read-only media separate and accepts only opaque preview URLs",()=>{
+  const url="http://127.0.0.1:5678/"+"a".repeat(64)+"/media.jpg";
+  const roots=[{id:"folder-1",name:"Folder",automatic:false,online:true,count:2}];
+  const folders={roots,loaded:true,discover:false,scanning:false,skipped:0,truncated:false,engineRunning:false,
+    favorites:["mount-2"],recent:["mount-1","mount-2"],rotations:[]};
+  const pic={id:"mount-1",rootId:"folder-1",title:"Pic",kind:"image",engine:false,bytes:2,modified:1,url,thumbnail:url};
+  const scene={...pic,id:"mount-2",title:"<script>Test</script>",kind:"scene",url:"",engine:true};
+  const folderItems=[pic,scene];
+  assert.ok(validHostMessage(message({folders,folderItems})));
+  for(const bad of [{...pic,url:"file:///C:/wall.jpg"},{...scene,url},{...scene,kind:"application"},
+    {...pic,thumbnail:"https://static.lumedesktop.com/photo.jpg"},{...pic,path:"D:/"}])
+    assert.equal(validHostMessage(message({folders,folderItems:[bad]})),false);
+  let state={...ready({folders,folderItems}),view:"wallpaperLocal"};
+  const select=source=>{state=reduce(state,{type:"folder-browse",patch:{source}});return localCollection(state).items;};
+  assert.deepEqual(select("disk"),[pic]);
+  assert.deepEqual(select("engine"),[scene]);
+  assert.match(library(state),/&lt;script&gt;Test/);
+  assert.deepEqual(select("favorites"),[scene]);
+  assert.deepEqual(select("recent"),folderItems);
+  state=reduce(state,{type:"wallpaper-filter",kind:"scene",query:"test"});
+  assert.deepEqual(localCollection(state).items,[scene]);
+  state=reduce(state,{type:"host",message:message({revision:2})});
+  assert.deepEqual(state.wallpaper.folderItems,folderItems);
+  assert.deepEqual(select("managed"),[local()]);
+  const sent=[],bridge=createBridge({postMessage:m=>sent.push(m)});
+  assert.ok(bridge.wallpaper("openEngine",{id:scene.id,value:0}));
+  assert.ok(bridge.wallpaper("folderRotation",{display:"1",value:15}));
+  assert.ok(bridge.wallpaper("folderFavorite",{id:pic.id,value:true}));
+  assert.ok(!bridge.wallpaper("addFolder",{path:"D:/"}));
+  assert.ok(!bridge.wallpaper("openEngine",{id:scene.id,value:-1}));
+  assert.ok(!bridge.wallpaper("folderRotation",{display:"1",value:1}));
+  assert.equal(sent.length,3);
+});
 const engagement = (fields = {}) => ({
   version:1,type:"wallpaper-engagement-state",revision:0,id:"official-1",status:"ready",
   likes:0,downloads:0,liked:false,canLike:true,busy:false,error:"",...fields,

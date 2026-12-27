@@ -79,7 +79,7 @@ export function validWallpaperMediaUrl(value, allowEmpty = false) {
 }
 function validWallpaperState(m) {
   if (!exactKeys(m,["version","type","revision","status","error","loadStatus","playerAvailable",
-    "catalogStatus","catalogError","displays","download","pauseFullscreen"],["catalog","library","likedIds","downloadQueue"])) return false;
+    "catalogStatus","catalogError","displays","download","pauseFullscreen"],["catalog","library","likedIds","downloadQueue","folders","folderItems"])) return false;
   const text = value => typeof value === "string";
   const count = value => integerIn(value,0,Number.MAX_SAFE_INTEGER);
   if (!count(m.revision) || !["idle","busy"].includes(m.status) ||
@@ -91,6 +91,25 @@ function validWallpaperState(m) {
     new Set(items.map(item=>item.id)).size === items.length;
   const media = item => wallpaperId(item.id) && text(item.title) &&
     ["video","image"].includes(item.kind) && validWallpaperMediaUrl(item.thumbnail,true) && count(item.bytes);
+  const mounted = id => wallpaperId(id) && /^mount-\d+$/.test(id);
+  const rootId = id => wallpaperId(id) && /^folder-\d+$/.test(id);
+  const lease = url => url==="" || (validWallpaperMediaUrl(url) && url.startsWith("http://127.0.0.1:"));
+  if (Object.hasOwn(m,"folderItems") && (!unique(m.folderItems,item=>
+    exactKeys(item,["id","rootId","title","kind","engine","thumbnail","url","bytes","modified"]) &&
+    mounted(item.id) && rootId(item.rootId) && text(item.title) && count(item.bytes) && count(item.modified) &&
+    typeof item.engine==="boolean" && ["video","image","scene","web"].includes(item.kind) &&
+    lease(item.thumbnail) && lease(item.url) && (["video","image"].includes(item.kind) || (item.engine && !item.url))) ||
+    m.folderItems.length>2048)) return false;
+  if (Object.hasOwn(m,"folders")) {
+    const f=m.folders;
+    if (!exactKeys(f,["scanning","loaded","discover","roots","engineRunning","skipped","truncated","favorites","recent","rotations"]) ||
+      !["scanning","loaded","discover","engineRunning","truncated"].every(k=>typeof f[k]==="boolean") || !count(f.skipped) ||
+      !unique(f.roots,r=>exactKeys(r,["id","name","automatic","online","count"]) && rootId(r.id) && text(r.name) &&
+        typeof r.automatic==="boolean" && typeof r.online==="boolean" && count(r.count)) ||
+      ![f.favorites,f.recent].every(ids=>Array.isArray(ids) && ids.every(mounted)) ||
+      !Array.isArray(f.rotations) || !f.rotations.every(r=>exactKeys(r,["display","minutes"]) &&
+        wallpaperDisplay(r.display) && [5,15,30,60].includes(r.minutes))) return false;
+  }
   if (Object.hasOwn(m,"likedIds") && (!Array.isArray(m.likedIds) ||
     !m.likedIds.every(wallpaperId) || new Set(m.likedIds).size!==m.likedIds.length)) return false;
   if (Object.hasOwn(m,"downloadQueue") && (!Array.isArray(m.downloadQueue) ||
@@ -132,6 +151,13 @@ function validWallpaperEngagement(m) {
     typeof m.error==="string" && /^[A-Za-z0-9_-]{0,64}$/.test(m.error);
 }
 function validWallpaperCommand(action, fields) {
+  if (["scanFolders","addFolder"].includes(action)) return exactKeys(fields,[]);
+  if (action==="removeFolder") return exactKeys(fields,["id"]) && wallpaperId(fields.id) && /^folder-\d+$/.test(fields.id);
+  if (action==="discoverFolders") return exactKeys(fields,["value"]) && typeof fields.value==="boolean";
+  if (["openEngine","folderFavorite"].includes(action)) return exactKeys(fields,["id","value"]) && wallpaperId(fields.id) &&
+    /^mount-\d+$/.test(fields.id) && (action==="openEngine"?integerIn(fields.value,0,31):typeof fields.value==="boolean");
+  if (action==="folderRotation") return exactKeys(fields,["display","value"]) && wallpaperDisplay(fields.display) &&
+    [0,5,15,30,60].includes(fields.value);
   if (["snapshot","refresh","refreshVideos","import","stopAll","cancel","endPreview","endStats"].includes(action)) return exactKeys(fields,[]);
   if (["download","cancelDownload","remove","preview","applyAll","stats"].includes(action)) return exactKeys(fields,["id"]) && wallpaperId(fields.id);
   if (action === "like") return exactKeys(fields,["id","value"]) && wallpaperId(fields.id) && typeof fields.value==="boolean";

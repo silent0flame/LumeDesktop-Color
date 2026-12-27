@@ -31,6 +31,13 @@ std::optional<WallpaperPageCommand> ParseWallpaperPageJson(std::wstring_view inp
         else if(name=="refresh")command.action=WallpaperAction::Refresh;
         else if(name=="refreshVideos")command.action=WallpaperAction::RefreshVideos;
         else if(name=="import")command.action=WallpaperAction::Import;
+        else if(name=="scanFolders")command.action=WallpaperAction::ScanFolders;
+        else if(name=="addFolder")command.action=WallpaperAction::AddFolder;
+        else if(name=="removeFolder"){command.action=WallpaperAction::RemoveFolder;hasId=true;}
+        else if(name=="discoverFolders"){command.action=WallpaperAction::DiscoverFolders;hasValue=true;}
+        else if(name=="folderFavorite"){command.action=WallpaperAction::FolderFavorite;hasId=hasValue=true;}
+        else if(name=="openEngine"){command.action=WallpaperAction::OpenEngine;hasId=hasValue=true;}
+        else if(name=="folderRotation"){command.action=WallpaperAction::FolderRotation;hasDisplay=hasValue=true;}
         else if(name=="stopAll")command.action=WallpaperAction::StopAll;
         else if(name=="cancel")command.action=WallpaperAction::Cancel;
         else if(name=="cancelDownload"){command.action=WallpaperAction::CancelDownload;hasId=true;}
@@ -65,7 +72,14 @@ std::optional<WallpaperPageCommand> ParseWallpaperPageJson(std::wstring_view inp
         }
         if(hasValue) {
             if(!value.contains("value"))return {};
-            if(command.action==WallpaperAction::Volume) {
+            if(command.action==WallpaperAction::OpenEngine||command.action==WallpaperAction::FolderRotation) {
+                const auto& number=value["value"];
+                if(!number.is_number_unsigned())return {};
+                if(command.action==WallpaperAction::OpenEngine) {
+                    if(number>31)return {};
+                }else if(number!=0&&number!=5&&number!=15&&number!=30&&number!=60)return {};
+                command.number=number.get<unsigned>();
+            } else if(command.action==WallpaperAction::Volume) {
                 if(!value["value"].is_number_integer()||value["value"]<0||value["value"]>100)return {};
                 command.volume=value["value"].get<int>();
             } else if(command.action==WallpaperAction::Fit) {

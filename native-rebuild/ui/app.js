@@ -66,6 +66,7 @@ import { isWindowDragTarget } from "./window-interaction.js";
 import {mountWallpaperImages} from "./wallpaper-images.js";
 import {createWallpaperPreloader} from './wallpaper-preloader.js';
 import { mountWallpaperDrop } from "./wallpaper-drop.js";
+import {mountFolderBrowser,syncFolderDialog} from "./wallpaper-folders.js";
 import {createMusicDesktop,musicDesktopPage,syncMusicDesktopSettings} from './music-desktop.js';
 import { createWallpaperScrollMemory } from "./wallpaper-navigation.js";
 import { mountApplicationSettings } from "./application-settings.js";
@@ -114,8 +115,17 @@ const wallpaperPreloader=createWallpaperPreloader({onSuccess:rememberWallpaperAs
 let rememberedHomeView=null;
 const wallpaperScroll=createWallpaperScrollMemory();
 const unmountWallpaperImages=mountWallpaperImages(content);
+const folderBrowser=mountFolderBrowser(content,()=>state,dispatch,(action,fields={})=>{
+  if(bridge.wallpaper(action,fields))return true;
+  dispatch({type:"unavailable",scope:"wallpaper"});return false;
+},color=>{
+  if(!beauty.previewColor(color))return false;
+  dispatch({type:"folder-browse",patch:{detail:"",feedback:""}});
+  dispatch({type:"navigate",view:"desktopBeauty"});return true;
+});
 const unmountWallpaperDrop=mountWallpaperDrop(document,{
-  isEnabled:()=>state.view==="wallpaperLocal" && state.wallpaper.status!=="busy" &&
+  isEnabled:()=>state.view==="wallpaperLocal" && state.folderBrowse.source==="managed" &&
+    !state.folderBrowse.manage && state.wallpaper.status!=="busy" &&
     ["idle","error"].includes(state.wallpaperStatus),
   onError:text=>showNotice(text==="一次最多导入 32 个壁纸文件"
     ? t("一次最多导入 32 个壁纸文件","You can import up to 32 wallpaper files at a time.") : text),
@@ -285,7 +295,7 @@ function openMusicDesktopSettings() {
   if(!musicDesktopState.pending)musicDesktopController.load();
 }
 function dispatch(event) {
-  if (event.type==="wallpaper-filter" || event.type==="wallpaper-page") wallpaperScroll.reset();
+  if (event.type==="wallpaper-filter" || event.type==="wallpaper-page" || (event.type==="folder-browse"&&event.first)) wallpaperScroll.reset();
   const previousState=state;
   const previousWallpaper=state.wallpaper;
   state = reduce(state, event);
@@ -338,6 +348,7 @@ function dispatch(event) {
       updateWallpaperDownloadControls(content,state);
   } else if ((event.type==="host" && event.message.type==="wallpaper-state") ||
     (["request","unavailable"].includes(event.type) && event.scope==="wallpaper") ||
+    (event.type==="folder-browse"&&!event.first) ||
     ["wallpaper-display","wallpaper-panel","wallpaper-apply-target"].includes(event.type)) {
     const quotaDenied=wallpaper=>[wallpaper.download?.error,wallpaper.error].includes("WALLPAPER_DOWNLOAD_QUOTA");
     if (event.type==="host" && event.message.type==="wallpaper-state" &&
@@ -350,6 +361,7 @@ function dispatch(event) {
       (previousWallpaper.catalog!==state.wallpaper.catalog ||
        previousWallpaper.library!==state.wallpaper.library)) render();
     else syncWallpaperControls(content,state,wallpaperPreview.playing);
+    if(event.type==="folder-browse")syncDropZone();
     const feedback=wallpaperNotice(state);
     if (feedback && !["wallpaperLocal","wallpaperOfficial","wallpaperDetail"].includes(state.view)) showNotice(feedback);
     updateVisibility();
@@ -429,6 +441,7 @@ function render() {
     case "wallpaperLocal":
     case "wallpaperOfficial":
       content.innerHTML = library(state);
+      if(state.view==="wallpaperLocal")syncFolderDialog(content,state);
       break;
     case "search":
       content.innerHTML = search({...state,musicDesktop:musicDesktopState});
@@ -455,7 +468,7 @@ function render() {
   ensureWallpaperCatalog();
 }
 function syncDropZone() {
-  const next=state.view==="wallpaperLocal"?"local":"none";
+  const next=state.view==="wallpaperLocal"&&state.folderBrowse.source==="managed"&&!state.folderBrowse.manage?"local":"none";
   if (next === activeDropZone) return;
   const action=next==="local"?"dropzone-local":"dropzone-none";
   if (bridge.send("window",action)) activeDropZone=next;
@@ -482,6 +495,7 @@ function updateVisibility() {
   islandTools.setVisible(state.view==='dynamicIsland'&&tab==='tools'&&state.visible&&!document.hidden);
   const visible = document.visibilityState === "visible" && state.visible;
   unmountWallpaperImages.setVisible(visible);
+  folderBrowser.setVisible(visible&&state.view==="wallpaperLocal");
   wallpaperPreloader.setVisible(visible);
   if(!visible)radialShortcut.cancel();
   const previewItem=selectedWallpaper(state);

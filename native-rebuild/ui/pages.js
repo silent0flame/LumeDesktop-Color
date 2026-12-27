@@ -1,7 +1,8 @@
 import { escapeHTML as h, back, toggle } from "./dom.js";
 import { modules, widgets, localizedItem, settingIndex, searchBuiltins } from "./catalog.js";
 import { t } from "./localization.js";
-import { wallpaperCollection, selectedWallpaper,
+import {folderGrid,folderTools,localCollection,syncFolderDialog} from "./wallpaper-folders.js";
+import { selectedWallpaper,
   wallpaperPages, wallpaperPageSize, wallpaperBytes, wallpaperDownloadActive, wallpaperNotice, wallpaperError, wallpaperEngagementError,
   wallpaperAssetFallbackUrl, wallpaperAssetPreferredUrl, wallpaperHomeItems,
   wallpaperHeroImageUrl, wallpaperThumbnailUrl, selectedWallpaperEngagement, canLikeWallpaper } from "./wallpapers.js";
@@ -37,7 +38,7 @@ export function rememberedHomeSlide(state){
   const index=wallpaperHomeItems(state).findIndex(item=>item.id===id);
   return index>=0?index:0;
 }
-export function toolbar(active, query = "", kind = "video") {
+export function toolbar(active, query = "", kind = "video", folders=false) {
   const views = [
     "home",
     "wallpaperLocal",
@@ -47,6 +48,7 @@ export function toolbar(active, query = "", kind = "video") {
   const wallpaperView=["wallpaperOfficial","wallpaperLocal"].includes(active);
   const kindOptions=active==="wallpaperOfficial" ? [["video",t("动态壁纸","Dynamic wallpapers")],["image",t("静态壁纸","Static wallpapers")]] :
     [["all",t("全部壁纸","All wallpapers")],["video",t("动态壁纸","Dynamic wallpapers")],["image",t("静态壁纸","Static wallpapers")]];
+  if(folders)kindOptions.push(["scene",t("场景壁纸","Scenes")],["web",t("网页壁纸","Web")]);
   const kindValue=kindOptions.some(([value])=>value===kind) ? kind : kindOptions[0][0];
   const filter=wallpaperView ? wallpaperSelect("wallpaper-kind",kindValue,kindOptions,t("壁纸类型","Wallpaper type")) : "";
   const labels=[t("首页","Home"),t("我的壁纸","My wallpapers"),t("官方壁纸","Official wallpapers"),t("桌面美化","Desktop styles")];
@@ -226,6 +228,7 @@ function wallpaperTransfers(state) {
   return `<section class="wallpaper-transfers" aria-label="${t("下载任务","Wallpaper downloads")}"><h2>${t("下载任务","Downloads")}</h2><ul>${rows}</ul></section>`;
 }
 function wallpaperGrid(state,collection) {
+  if(collection.source==="folders")return folderGrid(state,collection);
   const {source,items,query,kind,page}=collection;
   const transfers=source==="local" ? wallpaperTransfers(state) : "";
   const importCard=source==="local" && page===1 && !query && kind==="all" ? wallpaperImportCard(state) : "";
@@ -258,9 +261,12 @@ function wallpaperLibraryFooter(state,collection) {
   return `${pagination}${feedback ? `<span class="wallpaper-inline-notice${catalogError ? " error" : ""}" role="status">${h(feedback)}</span>` : ""}`;
 }
 export function library(state) {
-  const collection=wallpaperCollection(state);
+  const collection=localCollection(state);
+  const local=state.view==="wallpaperLocal";
+  const tools=local?`<div data-folder-tools>${folderTools(state,collection)}</div>`:"";
+  const dialog=local?`<dialog data-folder-dialog aria-label="${t("文件夹壁纸","Folder wallpapers")}"></dialog>`:"";
   const dropZone=collection.source==="local" ? ' data-wallpaper-drop-zone="local"' : "";
-  return `<div class="ExperienceRoot wallpaper-library" data-wallpaper-library>${toolbar(state.view,collection.query,collection.kind)}<div class="MarketShell"><section class="WallpaperLibraryLayout"${dropZone}><div class="wallpaper-grid" role="region" aria-label="${collection.source==="official"?t("官方壁纸","Official wallpapers"):t("我的壁纸","My wallpapers")}">${wallpaperGrid(state,collection)}</div><div class="wallpaper-library-footer">${wallpaperLibraryFooter(state,collection)}</div></section></div></div>`;
+  return `<div class="ExperienceRoot wallpaper-library" data-wallpaper-library>${toolbar(state.view,collection.query,collection.kind,collection.source==="folders")}<div class="MarketShell"><section class="WallpaperLibraryLayout${local?" folder-layout":""}"${dropZone}>${tools}<div class="wallpaper-grid" role="region" aria-label="${collection.source==="official"?t("官方壁纸","Official wallpapers"):t("我的壁纸","My wallpapers")}">${wallpaperGrid(state,collection)}</div><div class="wallpaper-library-footer">${wallpaperLibraryFooter(state,collection)}</div></section></div>${dialog}</div>`;
 }
 export function labs(state){
   const items=[...modules,...widgets].filter(item=>['radial','minimize','notes'].includes(item.id));
@@ -418,7 +424,13 @@ export function syncWallpaperControls(root,state,previewPlaying=false) {
     }
     updateWallpaperPreviewButton(root,previewPlaying);
   } else if (list) {
-    const collection=wallpaperCollection(state);
+    const collection=localCollection(state);
+    const tools=list.querySelector("[data-folder-tools]");
+    if(tools) {
+      const markup=folderTools(state,collection);
+      if(tools.dataset.markup!==markup){tools.innerHTML=markup;tools.dataset.markup=markup;}
+      syncFolderDialog(list,state);
+    }
     const signature=wallpaperGrid(state,collection);
     const cachedSignature=wallpaperRenderCache.get(list);
     if (cachedSignature===undefined) {

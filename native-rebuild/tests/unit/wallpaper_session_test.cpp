@@ -4,6 +4,7 @@
 #include "core/wallpaper/playback_preferences.h"
 #include "platform/windows/mpv_process_controller.h"
 #include "platform/windows/wallpaper/download.h"
+#include "platform/windows/wallpaper/folder_library.h"
 #include "vendor/nlohmann/json.hpp"
 #include <windows.h>
 #include <winioctl.h>
@@ -820,7 +821,7 @@ void WriteNativeBitmap(const fs::path& source) {
         Expect(bool(image),"write owned BMP image fixture");
     }
 }
-void NativeStaticWithoutPlayer(const fs::path& base,bool official) {
+void NativeStaticWithoutPlayer(const fs::path& base,bool official,bool mounted=false) {
     fs::create_directories(base);
     const auto source=base/"native.bmp";
     WriteNativeBitmap(source);
@@ -844,6 +845,14 @@ void NativeStaticWithoutPlayer(const fs::path& base,bool official) {
         item.mediaUrl=item.thumbnailUrl;item.width=2;item.height=2;item.sizeBytes=clear.size();
         item.sha256=std::string(64,'a');
         registered=library.RegisterDownload(item,encrypted.u8string());
+    } else if(mounted) {
+        fs::create_directories(root);
+        const auto folder=base/"pictures";
+        fs::create_directories(folder);
+        fs::copy_file(source,folder/"original.bmp");
+        lume::platform::windows::wallpaper::FolderPreferences settings;
+        settings.discover=false;settings.roots.push_back(folder.u8string());
+        registered.ok=settings.Save(root.u8string());
     } else registered=library.ImportLocal(source.u8string());
     Expect(registered.ok,"register the isolated native static fixture");
     const auto displays=lume::platform::windows::EnumerateMpvDisplays();
@@ -860,11 +869,31 @@ void NativeStaticWithoutPlayer(const fs::path& base,bool official) {
         Expect(Wait([&]{return State(session).contains("library")&&!session.HasWork();}),
             "native static session publishes initial state");
         Expect(State(session)["playerAvailable"]==false,"video player remains accurately unavailable");
+        if(mounted) {
+            session.HandlePage({Action::ScanFolders});
+            Expect(Wait([&]{return State(session)["folderItems"].size()==1&&!session.HasWork();}),
+                "background scan publishes read-only items");
+            const auto snapshot=State(session);
+            registered.id=snapshot["folderItems"][0]["id"].get<std::string>();
+            Expect(snapshot["library"].empty(),"no import or download");
+            session.HandlePage({Action::Remove,registered.id});
+            Expect(Wait([&]{return State(session).value("error","")=="WALLPAPER_LIBRARY_NOT_FOUND";}),
+                "managed deletion cannot touch mounted files");
+            session.HandlePage({Action::FolderFavorite,registered.id,0,0,true});
+            Expect(Wait([&]{return State(session)["folders"]["favorites"].size()==1;}),"favorite persisted");
+        }
         lume::ui::WallpaperPageCommand command;
         command.action=Action::Apply;command.id=registered.id;command.display=displays.front().id;
         session.HandlePage(command);
         Expect(Wait([&]{return Screen(State(session),command.display).value("state","")=="playing";},5000),
             "static image applies through production actor with no mpv executable");
+        if(mounted) {
+            session.HandlePage({Action::FolderRotation,"",command.display,0,false,5});
+            Expect(Wait([&]{return State(session)["folders"]["rotations"].size()==1;}),"set shuffle timer");
+            session.HandlePage({Action::RemoveFolder,State(session)["folders"]["roots"][0]["id"].get<std::string>()});
+            Expect(Wait([&]{return State(session).value("error","")=="WALLPAPER_MEDIA_IN_USE";}),
+                "active folder cannot be detached");
+        }
         DWORD childProcess=0;
         const auto host=GetWindow(parent,GW_CHILD);
         GetWindowThreadProcessId(host,&childProcess);
@@ -885,6 +914,14 @@ void NativeStaticWithoutPlayer(const fs::path& base,bool official) {
         command.action=Action::StopAll;reopened.HandlePage(command);
         Expect(Wait([&]{return Screen(State(reopened),command.display).value("state","")=="stopped"&&
             !reopened.HasWork();}),"native image cancels and releases actor ownership");
+        if(mounted) {
+            const auto state=State(reopened);
+            Expect(state["folders"]["recent"][0]==registered.id&&state["folders"]["favorites"][0]==registered.id&&
+                state["folders"]["rotations"].empty(),"recent and favorite restored, stop clears shuffle");
+            reopened.HandlePage({Action::RemoveFolder,state["folders"]["roots"][0]["id"].get<std::string>()});
+            Expect(Wait([&]{return State(reopened)["folderItems"].empty()&&!reopened.HasWork();})&&
+                Read(base/"pictures"/"original.bmp")==Read(source),"disconnect keeps original untouched");
+        }
         reopened.Shutdown();
         if(official) {
             const auto stored=library.Find(registered.id);
@@ -897,6 +934,49 @@ void NativeStaticWithoutPlayer(const fs::path& base,bool official) {
             Expect(mediaFiles==1,"protected native playback creates no extra cache file");
         }
     } catch(...) {DestroyWindow(parent);throw;}
+    DestroyWindow(parent);
+}
+void MountedVideo(const fs::path& base,const fs::path& player={},const fs::path& movie={}) {
+    const auto root=base/"library",folder=base/"projects"/"1234";
+    fs::create_directories(root);fs::create_directories(folder);
+    Write(folder/"project.json",R"({"title":"Video","file":"sample.webm","type":"video"})");
+    if(movie.empty())Write(folder/"sample.webm","Controlled session media");
+    else fs::copy_file(movie,folder/"sample.webm");
+    lume::platform::windows::wallpaper::FolderPreferences settings;
+    settings.discover=false;settings.roots.push_back(folder.parent_path().u8string());
+    Expect(settings.Save(root.u8string()),"prepare external projects");
+    auto options=ImportOptions(root);
+    std::array<wchar_t,32768> module{};
+    GetModuleFileNameW(nullptr,module.data(),static_cast<DWORD>(module.size()));
+    options.executable=player.empty()?(fs::path(module.data()).parent_path()/"lume-mpv-process-controller-test.exe").wstring():player.wstring();
+    const auto displays=lume::platform::windows::EnumerateMpvDisplays();
+    Expect(!displays.empty(),"video fixture has display");
+    const auto display=displays.front().id;
+    const auto parent=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,L"STATIC",L"Folder session fixture",
+        WS_POPUP,-30000,-30000,320,180,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    Expect(parent!=nullptr,"create verification surface");
+    options.verificationParent=parent;
+    try {
+        Session session(GetModuleHandleW(nullptr),options,[](const auto&){});
+        Expect(session.Restore()&&Wait([&]{return !session.State().empty()&&!session.HasWork();}),"ready for folder scan");
+        session.HandlePage({Action::ScanFolders});
+        Expect(Wait([&]{return State(session)["folderItems"].size()==1&&!session.HasWork();}),"one project");
+        const auto id=State(session)["folderItems"][0]["id"].get<std::string>();
+        session.HandlePage({Action::OpenEngine,id});
+        Expect(Wait([&]{return State(session).value("error","")=="WALLPAPER_SYSTEM_EFFECTS_DISABLED";}),
+            "verification blocks external engine launches");
+        session.HandlePage({Action::Apply,id,display});
+        const bool started=Wait([&]{return Screen(State(session),display).value("state","")=="playing";},8000);
+        if(!started)throw std::runtime_error("play project video: "+State(session).value("error",""));
+        session.HandlePage({Action::Pause,"",display});
+        Expect(Wait([&]{return Screen(State(session),display).value("state","")=="paused";}),"pause project video");
+        session.HandlePage({Action::Resume,"",display});
+        Expect(Wait([&]{return Screen(State(session),display).value("state","")=="playing";}),"resume project video");
+        session.HandlePage({Action::Stop,"",display});
+        Expect(Wait([&]{return !session.HasWork()&&Screen(State(session),display).value("state","")=="stopped";}),
+            "stop project video");
+        Expect(State(session)["library"].empty()&&fs::is_regular_file(folder/"sample.webm"),"no managed copy");
+    }catch(...){DestroyWindow(parent);throw;}
     DestroyWindow(parent);
 }
 void BalancedPlaybackTimeout(const fs::path& base) {
@@ -1229,6 +1309,15 @@ int main(int argc,char** argv) {
         try {test(base/name);std::cout<<"PASS: "<<name<<'\n';}
         catch(const std::exception& error){++failures;std::cerr<<"FAIL: "<<name<<": "<<error.what()<<'\n';}
     };
+    if(argc==2&&std::string_view(argv[1])=="--folders-only") {
+        run("native-mounted-folder",[](const auto& root){NativeStaticWithoutPlayer(root,false,true);});
+        run("mounted-project-video",[](const auto& root){MountedVideo(root);});
+        fs::remove_all(base);return failures?1:0;
+    }
+    if(argc==4&&std::string_view(argv[1])=="--folder-video") {
+        run("mounted-real-video",[&](const auto& root){MountedVideo(root,fs::absolute(argv[2]),fs::absolute(argv[3]));});
+        fs::remove_all(base);return failures?1:0;
+    }
     if(argc==2&&std::string_view(argv[1])=="--download-admission-only") {
         run("download-admission",DownloadAdmission);fs::remove_all(base);return failures?1:0;
     }
@@ -1281,6 +1370,7 @@ int main(int argc,char** argv) {
     run("early-resume-playback",EarlyResumePlayback);
     run("failed-static-switch",FailedStaticSwitchKeepsSessionPlaying);
     run("native-static-no-player",[](const auto& root){NativeStaticWithoutPlayer(root,false);});
+    run("native-mounted-folder",[](const auto& root){NativeStaticWithoutPlayer(root,false,true);});
     run("native-protected-no-player",[](const auto& root){NativeStaticWithoutPlayer(root,true);});
     run("balanced-playback-timeout",BalancedPlaybackTimeout);
     run("balanced-playback-shutdown",BalancedPlaybackShutdown);

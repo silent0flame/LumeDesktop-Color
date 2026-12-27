@@ -215,6 +215,8 @@ struct WallpaperMediaServer::Impl {
     std::thread acceptor;
     std::string origin;
     std::string allowedOrigin;
+    std::size_t maxEntries=128;
+    std::uint64_t maxBytes=1073741824ULL;
     bool winsock=false;
 
     void Reply(SOCKET socket,const std::string& status,const std::string& headers={}) {
@@ -422,13 +424,14 @@ struct WallpaperMediaServer::Impl {
         for(const auto& client:revokedPipes)if(client->thread.joinable())client->thread.join();
     }
 };
-WallpaperMediaServer::WallpaperMediaServer(std::string allowedOrigin):impl_(std::make_unique<Impl>()) {
+WallpaperMediaServer::WallpaperMediaServer(std::string allowedOrigin,Usage usage):impl_(std::make_unique<Impl>()) {
+    if(usage==Usage::FolderPreviews){impl_->maxEntries=4096;impl_->maxBytes=32ULL<<30;}
     if(!allowedOrigin.empty()&&!ValidOrigin(allowedOrigin))throw std::invalid_argument("invalid media server origin");
     impl_->allowedOrigin=std::move(allowedOrigin);
 }
 WallpaperMediaServer::~WallpaperMediaServer(){Stop();}
 std::string WallpaperMediaServer::Register(const std::string& id,WallpaperMediaSource source) {
-    if(!lume::wallpaper::IsSafeWallpaperId(id)||!source.bytes||source.bytes>1073741824ULL||!source.read||
+    if(!lume::wallpaper::IsSafeWallpaperId(id)||!source.bytes||source.bytes>impl_->maxBytes||!source.read||
         (source.contentType!="video/mp4"&&source.contentType!="video/webm"&&source.contentType!="video/x-matroska"&&
          source.contentType!="image/jpeg"&&source.contentType!="image/png"&&source.contentType!="image/webp"&&
          source.contentType!="image/bmp"&&source.contentType!="image/gif"&&source.contentType!="application/octet-stream")||
@@ -438,7 +441,7 @@ std::string WallpaperMediaServer::Register(const std::string& id,WallpaperMediaS
     std::lock_guard<std::mutex> lifecycle(impl_->lifecycleMutex);
     impl_->Revoke(id);
     std::lock_guard<std::mutex> lock(impl_->mutex);
-    if(impl_->entries.size()>=128)return {};
+    if(impl_->entries.size()>=impl_->maxEntries)return {};
     if(!impl_->Start())return {};
     const auto path="/"+token+"/media."+source.extension;
     impl_->entries.emplace(path,std::make_shared<Impl::Entry>(id,std::move(source)));

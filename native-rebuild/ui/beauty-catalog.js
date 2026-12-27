@@ -214,5 +214,11 @@ export function mountBeautyCatalog(root,bridge,notice){
     if(target.matches('[data-style-bar]'))style.transparent=target.value==='transparent';
     status='';sync();
   });
-  return {sync,receive:coordinator.receive,get busy(){return coordinator.busy;}};
+  function previewColor(color){
+    if(coordinator.busy||!/^#[0-9a-f]{6}$/i.test(color))return false;
+    style.color=color;failed=false;
+    status=t('已从壁纸取色，点击“应用外观”后生效。','Color sampled from wallpaper. Select Apply style to save it.');
+    sync();return true;
+  }
+  return {sync,previewColor,receive:coordinator.receive,get busy(){return coordinator.busy;}};
 }

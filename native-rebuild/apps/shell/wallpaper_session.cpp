@@ -8,6 +8,7 @@
 #include "platform/windows/mpv_process_controller.h"
 #include "platform/windows/diagnostics/runtime_log.h"
 #include "platform/windows/wallpaper/download.h"
+#include "platform/windows/wallpaper/folder_library.h"
 #include "platform/windows/wallpaper/media_server.h"
 #include "platform/windows/wallpaper/static_image.h"
 #include "platform/windows/wallpaper/system_wallpaper.h"
@@ -25,6 +26,7 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <random>
 #include <map>
 #include <mutex>
 #include <set>
@@ -140,14 +142,15 @@ using lume::text::Utf8;
 std::string Kind(lume::wallpaper::MediaKind value) {
     return value==lume::wallpaper::MediaKind::Video?"video":"image";
 }
-std::string ChooseMedia(HWND owner) {
+std::string ChooseMedia(HWND owner,bool folder=false) {
     IFileOpenDialog* dialog=nullptr;
     if(FAILED(CoCreateInstance(CLSID_FileOpenDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&dialog))))return {};
     const COMDLG_FILTERSPEC filters[]={
         {L"壁纸视频和图片",L"*.mp4;*.webm;*.mkv;*.mov;*.avi;*.jpg;*.jpeg;*.png;*.webp;*.bmp"}
     };
-    dialog->SetOptions(FOS_FILEMUSTEXIST|FOS_PATHMUSTEXIST|FOS_FORCEFILESYSTEM|FOS_DONTADDTORECENT);
-    dialog->SetFileTypes(1,filters);dialog->SetTitle(L"导入本地壁纸");
+    dialog->SetOptions((folder?FOS_PICKFOLDERS:FOS_FILEMUSTEXIST)|FOS_PATHMUSTEXIST|FOS_FORCEFILESYSTEM|FOS_DONTADDTORECENT);
+    if(!folder)dialog->SetFileTypes(1,filters);
+    dialog->SetTitle(folder?L"选择壁纸文件夹（只读，包含子文件夹）":L"导入本地壁纸");
     std::string result;
     if(SUCCEEDED(dialog->Show(owner))) {
         IShellItem* item=nullptr;
@@ -267,6 +270,12 @@ struct WallpaperSession::Impl {
     HWND window=nullptr;HANDLE wake=nullptr,actorFinished=nullptr;
     HPOWERNOTIFY power=nullptr,energySaverPower=nullptr;
     std::thread actor,network,catalogWorker;
+    std::thread folderWorker;
+    net::FolderPreferences folderPrefs;
+    std::shared_ptr<net::FolderLibrary> folders;
+    bool scanning=false,folderWritable=true,folderDirty=true,itemsDirty=true;
+    std::map<std::uint64_t,ULONGLONG> rotateAt;
+    std::mt19937 shuffle{static_cast<unsigned>(GetTickCount64())};
     std::atomic<bool> stopping{false},cancel{false},work{false},locked{false},suspended{false},displayOff{false},
         energySaver{false},unlockedPending{false},rejected{false};
     std::atomic<bool> cancelCatalog{false};
@@ -786,7 +795,7 @@ struct WallpaperSession::Impl {
         // A temporarily disconnected or cooling-down display still needs the
         // actor to recover it later, even when no player process exists.
         const bool recoveryPending=!preferences.displays.empty();
-        work=networkBusy||!downloadQueue.empty()||catalogStatus=="loading"||recoveryPending||
+        work=scanning||networkBusy||!downloadQueue.empty()||catalogStatus=="loading"||recoveryPending||
             (controller&&!controller->ActiveDisplays().empty());
         auto queued=Json::array();
         for(const auto& request:downloadQueue)queued.push_back(request.id);
@@ -797,6 +806,17 @@ struct WallpaperSession::Impl {
             {"pauseFullscreen",preferences.pauseFullscreen}};
         if(catalogDirty){update["catalog"]=std::move(items);catalogDirty=false;}
         if(libraryDirty){update["library"]=std::move(local);libraryDirty=false;}
+        if(complete||folderDirty) {
+            auto timers=Json::array();
+            for(const auto& timer:folderPrefs.rotations)
+                timers.push_back({{"display",std::to_string(timer.first)},{"minutes",timer.second}});
+            update["folders"]={{"scanning",scanning},{"loaded",folders!=nullptr},{"discover",folderPrefs.discover},
+                {"roots",folders?folders->roots:Json::array()},{"engineRunning",folders&&folders->engineRunning},
+                {"skipped",folders?folders->skipped:0u},{"truncated",folders&&folders->truncated},
+                {"favorites",folderPrefs.favorites},{"recent",folderPrefs.recent},{"rotations",std::move(timers)}};
+            folderDirty=false;
+        }
+        if(complete||itemsDirty){update["folderItems"]=folders?folders->Items():Json::array();itemsDirty=false;}
         if(complete||!snapshot.contains("likedIds"))update["likedIds"]=Json::array();
         bool post=false;
         {
@@ -819,13 +839,15 @@ struct WallpaperSession::Impl {
         return started;
     }
     bool StartPlaybackOnce(const lume::wallpaper::PlaybackPreference& pref) {
-        const auto entry=library.Find(pref.wallpaperId);
+        const auto entry=FindPlayable(pref.wallpaperId);
         if(!entry){errors[pref.display]="WALLPAPER_LIBRARY_NOT_FOUND";return false;}
         if(!playerAvailable&&entry->item.kind==lume::wallpaper::MediaKind::Video) {
             errors[pref.display]="WALLPAPER_PLAYER_MISSING";return false;
         }
         if(options.verification&&!options.verificationParent){errors[pref.display]="WALLPAPER_SYSTEM_EFFECTS_DISABLED";return false;}
-        auto resolved=library.ResolvePlayablePath(pref.wallpaperId);
+        const auto resolved=IsMounted(pref.wallpaperId)?
+            lume::wallpaper::LibraryResult{folders&&folders->Available(pref.wallpaperId),pref.wallpaperId,
+                entry->localPath,"WALLPAPER_FILE_MISSING"}:library.ResolvePlayablePath(pref.wallpaperId);
         if(!resolved.ok){errors[pref.display]=resolved.error;return false;}
         if(resolved.path.find("http://127.0.0.1:")==0) {
             const auto slash=resolved.path.rfind('/');
@@ -860,9 +882,138 @@ struct WallpaperSession::Impl {
         if(autoPause&&!pref.paused)automaticPause.insert(pref.display);else automaticPause.erase(pref.display);
         return true;
     }
+    static bool IsMounted(const std::string& id){return id.rfind("mount-",0)==0;}
+    std::optional<lume::wallpaper::LibraryEntry> FindPlayable(const std::string& id) const {
+        if(!IsMounted(id))return library.Find(id);
+        return folders?folders->Find(id):std::nullopt;
+    }
+    bool SaveFolders(net::FolderPreferences next) {
+        if(!folderWritable||!writable||!next.Save(options.root)){error="WALLPAPER_SAVE_FAILED";return false;}
+        folderPrefs=std::move(next);folderDirty=true;return true;
+    }
+    void RememberFolderItem(const std::string& id) {
+        if(!folderPrefs.recent.empty()&&folderPrefs.recent.front()==id)return;
+        auto next=folderPrefs;
+        auto& list=next.recent;
+        list.erase(std::remove(list.begin(),list.end(),id),list.end());
+        list.insert(list.begin(),id);
+        if(list.size()>60)list.resize(60);
+        SaveFolders(std::move(next));
+    }
+    std::shared_ptr<net::FolderLibrary> ReadFolders(const net::FolderPreferences& prefs) {
+        try {
+            auto result=std::make_shared<net::FolderLibrary>();
+            result->Scan(prefs,stopping,options.verification);
+            return result;
+        }catch(...){return {};}
+    }
+    void ScanFolders() {
+        if(scanning){Publish();return;}
+        scanning=true;folderDirty=true;Publish();
+        try {
+            folderWorker=std::thread([this,prefs=folderPrefs] {
+                auto result=ReadFolders(prefs);
+                Complete([this,result] {
+                    folderWorker.join();scanning=false;folderDirty=true;
+                    if(result){folders=result;itemsDirty=true;}
+                    else error="WALLPAPER_FOLDER_FAILED";
+                    Publish();
+                });
+            });
+        }catch(...){scanning=false;folderDirty=true;error="WALLPAPER_FOLDER_FAILED";Publish();}
+    }
+    void ChangeFolders(const ui::WallpaperPageCommand& command,const std::string& path) {
+        if(scanning){error="WALLPAPER_BUSY";Publish();return;}
+        auto next=folderPrefs;
+        if(command.action==Action::AddFolder) {
+            if(!net::ValidFolder(path)){error="WALLPAPER_FOLDER_FAILED";Publish();return;}
+            if(std::none_of(next.roots.begin(),next.roots.end(),[&](const auto& root){
+                return net::FolderId(root)==net::FolderId(path);
+            })) {
+                if(next.roots.size()>=32){error="WALLPAPER_FOLDER_LIMIT";Publish();return;}
+                next.roots.push_back(path);
+            }
+        }else {
+            if(folders)for(const auto& pref:preferences.displays) {
+                const auto it=folders->entries.find(pref.wallpaperId);
+                if(it==folders->entries.end())continue;
+                const auto& rootId=it->second.rootId;
+                const bool automatic=std::none_of(next.roots.begin(),next.roots.end(),
+                    [&](const auto& root){return net::FolderId(root)==rootId;});
+                if((command.action==Action::DiscoverFolders&&!command.flag&&automatic)||
+                    (command.action==Action::RemoveFolder&&command.id==rootId)) {
+                    error="WALLPAPER_MEDIA_IN_USE";Publish();return;
+                }
+            }
+            if(command.action==Action::DiscoverFolders)next.discover=command.flag;
+            else next.roots.erase(std::remove_if(next.roots.begin(),next.roots.end(),
+                [&](const auto& root){return net::FolderId(root)==command.id;}),next.roots.end());
+        }
+        if(SaveFolders(std::move(next)))ScanFolders();
+        else Publish();
+    }
+    void FolderCommand(const ui::WallpaperPageCommand& command) {
+        auto next=folderPrefs;
+        if(command.action==Action::FolderRotation) {
+            const auto current=std::find_if(preferences.displays.begin(),preferences.displays.end(),
+                [&](const auto& p){return p.display==command.display&&IsMounted(p.wallpaperId);});
+            if(command.number&&current==preferences.displays.end())error="WALLPAPER_NOT_PLAYING";
+            else {
+                if(command.number)next.rotations[command.display]=command.number;
+                else next.rotations.erase(command.display);
+                if(SaveFolders(std::move(next)))rotateAt.erase(command.display);
+            }
+        }else if(!folders||!folders->entries.count(command.id))error="WALLPAPER_LIBRARY_NOT_FOUND";
+        else if(command.action==Action::FolderFavorite) {
+            if(command.flag)next.favorites.insert(command.id);
+            else next.favorites.erase(command.id);
+            if(next.favorites.size()>4096)error="WALLPAPER_FOLDER_LIMIT";
+            else SaveFolders(std::move(next));
+        }else if(options.verification)error="WALLPAPER_SYSTEM_EFFECTS_DISABLED";
+        else if(command.number>=displays.size())error="WALLPAPER_DISPLAY_MISSING";
+        else {
+            error=folders->OpenEngine(command.id,command.number);
+            if(error.empty())RememberFolderItem(command.id);
+        }
+        Publish();
+    }
+    void RotateFolders() {
+        if(!folders||scanning||folderPrefs.rotations.empty()||Inactive())return;
+        const auto now=GetTickCount64();
+        for(const auto& pref:preferences.displays) {
+            const auto timer=folderPrefs.rotations.find(pref.display);
+            if(timer==folderPrefs.rotations.end()||!IsMounted(pref.wallpaperId)||pref.paused||
+                automaticPause.count(pref.display)||!controller->IsRunning(pref.display))continue;
+            auto& due=rotateAt[pref.display];
+            if(!due)due=now+60000ULL*timer->second;
+            if(now<due)continue;
+            due=now+60000ULL*timer->second;
+            std::vector<std::string> candidates;
+            for(const auto& pair:folders->entries)if(pair.first!=pref.wallpaperId&&
+                folderPrefs.favorites.count(pair.first)&&pair.second.Playable()&&
+                (pair.second.kind!="video"||playerAvailable)&&folders->Available(pair.first))
+                candidates.push_back(pair.first);
+            if(candidates.empty())continue;
+            std::uniform_int_distribution<std::size_t> pick(0,candidates.size()-1);
+            ui::WallpaperPageCommand apply;
+            apply.action=Action::Apply;apply.id=candidates[pick(shuffle)];apply.display=pref.display;
+            Control(apply);
+            return; // Control replaces the preferences collection.
+        }
+    }
     bool Save(const lume::wallpaper::PlaybackPreferences& next) {
         if(!writable||!preferencesStore.Save(SettingsPath(),next)){error="WALLPAPER_SAVE_FAILED";return false;}
-        preferences=next;loadStatus="loaded";error.clear();return true;
+        preferences=next;loadStatus="loaded";error.clear();
+        if(!folderPrefs.rotations.empty()) {
+            auto settings=folderPrefs;
+            for(const auto& timer:folderPrefs.rotations) {
+                if(std::none_of(next.displays.begin(),next.displays.end(),[&](const auto& pref){
+                    return pref.display==timer.first&&IsMounted(pref.wallpaperId);
+                })){settings.rotations.erase(timer.first);rotateAt.erase(timer.first);}
+            }
+            if(settings.rotations!=folderPrefs.rotations)SaveFolders(std::move(settings));
+        }
+        return true;
     }
     void Control(const ui::WallpaperPageCommand& command) {
         error.clear();
@@ -886,7 +1037,7 @@ struct WallpaperSession::Impl {
         auto next=preferences;
         auto pref=std::find_if(next.displays.begin(),next.displays.end(),[&](const auto& p){return p.display==command.display;});
         if(command.action==Action::Apply) {
-            if(!library.Find(command.id)){error="WALLPAPER_LIBRARY_NOT_FOUND";Publish();return;}
+            if(!FindPlayable(command.id)){error="WALLPAPER_LIBRARY_NOT_FOUND";Publish();return;}
             const bool hadPrevious=pref!=next.displays.end();
             const bool wasLockSuppressed=lockSuppressed.erase(command.display)!=0;
             const auto previousFailure=errors[command.display];
@@ -905,7 +1056,7 @@ struct WallpaperSession::Impl {
                 if(wasLockSuppressed)lockSuppressed.insert(command.display);
                 controller->Stop(command.display);
                 for(const auto& previous:preferences.displays)if(previous.display==command.display)StartPlayback(previous);
-            }else {ApplySignInStill(*pref);}
+            }else {ApplySignInStill(*pref);if(IsMounted(command.id))RememberFolderItem(command.id);}
         } else if(pref==next.displays.end()){error="WALLPAPER_NOT_PLAYING";}
         else if(command.action==Action::Stop) {
             next.displays.erase(pref);
@@ -950,6 +1101,7 @@ struct WallpaperSession::Impl {
         for(auto& request:downloadQueue)clear(request.applyTargets);
     }
     bool IsDownloaded(const std::string& id) {
+        if(IsMounted(id))return folders&&folders->Available(id);
         const auto stored=library.Find(id);
         std::error_code fileError;
         return stored&&fs::is_regular_file(fs::u8path(stored->localPath),fileError);
@@ -964,7 +1116,8 @@ struct WallpaperSession::Impl {
         if(IsDownloaded(command.id)) {
             SupersedePendingApply(targets);
             ApplyOnDisplays(command.id,targets);
-        }else RequestDownload(command.id,std::move(targets),requestCancellation);
+        }else if(IsMounted(command.id)){error="WALLPAPER_FILE_MISSING";Publish();}
+        else RequestDownload(command.id,std::move(targets),requestCancellation);
     }
     void AcceptCatalog(lume::wallpaper::CatalogResult result,bool loading=false) {
         catalogError=result.error;
@@ -1215,6 +1368,11 @@ struct WallpaperSession::Impl {
         error.clear();
         switch(command.action) {
         case Action::Snapshot:Publish(true);break;
+        case Action::ScanFolders:ScanFolders();break;
+        case Action::AddFolder:case Action::RemoveFolder:case Action::DiscoverFolders:
+            ChangeFolders(command,imported);break;
+        case Action::FolderFavorite:case Action::OpenEngine:case Action::FolderRotation:
+            FolderCommand(command);break;
         case Action::Refresh:Refresh();break;
         case Action::RefreshVideos:Refresh(true);break;
         case Action::Download:RequestDownload(command.id,{},requestCancellation);break;
@@ -1244,6 +1402,7 @@ struct WallpaperSession::Impl {
         }
         case Action::EndPreview:previewId.clear();ReleaseMedia();Publish();break;
         case Action::Remove: {
+            if(IsMounted(command.id)){error="WALLPAPER_LIBRARY_NOT_FOUND";Publish();break;}
             if(networkBusy){error="WALLPAPER_BUSY";Publish();break;}
             const bool active=std::any_of(preferences.displays.begin(),preferences.displays.end(),[&](const auto& p){return p.wallpaperId==command.id;});
             if(active||previewId==command.id){error="WALLPAPER_MEDIA_IN_USE";Publish();break;}
@@ -1289,7 +1448,7 @@ struct WallpaperSession::Impl {
         for(const auto& pref:preferences.displays) {
             const auto display=std::find_if(displays.begin(),displays.end(),[&](const auto& d){return d.id==pref.display;});
             if(display==displays.end())continue;
-            const auto entry=library.Find(pref.wallpaperId);
+            const auto entry=FindPlayable(pref.wallpaperId);
             const bool shouldPause=ShouldPause(*display);
             auto& pausedSince=systemPausedSince[pref.display];
             if(shouldPause){if(!pausedSince)pausedSince=now;}else pausedSince=0;
@@ -1614,6 +1773,7 @@ struct WallpaperSession::Impl {
         cancel=true;cancelCatalog=true;
         if(network.joinable())network.join();
         if(catalogWorker.joinable())catalogWorker.join();
+        if(folderWorker.joinable())folderWorker.join();
     }
     void RunActor() {
         const auto historyDirectory=!options.verification?diag::Directory():
@@ -1633,6 +1793,10 @@ struct WallpaperSession::Impl {
         if(!loaded.ok){error=loaded.error;writable=false;loadStatus="failed";}
         const auto config=preferencesStore.Load(SettingsPath());
         preferences=config.value;writable=writable&&config.writable;
+        folderWritable=folderPrefs.Load(options.root);
+        if(!folderWritable)error="WALLPAPER_FOLDER_FAILED";
+        if(std::any_of(preferences.displays.begin(),preferences.displays.end(),
+            [](const auto& pref){return IsMounted(pref.wallpaperId);}))folders=ReadFolders(folderPrefs);
         loadStatus=writable?(library.Recovered()?"recovered":config.status):"failed";
         // Playback first: the saved wallpaper needs only the local library. The
         // online catalog cache (megabytes of JSON) is for the manager page.
@@ -1680,6 +1844,7 @@ struct WallpaperSession::Impl {
             if(!stopping) {
                 AdvanceDownloads();
                 Poll();
+                RotateFolders();
                 if(frameSweepAt&&GetTickCount64()>=frameSweepAt)SweepFrames();
             }
             // A page can close while a command is queued. Notify again after
@@ -1784,7 +1949,10 @@ void WallpaperSession::HandlePage(const ui::WallpaperPageCommand& command,HWND o
         return;
     }
     std::string path;
-    if(command.action==Action::Import){if(impl_->options.verification)return;path=ChooseMedia(owner);if(path.empty())return;}
+    if(command.action==Action::Import||command.action==Action::AddFolder) {
+        if(impl_->options.verification)return;
+        path=ChooseMedia(owner,command.action==Action::AddFolder);if(path.empty())return;
+    }
     const auto requestCancellation=impl_->operationCancellation.load();
     impl_->Enqueue([self=impl_.get(),command,path=std::move(path),requestCancellation]{
         self->Command(command,path,requestCancellation);

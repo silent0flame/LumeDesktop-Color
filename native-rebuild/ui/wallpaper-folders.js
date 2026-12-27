@@ -1,0 +1,248 @@
+import {escapeHTML as h} from "./dom.js";
+import {t} from "./localization.js";
+import {wallpaperBytes,wallpaperCollection,wallpaperNotice,wallpaperPageSize} from "./wallpapers.js";
+
+const kindName=kind=>({image:t("图片","Image"),video:t("视频","Video"),scene:t("场景","Scene"),web:t("网页","Web")})[kind];
+const playable=item=>["image","video"].includes(item.kind);
+const selected=state=>state.wallpaper.displays.find(d=>d.id===state.wallpaperDisplay) || state.wallpaper.displays[0];
+const tabs=()=>[["managed",t("已导入与下载","Imports")],["disk",t("本地文件夹","Folders")],
+  ["engine","Wallpaper Engine"],["favorites",t("收藏","Favorites")],["recent",t("最近使用","Recent")]];
+const option=(value,text,active)=>`<option value="${h(String(value))}"${active===value?" selected":""}>${h(text)}</option>`;
+const button=(action,label,value="",extra="")=>`<button type="button" data-folder="${action}" data-key="${h(value)}" ${extra}>${h(label)}</button>`;
+const star=(id,active)=>button("favorite",active?"♥":"♡",id,`class="folder-star" aria-label="${active?t("取消收藏","Unfavorite"):t("收藏","Favorite")}" aria-pressed="${active}"`);
+
+export function localCollection(state) {
+  const browse=state.folderBrowse;
+  if(state.view!=="wallpaperLocal" || !browse || browse.source==="managed")return wallpaperCollection(state);
+  const {folderItems=[],folders}=state.wallpaper;
+  const filter=state.wallpaperBrowse.local;
+  const favorites=new Set(folders?.favorites),recent=new Map(folders?.recent.map((id,i)=>[id,i]));
+  const q=filter.query.trim().toLocaleLowerCase();
+  const root=folders?.roots.some(r=>r.id===browse.root)?browse.root:"";
+  const items=folderItems.filter(item=>{
+    if(root && item.rootId!==root)return false;
+    if(browse.source==="favorites" && !favorites.has(item.id))return false;
+    if(browse.source==="recent" && !recent.has(item.id))return false;
+    if(browse.source==="engine" && !item.engine)return false;
+    if(browse.source==="disk" && item.engine)return false;
+    return (filter.kind==="all"||filter.kind===item.kind) && item.title.toLocaleLowerCase().includes(q);
+  });
+  const collator=new Intl.Collator(undefined,{numeric:true,sensitivity:"base"});
+  items.sort((a,b)=>browse.source==="recent"?recent.get(a.id)-recent.get(b.id):
+    (browse.sort==="newest"?b.modified-a.modified:browse.sort==="size"?b.bytes-a.bytes:0)||collator.compare(a.title,b.title));
+  const pages=Math.max(1,Math.ceil(items.length/wallpaperPageSize)),page=Math.min(pages,filter.page);
+  return {...filter,source:"folders",items:items.slice((page-1)*wallpaperPageSize,page*wallpaperPageSize),
+    total:items.length,pages,page,favorites,root};
+}
+
+export function folderTools(state,collection) {
+  const {source,sort}=state.folderBrowse,info=state.wallpaper.folders;
+  const disabled=info?.scanning?"disabled":"";
+  const sortMenu=source==="recent"?"":`<select data-folder-select="sort" aria-label="${t("排序","Sort")}">
+    ${option("newest",t("最新修改","Newest"),sort)}${option("title",t("名称","Name"),sort)}${option("size",t("文件大小","Size"),sort)}</select>`;
+  const roots=(info?.roots||[]).filter(r=>!r.count || state.wallpaper.folderItems?.some(item=>
+    item.rootId===r.id && (source==="engine"?item.engine:source==="disk"?!item.engine:true)));
+  const filter=roots.length<2&&!collection.root?"":`<select data-folder-select="root" aria-label="${t("来源文件夹","Source folder")}">
+    ${option("",t("所有目录","All folders"),collection.root)}${roots.map(r=>option(r.id,r.name,collection.root)).join("")}</select>`;
+  const controls=source==="managed"?"":`<small>${collection.total} ${t("项","items")}</small>${filter}${sortMenu}
+    ${button("scanFolders",info?.scanning?t("扫描中…","Scanning…"):t("刷新","Refresh"),"",disabled)}`;
+  return `<div class="folder-tabs">${tabs().map(([key,name])=>button("source",name,key,`aria-pressed="${key===source}"`)).join("")}</div>
+    <div class="folder-tools">${controls}${button("manage",t("管理文件夹","Manage folders"))}
+    ${button("addFolder",t("＋ 添加文件夹","＋ Add folder"),"",`class="folder-primary" ${disabled}`)}</div>`;
+}
+
+export function folderGrid(state,collection) {
+  const info=state.wallpaper.folders;
+  if(!collection.total) {
+    const empty=collection.query||collection.kind!=="all"||collection.root?t("没有匹配的壁纸","No matching wallpapers"):
+      ({disk:t("添加图片或视频所在的文件夹，原文件保留在原处。","Add a folder of images or videos. Files stay in place."),
+        engine:t("未找到项目。可添加创意工坊的 431960 目录或包含 project.json 的文件夹。","Add a Workshop 431960 folder or a folder containing project.json."),
+        favorites:t("点击文件夹壁纸上的爱心即可收藏。","Use the heart on a folder wallpaper to save it here."),
+        recent:t("使用过的文件夹壁纸将在这里显示。","Wallpapers used from folders will appear here.")})[state.folderBrowse.source];
+    return `<div class="empty folder-empty" role="status">${info?.scanning?t("正在读取壁纸…","Reading wallpapers…"):h(empty)}</div>`;
+  }
+  return collection.items.map(item=>{
+    const active=state.wallpaper.displays.some(d=>d.wallpaperId===item.id&&["playing","paused"].includes(d.state));
+    const poster=item.thumbnail?`<img src="${h(item.thumbnail)}" loading="lazy" decoding="async" alt="">`:"";
+    const hover=item.kind==="video"&&item.url?` data-hover-video="${h(item.url)}"`:"";
+    return `<article class="folder-tile">
+      <button data-folder="detail" data-key="${item.id}" class="folder-cover"${hover} title="${h(item.title)}">
+        <span class="folder-placeholder">${item.kind==="video"?"▷":kindName(item.kind)}</span>${poster}
+        <span class="folder-caption"><strong>${h(item.title)}</strong><small>${kindName(item.kind)} · ${wallpaperBytes(item.bytes)}</small></span>
+        ${active?`<span class="folder-active">${t("使用中","In use")}</span>`:""}
+      </button>${star(item.id,collection.favorites.has(item.id))}</article>`;
+  }).join("");
+}
+
+function manageFolders(state) {
+  const info=state.wallpaper.folders;
+  const disabled=info?.scanning?"disabled":"";
+  const active=state.wallpaper.displays.filter(d=>d.wallpaperId.startsWith("mount-")).map(d=>{
+    const current=state.wallpaper.folderItems?.find(item=>item.id===d.wallpaperId);
+    return `<li><span>${h(d.name)}<small>${h(current?.title||t("文件无法访问","File unavailable"))}</small></span>
+      ${button("stop",t("停止播放和轮换","Stop playback and shuffle"),d.id)}</li>`;
+  }).join("");
+  const roots=(info?.roots||[]).map(r=>`<li><span>${h(r.name)}<small>${r.online?`${r.count} ${t("项","items")}`:t("无法访问","Offline")}</small></span>
+    ${r.automatic?`<small>${t("自动发现","Discovered")}</small>`:button("removeFolder",t("取消关联","Disconnect"),r.id,disabled)}</li>`).join("");
+  return `<h2>${t("管理壁纸文件夹","Wallpaper folders")}</h2>
+    <p>${t("只读扫描子文件夹。取消关联会保留全部原文件。","Folders are read recursively. Disconnecting keeps all original files.")}</p>
+    <label><input type="checkbox" data-folder-select="discover" ${info?.discover!==false?"checked":""} ${disabled}>
+    ${t("自动查找 Steam 创意工坊和程序附近的壁纸目录","Discover Steam Workshop and nearby wallpaper folders")}</label>
+    <ul>${active}${roots}</ul>
+    <p role="status">${info?.truncated?t("已达到扫描上限，请缩小目录范围。","Scan limit reached. Select smaller folders."):""}
+    ${info?.skipped?t(`已跳过 ${info.skipped} 个不完整、不可读或不支持的项目。`,`Skipped ${info.skipped} incomplete, inaccessible or unsupported items.`):""}</p>
+    <div class="folder-row">${button("addFolder",t("＋ 添加文件夹","＋ Add folder"),"",`class="folder-primary" ${disabled}`)}
+    ${button("scanFolders",info?.scanning?t("扫描中…","Scanning…"):t("重新扫描","Rescan"),"",disabled)}</div>`;
+}
+function detailControls(state,item) {
+  const {folders,displays,playerAvailable}=state.wallpaper;
+  const display=selected(state),mine=display?.wallpaperId===item.id;
+  const monitor=Math.min(state.folderBrowse.monitor,Math.max(0,displays.length-1));
+  const minutes=folders.rotations.find(row=>row.display===display?.id)?.minutes||0;
+  const displayPicker=`<select data-folder-select="display" aria-label="${t("显示器","Display")}">
+    ${displays.map((screen,i)=>option(screen.id,`${i+1} · ${screen.name} · ${screen.width}×${screen.height}`,display?.id)).join("")}</select>`;
+  const player=playable(item)?`<div class="folder-row">${displayPicker}
+    ${button("apply",mine?t("重新应用","Reapply"):t("应用壁纸","Apply wallpaper"),item.id,
+    `class="folder-primary" ${!display||(!playerAvailable&&item.kind==="video")?"disabled":""}`)}
+    ${displays.length>1?button("applyAll",t("应用到全部","Apply to all"),item.id):""}
+    ${mine&&display.state!=="failed"?button(display.state==="paused"?"resume":"pause",display.state==="paused"?t("继续","Resume"):t("暂停","Pause"),display.id):""}
+    ${mine?button("stop",t("停止","Stop"),display.id):""}</div>
+    ${mine?`<label>${t("随机轮换收藏的图片和视频","Shuffle favorite pictures and videos")}
+      <select data-folder-select="rotation">${[0,5,15,30,60].map(n=>option(n,n?t(`每 ${n} 分钟`,`Every ${n} min`):t("关闭","Off"),minutes)).join("")}</select></label>`:""}`:"";
+  const engine=item.engine?`<div class="folder-row">
+    <select data-folder-select="monitor" aria-label="Wallpaper Engine">${displays.map((_,i)=>option(i,t(`WE 屏幕 ${i+1}`,`WE screen ${i+1}`),monitor)).join("")}</select>
+    ${button("openEngine",t("用 Wallpaper Engine 打开","Open in Wallpaper Engine"),item.id,!displays.length?"disabled":"")}
+    </div><p>${folders.engineRunning?t("屏幕编号以 Wallpaper Engine 为准。两个程序同时播放可能互相遮挡。","Use Wallpaper Engine screen order. Players can overlap."):
+      t("请先启动 Wallpaper Engine，再打开项目。","Start Wallpaper Engine before opening a project.")}</p>`:"";
+  return `<div class="folder-title"><h2>${h(item.title)}</h2>${star(item.id,folders.favorites.includes(item.id))}</div>
+    <small>${kindName(item.kind)} · ${wallpaperBytes(item.bytes)} · ${h(folders.roots.find(r=>r.id===item.rootId)?.name||"")}</small>
+    ${player}${engine}
+    ${item.url||item.thumbnail?button("color",t("从壁纸取色并预览桌面外观","Preview desktop style from wallpaper")):""}`;
+}
+
+export function syncFolderDialog(list,state) {
+  const dialog=list?.querySelector("[data-folder-dialog]");
+  if(!dialog)return;
+  const {manage,detail}=state.folderBrowse;
+  const item=detail&&state.wallpaper.folderItems?.find(row=>row.id===detail);
+  if(!manage&&!item) {
+    dialog.querySelector("video")?.pause();
+    if(dialog.open)dialog.close();
+    dialog.replaceChildren();delete dialog.dataset.current;
+    return;
+  }
+  const key=manage?"manage":item.id+item.url+item.thumbnail;
+  if(dialog.dataset.current!==key) {
+    dialog.dataset.current=key;
+    const video=item?.kind==="video" && item.url;
+    const image=item?.thumbnail?`<img crossorigin="anonymous" src="${h(item.thumbnail)}" alt="">`:"";
+    const preview=video?`<video crossorigin="anonymous" controls muted autoplay loop playsinline src="${h(item.url)}" poster="${h(item.thumbnail)}"></video>`:image;
+    dialog.innerHTML=button("close","×","",`class="folder-close" aria-label="${t("关闭","Close")}"`)+
+      (manage?"":`<div class="folder-preview">${preview||kindName(item.kind)}<small hidden>${t("此格式无法预览，可尝试直接应用。","Preview unavailable. Try applying directly.")}</small></div>`)+
+      '<div class="folder-controls"></div><p class="folder-feedback" role="status"></p>';
+  }
+  const controls=dialog.querySelector(".folder-controls");
+  const markup=manage?manageFolders(state):detailControls(state,item);
+  if(controls.dataset.markup!==markup){controls.innerHTML=markup;controls.dataset.markup=markup;}
+  dialog.querySelector(".folder-feedback").textContent=wallpaperNotice(state)||state.folderBrowse.feedback||"";
+  if(!dialog.open)dialog.showModal();
+}
+
+function sampleColor(media) {
+  if(!media||media.hidden||!(media.naturalWidth||media.videoWidth))return "";
+  const canvas=document.createElement("canvas");
+  canvas.width=canvas.height=32;
+  const context=canvas.getContext("2d");
+  context.drawImage(media,0,0,32,32);
+  const pixels=context.getImageData(0,0,32,32).data;
+  const bins=new Map();
+  for(let i=0;i<pixels.length;i+=4){
+    if(pixels[i+3]<128)continue;
+    const r=pixels[i],g=pixels[i+1],b=pixels[i+2];
+    const chroma=Math.max(r,g,b)-Math.min(r,g,b);
+    const key=(r>>5)*64+(g>>5)*8+(b>>5);
+    const bin=bins.get(key)||{sum:[0,0,0],count:0,score:0};
+    bin.count++;bin.score+=1+chroma/20;
+    bin.sum[0]+=r;bin.sum[1]+=g;bin.sum[2]+=b;bins.set(key,bin);
+  }
+  const best=[...bins.values()].sort((a,b)=>b.score-a.score)[0];
+  return best?"#"+best.sum.map(value=>Math.round(value/best.count).toString(16).padStart(2,"0")).join(""):"";
+}
+
+export function mountFolderBrowser(root,getState,dispatch,send,previewColor) {
+  const browse=(patch,first=false)=>dispatch({type:"folder-browse",patch:{feedback:"",...patch},first});
+  const close=()=>browse({manage:false,detail:""});
+  let hoverTimer,hoverCard;
+  function stopHover() {
+    clearTimeout(hoverTimer);
+    const video=hoverCard?.querySelector("video");
+    if(video){video.pause();video.removeAttribute("src");video.load();video.remove();}
+    hoverCard=null;
+  }
+  root.addEventListener("pointerover",event=>{
+    const card=event.target.closest("[data-hover-video]");
+    if(!card || card===hoverCard || event.pointerType==="touch")return;
+    stopHover();hoverCard=card;
+    hoverTimer=setTimeout(()=>{
+      if(!card.isConnected||document.hidden||!getState().visible)return;
+      const video=document.createElement("video");
+      video.muted=true;video.loop=true;video.playsInline=true;video.src=card.dataset.hoverVideo;
+      card.querySelector(".folder-caption").before(video);
+      video.play().catch(()=>video.remove());
+    },350);
+  });
+  root.addEventListener("pointerout",event=>{
+    if(hoverCard&&!hoverCard.contains(event.relatedTarget))stopHover();
+  });
+  root.addEventListener("cancel",event=>{
+    if(event.target.matches("[data-folder-dialog]")){event.preventDefault();close();}
+  },true);
+  root.addEventListener("error",event=>{
+    const preview=event.target.closest?.(".folder-preview");
+    if(preview){event.target.hidden=true;preview.querySelector("small").hidden=false;}
+    if(event.target.matches?.(".folder-cover img"))event.target.hidden=true;
+  },true);
+  root.addEventListener("click",event=>{
+    const button=event.target.closest("[data-folder]");
+    if(!button||button.disabled)return;
+    stopHover();
+    const {folder:action,key}=button.dataset,state=getState(),info=state.wallpaper.folders;
+    const display=selected(state)?.id;
+    if(action==="source"||action==="manage") {
+      const manage=action==="manage";
+      browse(manage?{manage:true,detail:""}:{source:key,root:"",manage:false,detail:""},true);
+      if((manage||key!=="managed")&&!info?.loaded&&!info?.scanning)send("scanFolders");
+    } else if(action==="close")close();
+    else if(action==="detail")browse({detail:key,manage:false});
+    else if(action==="color") {
+      let color="";
+      try{color=sampleColor(root.querySelector(".folder-preview :is(img,video)"));}catch{}
+      if(!color||!previewColor(color))browse({feedback:t("预览还未就绪，请稍后重试。","Preview unavailable. Try again shortly.")});
+    }
+    else if(action==="addFolder") {
+      if(!state.folderBrowse.manage)browse({manage:true,detail:""});
+      send(action);
+    }else if(action==="scanFolders")send(action);
+    else if(action==="removeFolder") {browse({root:""});send(action,{id:key});}
+    else if(action==="favorite")send("folderFavorite",{id:key,value:!info.favorites.includes(key)});
+    else if(action==="openEngine") {
+      const value=Number(button.closest(".folder-row").querySelector("select").value);
+      if(send(action,{id:key,value}))browse({feedback:t("已请求 Wallpaper Engine 打开项目。","Requested playback in Wallpaper Engine.")});
+    }else if(action==="apply")send(action,{id:key,display});
+    else if(action==="applyAll")send(action,{id:key});
+    else if(["pause","resume","stop"].includes(action))send(action,{display:key});
+  });
+  root.addEventListener("change",event=>{
+    const {value,checked,dataset}=event.target;
+    switch(dataset.folderSelect) {
+      case "sort":case "root":browse({[dataset.folderSelect]:value},true);break;
+      case "display":dispatch({type:"wallpaper-display",display:value});break;
+      case "monitor":browse({monitor:Number(value)});break;
+      case "rotation":send("folderRotation",{display:selected(getState()).id,value:Number(value)});break;
+      case "discover":send("discoverFolders",{value:checked});break;
+    }
+  });
+  return {setVisible(visible){
+    if(!visible){stopHover();root.querySelector(".folder-preview video")?.pause();}
+  }};
+}

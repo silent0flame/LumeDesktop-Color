@@ -75,6 +75,7 @@ export const initialState = () => ({
   wallpaperEngagement:emptyWallpaperEngagement(),
   wallpaperAccount:{revision:-1,status:"signed-out",id:""},
   wallpaperBrowse:{local:{kind:"all",query:"",page:1},official:{kind:"video",query:"",page:1}},
+  folderBrowse:{source:"managed",sort:"newest",root:"",detail:"",manage:false,monitor:0},
   wallpaperSelection:null,wallpaperDisplay:"",wallpaperSearchPage:1,wallpaperPanel:null,wallpaperApplyTarget:"display",
   status: "loading",
   visible: true,
@@ -139,10 +140,18 @@ export function reduce(state, event) {
     case "wallpaper-display":
       return state.wallpaper.displays.some(display=>display.id === event.display)
         ? {...state,wallpaperDisplay:event.display} : state;
+    case "folder-browse": {
+      const folderBrowse={...state.folderBrowse,...event.patch};
+      const local=state.wallpaperBrowse.local;
+      const reset=folderBrowse.source!==state.folderBrowse.source;
+      const filter=reset?{kind:"all",query:"",page:1}:event.first?{...local,page:1}:local;
+      return {...state,folderBrowse,wallpaperBrowse:{...state.wallpaperBrowse,local:filter}};
+    }
     case "wallpaper-filter": {
       const key=state.view === "wallpaperOfficial" ? "official" : "local";
       const current=state.wallpaperBrowse[key];
-      const kind=["all","video","image"].includes(event.kind) ? event.kind : current.kind;
+      const kinds=key==="local"&&state.folderBrowse.source!=="managed"?["all","video","image","scene","web"]:["all","video","image"];
+      const kind=kinds.includes(event.kind) ? event.kind : current.kind;
       const query=typeof event.query === "string" ? event.query : current.query;
       return {...state,wallpaperBrowse:{...state.wallpaperBrowse,[key]:{kind,query,page:1}}};
     }
@@ -269,6 +278,8 @@ export function reduce(state, event) {
         return {...state,wallpaper:{...wallpaper,
           catalog:m.catalog ? m.catalog.map(item=>({...item})) : state.wallpaper.catalog,
           library:m.library ? m.library.map(item=>({...item})) : state.wallpaper.library,
+          folders:m.folders ?? state.wallpaper.folders,
+          folderItems:m.folderItems ?? state.wallpaper.folderItems,
           likedIds:m.likedIds ? [...m.likedIds] : state.wallpaper.likedIds,
           displays:m.displays.map(display=>({...display})),download:{...m.download},
           downloadQueue:m.downloadQueue ? [...m.downloadQueue] : []},
