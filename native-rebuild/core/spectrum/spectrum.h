@@ -13,6 +13,7 @@ namespace lume::spectrum {
 inline constexpr widget::Limits WindowLimits{880,300,200,60,2640,600};
 inline constexpr int MinBarWidth=2,MaxBarWidth=24;
 inline constexpr int MinBarGap=0,MaxBarGap=12;
+inline constexpr int MinMotionPercent=50,MaxMotionPercent=200;
 // 组件大小: percent of the default width; the current aspect ratio is kept.
 inline constexpr int MinScale=50,MaxScale=300;
 
@@ -20,12 +21,16 @@ inline constexpr int MinScale=50,MaxScale=300;
 // other one's tuning. A new style adds an enum value, a BarStyle member and
 // its name below.
 enum class Style { Pulse, Blocks, Waves };  // 样式一, 样式二, 样式三
+struct MotionSettings {
+    int sensitivity=100,amplitude=100,fallSpeed=100;
+};
 struct BarStyle {
     int barWidth=9;  // DIP
     int barGap=1;    // DIP between bars (and between the blocks of a bar)
     // 组件颜色 (RGB and opacity), as the clock widget's. Only 样式二 uses it;
     // 样式一 keeps its rainbow.
     int color=0xffffff,alpha=255;
+    MotionSettings motion{};
 };
 struct Preferences {
     widget::Preferences window=widget::Defaults(WindowLimits);
@@ -84,7 +89,10 @@ std::vector<float> StereoBands(const std::vector<float>& left,const std::vector<
 class Motion final {
 public:
     // Writes 0..1 heights into `shown`; state restarts when the count changes.
-    void Step(std::vector<float>& shown,const std::vector<float>& bands,float seconds);
+    void Step(std::vector<float>& shown,const std::vector<float>& bands,float seconds,
+              const MotionSettings& settings={});
+    // The capture worker sends a final idle frame before it stops waking the UI.
+    void Rest(std::vector<float>& shown);
 private:
     std::vector<float> peak_,fall_,memory_,previous_;
     float sensitivity_=1;bool settling_=true;

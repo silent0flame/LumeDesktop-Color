@@ -70,7 +70,9 @@ struct SpectrumSession::Impl{
             loaded.state,error,w.width,w.height,applied,saved});
         json.pop_back();
         const auto bar=[](const spectrum::BarStyle& b){
-            return L"{\"barWidth\":"+std::to_wstring(b.barWidth)+L",\"barGap\":"+std::to_wstring(b.barGap)+L"}";
+            return L"{\"barWidth\":"+std::to_wstring(b.barWidth)+L",\"barGap\":"+std::to_wstring(b.barGap)+
+                L",\"sensitivity\":"+std::to_wstring(b.motion.sensitivity)+L",\"amplitude\":"+std::to_wstring(b.motion.amplitude)+
+                L",\"fallSpeed\":"+std::to_wstring(b.motion.fallSpeed)+L"}";
         };
         const std::string style=spectrum::StyleName(prefs.style);
         return json+L",\"style\":\""+std::wstring(style.begin(),style.end())+
@@ -167,6 +169,24 @@ struct SpectrumSession::Impl{
             next.waves.barWidth=spectrum::MinBarWidth+offset(PageCommand::SpectrumWavesBarWidthFirst);
         else if(in(PageCommand::SpectrumWavesBarGapFirst,PageCommand::SpectrumWavesBarGapLast))
             next.waves.barGap=spectrum::MinBarGap+offset(PageCommand::SpectrumWavesBarGapFirst);
+        else if(in(PageCommand::SpectrumPulseSensitivityFirst,PageCommand::SpectrumPulseSensitivityLast))
+            next.pulse.motion.sensitivity=spectrum::MinMotionPercent+offset(PageCommand::SpectrumPulseSensitivityFirst);
+        else if(in(PageCommand::SpectrumPulseAmplitudeFirst,PageCommand::SpectrumPulseAmplitudeLast))
+            next.pulse.motion.amplitude=spectrum::MinMotionPercent+offset(PageCommand::SpectrumPulseAmplitudeFirst);
+        else if(in(PageCommand::SpectrumPulseFallSpeedFirst,PageCommand::SpectrumPulseFallSpeedLast))
+            next.pulse.motion.fallSpeed=spectrum::MinMotionPercent+offset(PageCommand::SpectrumPulseFallSpeedFirst);
+        else if(in(PageCommand::SpectrumBlocksSensitivityFirst,PageCommand::SpectrumBlocksSensitivityLast))
+            next.blocks.motion.sensitivity=spectrum::MinMotionPercent+offset(PageCommand::SpectrumBlocksSensitivityFirst);
+        else if(in(PageCommand::SpectrumBlocksAmplitudeFirst,PageCommand::SpectrumBlocksAmplitudeLast))
+            next.blocks.motion.amplitude=spectrum::MinMotionPercent+offset(PageCommand::SpectrumBlocksAmplitudeFirst);
+        else if(in(PageCommand::SpectrumBlocksFallSpeedFirst,PageCommand::SpectrumBlocksFallSpeedLast))
+            next.blocks.motion.fallSpeed=spectrum::MinMotionPercent+offset(PageCommand::SpectrumBlocksFallSpeedFirst);
+        else if(in(PageCommand::SpectrumWavesSensitivityFirst,PageCommand::SpectrumWavesSensitivityLast))
+            next.waves.motion.sensitivity=spectrum::MinMotionPercent+offset(PageCommand::SpectrumWavesSensitivityFirst);
+        else if(in(PageCommand::SpectrumWavesAmplitudeFirst,PageCommand::SpectrumWavesAmplitudeLast))
+            next.waves.motion.amplitude=spectrum::MinMotionPercent+offset(PageCommand::SpectrumWavesAmplitudeFirst);
+        else if(in(PageCommand::SpectrumWavesFallSpeedFirst,PageCommand::SpectrumWavesFallSpeedLast))
+            next.waves.motion.fallSpeed=spectrum::MinMotionPercent+offset(PageCommand::SpectrumWavesFallSpeedFirst);
         else switch(command){
             case PageCommand::SpectrumEnable:next.window.enabled=true;break;
             case PageCommand::SpectrumDisable:next.window.enabled=false;break;
@@ -225,10 +245,11 @@ struct SpectrumSession::Impl{
         const auto now=std::chrono::steady_clock::now();
         const float seconds=last.time_since_epoch().count()?std::chrono::duration<float>(now-last).count():0.f;last=now;
         const auto frame=capture.Latest();
+        if(frame.idle){motion.Rest(shown);window.Paint();return;}
         const auto count=shown.size();
         const auto levels=frame.left.empty()?std::vector<float>(count,0.f):
             spectrum::StereoBands(frame.left,frame.right,frame.sampleRate,count);
-        motion.Step(shown,levels,std::min(seconds,.1f));
+        motion.Step(shown,levels,std::min(seconds,.1f),prefs.Current().motion);
         window.Paint();
     }
     void Shutdown(){if(stopped)return;stopped=true;StopRuntime();}

@@ -8,16 +8,27 @@
 #include <stdexcept>
 namespace lume::spectrum {
 namespace {
+bool ValidPercent(int value){return value>=MinMotionPercent&&value<=MaxMotionPercent;}
 bool ValidBar(const BarStyle& b){
     return b.barWidth>=MinBarWidth&&b.barWidth<=MaxBarWidth&&b.barGap>=MinBarGap&&b.barGap<=MaxBarGap&&
-        b.color>=0&&b.color<=0xffffff&&b.alpha>=0&&b.alpha<=255;
+        b.color>=0&&b.color<=0xffffff&&b.alpha>=0&&b.alpha<=255&&
+        ValidPercent(b.motion.sensitivity)&&ValidPercent(b.motion.amplitude)&&ValidPercent(b.motion.fallSpeed);
+}
+bool ReadPercent(const nlohmann::json& value,const char* key,int& out){
+    const auto it=value.find(key);
+    if(it==value.end()||!it->is_number_integer()||*it<MinMotionPercent||*it>MaxMotionPercent)return false;
+    out=it->get<int>();return true;
 }
 // `colored`: the object carries "color" and "alpha" (样式二). A file from
 // before 组件颜色 has only width and gap, and reads as white.
 bool ReadBar(const nlohmann::json& value,BarStyle& out,bool colored){
-    const bool hasColor=colored&&value.is_object()&&value.size()==4;
-    if(!value.is_object()||(value.size()!=2&&!hasColor)||!value.contains("barWidth")||!value["barWidth"].is_number_integer()||
+    const bool hasColor=colored&&value.contains("color");
+    const bool hasMotion=value.contains("sensitivity");
+    const auto fields=2u+(hasColor?2u:0u)+(hasMotion?3u:0u);
+    if(!value.is_object()||value.size()!=fields||!value.contains("barWidth")||!value["barWidth"].is_number_integer()||
        !value.contains("barGap")||!value["barGap"].is_number_integer())return false;
+    if(hasMotion&&(!ReadPercent(value,"sensitivity",out.motion.sensitivity)||
+        !ReadPercent(value,"amplitude",out.motion.amplitude)||!ReadPercent(value,"fallSpeed",out.motion.fallSpeed)))return false;
     out.barWidth=value["barWidth"].get<int>();out.barGap=value["barGap"].get<int>();
     if(hasColor){
         if(!value.contains("color")||!value["color"].is_number_integer()||!value.contains("alpha")||!value["alpha"].is_number_integer())return false;
@@ -29,8 +40,14 @@ bool ReadBar(const nlohmann::json& value,BarStyle& out,bool colored){
     return ValidBar(out);
 }
 std::string WriteBar(const BarStyle& b,bool colored){
+    // Keep the original file format for styles with the original response.
+    const auto& m=b.motion;
+    std::string motion;
+    if(m.sensitivity!=100||m.amplitude!=100||m.fallSpeed!=100)
+        motion=",\"sensitivity\":"+std::to_string(m.sensitivity)+",\"amplitude\":"+std::to_string(m.amplitude)+
+            ",\"fallSpeed\":"+std::to_string(m.fallSpeed);
     return "{\"barWidth\":"+std::to_string(b.barWidth)+",\"barGap\":"+std::to_string(b.barGap)+
-        (colored?",\"color\":"+std::to_string(b.color)+",\"alpha\":"+std::to_string(b.alpha):std::string())+"}";
+        (colored?",\"color\":"+std::to_string(b.color)+",\"alpha\":"+std::to_string(b.alpha):std::string())+motion+"}";
 }
 }
 const char* StyleName(Style style){return style==Style::Pulse?"pulse":style==Style::Blocks?"blocks":"waves";}
@@ -241,7 +258,12 @@ std::vector<float> StereoBands(const std::vector<float>& left,const std::vector<
     return out;
 }
 
-void Motion::Step(std::vector<float>& shown,const std::vector<float>& bands,float seconds){
+void Motion::Rest(std::vector<float>& shown){
+    // Clear the envelope, keeping the device gain settled for the next sound.
+    for(auto* levels:{&shown,&peak_,&fall_,&memory_,&previous_})std::fill(levels->begin(),levels->end(),0.f);
+}
+void Motion::Step(std::vector<float>& shown,const std::vector<float>& bands,float seconds,
+                  const MotionSettings& settings){
     const auto n=bands.size();
     if(peak_.size()!=n){
         peak_.assign(n,0.f);fall_.assign(n,0.f);memory_.assign(n,0.f);previous_.assign(n,0.f);
@@ -252,6 +274,9 @@ void Motion::Step(std::vector<float>& shown,const std::vector<float>& bands,floa
     // cava's constants are per frame at 60 frames a second.
     constexpr float NoiseReduction=.77f,FallStep=.028f,Headroom=1.1f;
     const float frames=std::clamp(seconds*60,.25f,4.f);
+    const float fallStep=FallStep*frames*(static_cast<float>(settings.fallSpeed)/100.f);
+    const float sensitivity=static_cast<float>(settings.sensitivity)/100.f;
+    const float amplitude=static_cast<float>(settings.amplitude)/100.f;
     const float gravity=std::max(1.f,1.54f/NoiseReduction),keep=std::pow(NoiseReduction,frames);
     bool overshoot=false,silent=true;
     for(std::size_t i=0;i<n;++i){
@@ -259,7 +284,7 @@ void Motion::Step(std::vector<float>& shown,const std::vector<float>& bands,floa
         float value=bands[i]*sensitivity_;
         if(value<previous_[i]){
             value=std::max(0.f,peak_[i]*(1-fall_[i]*fall_[i]*gravity));
-            fall_[i]+=FallStep*frames;
+            fall_[i]+=fallStep;
         }else{peak_[i]=value;fall_[i]=0;}
         previous_[i]=value;
         value=memory_[i]*keep+value*(1-keep)/(1-NoiseReduction);
@@ -267,7 +292,11 @@ void Motion::Step(std::vector<float>& shown,const std::vector<float>& bands,floa
         if(value>1)overshoot=true;
         // Auto sensitivity aims at 1; drawn at 1.1 the bars reach the heights
         // the reference shows at the same size, the loudest just touching the top.
-        shown[i]=std::clamp(value*Headroom,0.f,1.f);
+        // Apply the user's curve after automatic gain so quiet detail remains
+        // adjustable even after settling. The curve fixes both 0 and 1.
+        const float level=std::clamp(value*Headroom,0.f,1.f);
+        const float response=level*sensitivity/(1.f+(sensitivity-1.f)*level);
+        shown[i]=std::clamp(response*amplitude,0.f,1.f);
     }
     if(overshoot){sensitivity_*=std::pow(.98f,frames);settling_=false;}
     else if(!silent){sensitivity_*=std::pow(1.001f,frames);if(settling_)sensitivity_*=std::pow(1.1f,frames);}

@@ -120,10 +120,36 @@ int main(){
            lume::ui::ParsePageCommand(L"v1|spectrum|waves|barWidth|5")==static_cast<PageCommand>(static_cast<int>(PageCommand::SpectrumWavesBarWidthFirst)+3),"样式三 commands");
 
     // Preferences round trip and strict decoding.
+    Expect(lume::ui::ParsePageCommand(L"v1|spectrum|pulse|sensitivity|50")==PageCommand::SpectrumPulseSensitivityFirst&&
+        lume::ui::ParsePageCommand(L"v1|spectrum|waves|fallSpeed|200")==PageCommand::SpectrumWavesFallSpeedLast,
+        "inclusive motion range");
+    for(const auto badMotion:{L"v1|spectrum|blocks|sensitivity|49",L"v1|spectrum|pulse|amplitude|201",
+        L"v1|spectrum|waves|fallSpeed|050",L"v1|spectrum|fallSpeed|100",L"v1|spectrum|waves|amplitude|1.5"})
+        Expect(lume::ui::ParsePageCommand(badMotion)==PageCommand::Invalid,"strict per-style motion commands");
     spectrum::Preferences prefs;prefs.blocks={14,3};std::string text;
     Expect(spectrum::EncodePreferences(prefs,text),"encode");
     spectrum::Preferences decoded;
     Expect(spectrum::DecodePreferences(text,decoded)&&decoded.blocks.barWidth==14&&decoded.blocks.barGap==3,"round trip");
+    Expect(decoded.blocks.motion.sensitivity==100&&decoded.pulse.motion.amplitude==100&&
+        decoded.waves.motion.fallSpeed==100&&text.find("sensitivity")==std::string::npos,
+        "original preferences preserve the original response and format");
+    {
+        auto tuned=prefs;
+        tuned.pulse.motion={50,120,90};tuned.blocks.motion={138,83,200};tuned.waves.motion={200,50,136};
+        std::string encoded;
+        spectrum::Preferences restored;
+        Expect(spectrum::EncodePreferences(tuned,encoded)&&spectrum::DecodePreferences(encoded,restored)&&
+            restored.pulse.motion.sensitivity==50&&restored.blocks.motion.amplitude==83&&restored.waves.motion.fallSpeed==136,
+            "independent style response settings survive reload");
+        const auto field=encoded.find("\"sensitivity\":50");
+        for(const auto invalid:{"\"sensitivity\":49","\"sensitivity\":4294967396","\"sensitivity\":100.1",
+            "\"other\":100","\"sensitivity\":100,\"sensitivity\":120"}){
+            auto broken=encoded;broken.replace(field,std::string("\"sensitivity\":50").size(),invalid);
+            Expect(!spectrum::DecodePreferences(broken,restored),"reject malformed motion fields");
+        }
+        tuned.blocks.motion.fallSpeed=201;
+        Expect(!spectrum::EncodePreferences(tuned,encoded),"invalid settings cannot overwrite a valid file");
+    }
     Expect(text.find("\"style\":\"pulse\"")!=std::string::npos&&decoded.style==spectrum::Style::Pulse,"样式一 is the default");
     Expect(spectrum::DecodePreferences("{\"style\":\"blocks\",\"blocks\":{\"barWidth\":5,\"barGap\":2},\"window\""+text.substr(text.find(":",text.find("\"window\""))),decoded)&&
         decoded.style==spectrum::Style::Pulse&&decoded.blocks.barWidth==5&&decoded.pulse.barWidth==9,"a file from before 样式一 opens on 样式一");
@@ -204,6 +230,31 @@ int main(){
         Expect(first<.25f&&before-shown[1]>0,"falls under gravity");
         for(int i=0;i<60;++i)motion.Step(shown,quiet,1.f/60);
         Expect(shown[1]<.02f,"silence settles");
+    }
+    {
+        // Hold gain constant by feeding the same signals, including a quiet
+        // band, to each response curve until the automatic gain settles.
+        const auto sample=[](spectrum::MotionSettings settings,int silentFrames){
+            spectrum::Motion motion;std::vector<float> shown;
+            const std::vector<float> steady{.002f,.01f,0.f},quiet(3,0.f);
+            for(int i=0;i<600;++i)motion.Step(shown,steady,1.f/60,settings);
+            for(int i=0;i<silentFrames;++i)motion.Step(shown,quiet,1.f/60,settings);
+            return shown;
+        };
+        const auto original=sample({},0),low=sample({50,100,100},0),high=sample({200,100,100},0);
+        Expect(low[0]<original[0]&&original[0]<high[0]&&high[2]==0.f,
+            "sensitivity survives automatic gain without raising silence");
+        const auto half=sample({100,50,100},0),twice=sample({100,200,100},0);
+        Expect(std::abs(half[1]-.5f*original[1])<.001f&&twice[0]>original[0]&&twice[1]==1.f,
+            "amplitude scales the entire range and clips safely");
+        const auto slow=sample({100,100,50},16),normal=sample({},16),fast=sample({100,100,200},16);
+        Expect(slow[0]>normal[0]&&normal[0]>fast[0],"higher fall speed releases sooner");
+        spectrum::Motion motion;std::vector<float> shown;
+        motion.Step(shown,{.3f},1.f/60,{200,200,50});
+        motion.Rest(shown);
+        Expect(shown.front()==0.f,"a slow bar rests on the last idle frame");
+        motion.Step(shown,{0.f},1.f/60);
+        Expect(shown.front()==0.f,"no stale peak after resuming");
     }
     Expect(spectrum::BarCount(880,9,1)==86&&spectrum::BarCount(10,9,1)==0,"bar count fits width");
 
@@ -333,7 +384,20 @@ int main(){
         Expect(reply&&reply->find(L"\"barWidth\":12")!=std::wstring::npos&&reply->find(L"\"saved\":true")!=std::wstring::npos,"bar width applied and saved");
         Expect(files.values["spectrum.json"].find("\"barWidth\":12")!=std::string::npos,"bar width persisted");
         Expect(!session.HandlePage(PageCommand::PerformanceEnable),"spectrum ignores other widgets");
+        for(const auto style:{L"pulse",L"blocks",L"waves"}){
+            const auto prefix=std::wstring(L"v1|spectrum|")+style+L"|";
+            for(const auto key:{L"sensitivity|139",L"amplitude|115",L"fallSpeed|77"}){
+                reply=session.HandlePage(lume::ui::ParsePageCommand(prefix+key));
+                Expect(reply&&reply->find(L"\"saved\":true")!=std::wstring::npos,"commit motion on running session");
+            }
+        }
+        for(const auto* bar:{&session.Snapshot().pulse,&session.Snapshot().blocks,&session.Snapshot().waves})
+            Expect(bar->motion.sensitivity==139&&bar->motion.amplitude==115&&bar->motion.fallSpeed==77,
+                "motion commands target all three styles");
         files.fail=true;
+        reply=session.HandlePage(PageCommand::SpectrumPulseSensitivityFirst);
+        Expect(reply&&reply->find(L"\"error\":\"save\"")!=std::wstring::npos&&session.Snapshot().pulse.motion.sensitivity==139,
+            "motion rolls back after save failure");
         reply=session.HandlePage(PageCommand::SpectrumBarGapFirst);
         Expect(reply&&reply->find(L"\"error\":\"save\"")!=std::wstring::npos&&session.Snapshot().blocks.barGap==1,"failed save rolls back");
         files.fail=false;
@@ -349,6 +413,7 @@ int main(){
         customized.pulse={14,5};
         customized.blocks={12,4,0x123456,84};
         customized.waves={18,7};
+        customized.pulse.motion.sensitivity=165;customized.blocks.motion={200,120,58};
         Expect(spectrum::EncodePreferences(customized,files.values["spectrum.json"]),"save customized reset fixture");
         lume::shell::SpectrumSession session(GetModuleHandleW(nullptr),"spectrum.json",{},[]{},&files);
         Expect(session.Snapshot().blocks.barWidth==12&&!session.Snapshot().window.enabled,"settings reload");
@@ -358,6 +423,8 @@ int main(){
         Expect(changed&&changed->find(L"\"scale\":150")!=std::wstring::npos&&session.Snapshot().window.width==1320,"size command scales the widget");
         auto reply=session.HandlePage(lume::ui::ParsePageCommand(L"v1|spectrum|reset"));
         const auto& result=session.Snapshot();
+        Expect(result.blocks.motion.sensitivity==100&&result.blocks.motion.amplitude==100&&
+            result.blocks.motion.fallSpeed==100&&result.pulse.motion.sensitivity==165,"reset only selected style motion");
         Expect(reply&&reply->find(L"\"saved\":true")!=std::wstring::npos&&result.style==spectrum::Style::Blocks&&
             result.blocks.barWidth==4&&result.blocks.barGap==1&&result.blocks.color==0xffffff&&result.blocks.alpha==255,
             "reset brings the selected Blocks style back to its default width, gap, color and opacity");

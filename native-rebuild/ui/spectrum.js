@@ -1,12 +1,17 @@
 import {escapeHTML as h} from './dom.js';
-import {settingsFrame,settingsSelect,syncSettingsControlBusy,syncSettingsSelect,settingsReset,settingsColor,syncSettingsColor} from './settings-frame.js';
+import {settingsFrame,settingsGroup,settingsSelect,syncSettingsControlBusy,syncSettingsSelect,settingsReset,settingsColor,syncSettingsColor} from './settings-frame.js';
 import {settingsRange,syncSettingsRange} from './settings-range.js';
 import {t} from './localization.js';
 
 // Each style keeps its own bar settings; the sliders edit the style in use.
 const styles=()=>[['pulse',t('样式一','Style 1')],['blocks',t('样式二','Style 2')],['waves',t('样式三','Style 3')]];
 const px=t(' px',' px');
-const ranges=s=>[
+const motionRanges=s=>[
+  ['spectrum-sensitivity',t('灵敏度','Sensitivity'),s[s.style].sensitivity??100,50,200,'%',`${s.style}.sensitivity`],
+  ['spectrum-amplitude',t('跳动幅度','Amplitude'),s[s.style].amplitude??100,50,200,'%',`${s.style}.amplitude`],
+  ['spectrum-fall-speed',t('回落速度','Fall speed'),s[s.style].fallSpeed??100,50,200,'%',`${s.style}.fallSpeed`],
+];
+const shapeRanges=s=>[
   ['spectrum-size',t('组件大小','Widget size'),s.scale,50,300,'%','size'],
   ['spectrum-bar-width',t('线条宽度','Bar width'),s[s.style].barWidth,2,24,px,`${s.style}.barWidth`],
   ['spectrum-bar-gap',t('线条间隔','Bar spacing'),s[s.style].barGap,0,12,px,`${s.style}.barGap`],
@@ -34,13 +39,18 @@ export function spectrumNotice(state,{previousStatus,hasInlineStatus=false}={}) 
 export function spectrumPage(state,tab='settings') {
   const description=t('跟随电脑正在播放的声音，在桌面显示彩色音频频谱。','Show a colourful audio spectrum of whatever your computer is playing.');
   const disabled=state.spectrumStatus==='saving',s=state.spectrum;
+  const sliders=rows=>rows.map(([id,label,value,min,max,unit,key])=>
+    `<div class="setting-row">${settingsRange(id,label,value,min,max,unit,disabled,'spectrum',key)}</div>`).join('');
   const body=tab==='settings'?
     `<div class="setting-row"><label for="spectrum-style">${t('音频样式','Spectrum style')}</label>${settingsSelect('spectrum-style',t('音频样式','Spectrum style'),s.style,styles(),disabled)}</div>`+
-    ranges(s).map(([id,label,value,min,max,unit,key])=>`<div class="setting-row">${settingsRange(id,label,value,min,max,unit,disabled,'spectrum',key)}</div>`).join('')+
+    settingsGroup(sliders(motionRanges(s)),t('音乐律动','Motion'))+
+    settingsGroup(sliders(shapeRanges(s)),t('大小与间距','Size and spacing'))+
     // Only 样式二 is drawn in one colour.
     `<div data-spectrum-color${s.style==='blocks'?'':' hidden'}>${settingsColor('spectrum-color',t('组件颜色','Component color'),s.color,disabled)}</div>`+
     settingsReset('spectrum-reset',disabled,{currentStyle:true}):
-    `<div class="settings-details"><h3>${t('功能说明','About this widget')}</h3><p>${h(description)}</p><p>${t('频谱读取系统正在输出的声音，任何播放器都能驱动；没有声音时样式一只剩一条线，样式二留一排短条，样式三留一排小圆点。解锁后可从频谱内部的空白处拖动，拖动边缘或用「组件大小」调整大小。锁定后，右键频谱横线即可打开菜单。每种样式的线条宽度和间隔分别保存。','The spectrum listens to the system sound output, so any player drives it. When unlocked, drag from anywhere inside the spectrum, including blank space. Drag an edge or use Widget size to resize. When locked, right-click the line of bars to open the menu. Each style keeps its own bar width and spacing.')}</p></div>`;
+    `<div class="settings-details"><h3>${t('功能说明','About this widget')}</h3><p>${h(description)}</p>
+    <p>${t('调高灵敏度能看清较轻的声音。跳动幅度控制整体高度，回落速度越高，节拍过后落得越快。三项设为 100% 即可还原原有律动。每种样式分别保存律动、线条宽度和间隔。','Higher sensitivity brings out quieter sounds. Amplitude controls overall height. Faster fall speeds make bars drop sooner after each beat. Set all three to 100% for the original response. Each style saves its own motion, bar width and spacing.')}</p>
+    <p>${t('没有声音时，样式一只剩一条线，样式二留一排短条，样式三留一排小圆点。解锁后可从频谱内部的空白处拖动，拖动边缘或用「组件大小」调整大小。锁定后，右键频谱横线即可打开菜单。','At rest, the three styles show a line, short bars or dots. When unlocked, drag from anywhere inside the spectrum. Drag an edge or use Widget size to resize. When locked, right-click the line of bars to open the menu.')}</p></div>`;
   return settingsFrame({title:t('音频频谱','Audio spectrum'),description,tab,body,status:spectrumStatus(state),
     error:state.spectrumStatus==='error',scope:'spectrum'});
 }
@@ -53,8 +63,8 @@ export function syncSpectrumControls(root,state) {
   syncSettingsSelect(root,'spectrum-style',state.spectrum.style,styles(),disabled);
   const color=root.querySelector('[data-spectrum-color]');if(color)color.hidden=state.spectrum.style!=='blocks';
   syncSettingsColor(root,'spectrum-color',state.spectrum.color,disabled);
-  for(const [id,,value,min,max,unit,key] of ranges(state.spectrum)) {
-    // The width and spacing sliders follow the style in use.
+  for(const [id,,value,min,max,unit,key] of [...motionRanges(state.spectrum),...shapeRanges(state.spectrum)]) {
+    // Per-style sliders always address the style currently shown.
     const slider=root.querySelector(`#${id}`);if(slider)slider.dataset.numericKey=key;
     syncSettingsRange(root,id,value,min,max,unit,disabled);
   }

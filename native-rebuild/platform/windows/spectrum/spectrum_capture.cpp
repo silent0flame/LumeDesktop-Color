@@ -198,7 +198,7 @@ struct SpectrumCapture::State {
                     for(std::size_t i=0;i<ring.size();++i)frame[i]=ring[(head+i)%ring.size()];
                     return frame;
                 };
-                Frame next{spectrum::Magnitudes(ordered(left)),spectrum::Magnitudes(ordered(right)),stream.rate?stream.rate:48000};
+                Frame next{spectrum::Magnitudes(ordered(left)),spectrum::Magnitudes(ordered(right)),stream.rate?stream.rate:48000,!audible};
                 {std::lock_guard guard(mutex);latest=std::move(next);}
                 // One last frame of silence lets the bars settle, then rest.
                 idle=!audible;

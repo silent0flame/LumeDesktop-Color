@@ -150,6 +150,15 @@ PageCommand ParsePageCommand(std::wstring_view message) noexcept {
         {L"v1|spectrum|blocks|barGap|",0,12,PageCommand::SpectrumBarGapFirst},
         {L"v1|spectrum|waves|barWidth|",2,24,PageCommand::SpectrumWavesBarWidthFirst},
         {L"v1|spectrum|waves|barGap|",0,12,PageCommand::SpectrumWavesBarGapFirst},
+        {L"v1|spectrum|pulse|sensitivity|",50,200,PageCommand::SpectrumPulseSensitivityFirst},
+        {L"v1|spectrum|pulse|amplitude|",50,200,PageCommand::SpectrumPulseAmplitudeFirst},
+        {L"v1|spectrum|pulse|fallSpeed|",50,200,PageCommand::SpectrumPulseFallSpeedFirst},
+        {L"v1|spectrum|blocks|sensitivity|",50,200,PageCommand::SpectrumBlocksSensitivityFirst},
+        {L"v1|spectrum|blocks|amplitude|",50,200,PageCommand::SpectrumBlocksAmplitudeFirst},
+        {L"v1|spectrum|blocks|fallSpeed|",50,200,PageCommand::SpectrumBlocksFallSpeedFirst},
+        {L"v1|spectrum|waves|sensitivity|",50,200,PageCommand::SpectrumWavesSensitivityFirst},
+        {L"v1|spectrum|waves|amplitude|",50,200,PageCommand::SpectrumWavesAmplitudeFirst},
+        {L"v1|spectrum|waves|fallSpeed|",50,200,PageCommand::SpectrumWavesFallSpeedFirst},
     };
     for(const auto& command:numericCommands) {
         if(message.substr(0,command.prefix.size())!=command.prefix)continue;

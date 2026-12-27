@@ -19,7 +19,7 @@ public:
     void SetActive(bool active);
     void Stop();
     bool Running()const;
-    struct Frame { std::vector<float> left,right; unsigned sampleRate=0; };
+    struct Frame { std::vector<float> left,right; unsigned sampleRate=0; bool idle=false; };
     // Latest FFT magnitudes of the left and right channel; empty while
     // nothing has been heard yet.
     Frame Latest()const;

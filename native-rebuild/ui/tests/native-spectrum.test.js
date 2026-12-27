@@ -49,6 +49,72 @@ test('the settings page offers style, size, bar width and spacing sliders',()=>{
   assert.match(html,/data-action="spectrum-reset"/);
 });
 
+test('motion settings accept complete per-style values and fall back to 100% for older snapshots',()=>{
+  const sent=[],bridge=createBridge({postMessage:value=>sent.push(value)});
+  const motion={sensitivity:156,amplitude:88,fallSpeed:125};
+  for(const style of ['pulse','blocks','waves']){
+    const bar={...message()[style],...motion};
+    const snapshot=message({style,[style]:bar});
+    assert.ok(validHostMessage(snapshot));
+    const html=spectrumPage(reduce(initialState(),{type:'host',message:snapshot}));
+    for(const [key,value] of Object.entries(motion)){
+      assert.match(html,new RegExp('data-numeric-key="'+style+'[.]'+key+'"[^>]*min="50" max="200"[^>]*value="'+value+'"'));
+      for(const percent of [50,100,200]){
+        assert.ok(bridge.send('spectrum',style,key,percent));
+        assert.equal(sent.at(-1),['v1','spectrum',style,key,percent].join('|'));
+      }
+      for(const bad of [49,201,75.5,'100',null]){
+        assert.equal(validHostMessage(message({[style]:{...bar,[key]:bad}})),false);
+        assert.equal(bridge.send('spectrum',style,key,bad),false);
+      }
+    }
+    assert.equal(validHostMessage(message({[style]:{...message()[style],amplitude:70}})),false);
+  }
+  const old=spectrumPage(reduce(initialState(),{type:'host',message:message()}));
+  assert.equal((old.match(/data-numeric-key="pulse\.(sensitivity|amplitude|fallSpeed)"[^>]*value="100"/g)||[]).length,3);
+});
+
+test('spectrum responds to a slider, a numeric input, style changes and a failed save',{
+  skip:process.env.LUME_UI_BROWSER_TESTS!=='1',timeout:45000,
+},async()=>{
+  const {createBrowserHarness,createFixturePage}=await import('./component-settings-browser.mjs');
+  const harness=await createBrowserHarness(process.env.LUME_SPECTRUM_TEST_OUTPUT);
+  try {
+    for(const viewport of [{width:1280,height:720},{width:680,height:864}]){
+      const {page,context,report}=await createFixturePage(harness,viewport);
+      try {
+        const host=fields=>page.evaluate(m=>componentFixture.receive(m),message(fields));
+        const last=()=>page.evaluate(()=>componentFixture.commands.filter(s=>typeof s==='string'&&s.startsWith('v1|spectrum|')).at(-1));
+        await host({});
+        await page.evaluate(()=>componentFixture.navigate('spectrum'));
+        const slider=page.locator('#spectrum-sensitivity');
+        await slider.press('ArrowRight');
+        assert.equal(await last(),'v1|spectrum|pulse|sensitivity|101');
+        const values={sensitivity:101,amplitude:100,fallSpeed:100};
+        const applied={result:'applied',saved:true,loadStatus:'loaded'};
+        await host({...applied,pulse:{...message().pulse,...values}});
+        const number=page.locator('#spectrum-amplitude-number');
+        await number.fill('135');await number.press('Enter');
+        assert.equal(await last(),'v1|spectrum|pulse|amplitude|135');
+        await host({...applied,pulse:{...message().pulse,...values,amplitude:135}});
+        await host({style:'waves',waves:{...message().waves,...values,sensitivity:125,amplitude:94,fallSpeed:80}});
+        assert.equal(await slider.inputValue(),'125');
+        assert.equal(await number.inputValue(),'94');
+        const fall=page.locator('#spectrum-fall-speed');
+        assert.equal(await fall.inputValue(),'80');
+        assert.ok(await page.locator('.settings-body').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+        if(process.env.LUME_SPECTRUM_TEST_OUTPUT)
+          await page.screenshot({path:harness.output+'/spectrum-'+viewport.width+'.png'});
+        await fall.press('End');
+        assert.equal(await last(),'v1|spectrum|waves|fallSpeed|200');
+        await host({...applied,saved:false,error:'save',style:'waves',waves:{...message().waves,...values,fallSpeed:80}});
+        assert.equal(await fall.inputValue(),'80');
+        assert.deepEqual(report.errors,[]);
+      }finally{await context.close();}
+    }
+  }finally{await harness.close();}
+});
+
 test('spectrum commands are exact',()=>{
   const sent=[];const bridge=createBridge({postMessage:value=>sent.push(value)});
   assert.equal(bridge.send('spectrum','enabled',true),true);

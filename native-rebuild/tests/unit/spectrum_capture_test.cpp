@@ -253,9 +253,11 @@ void ExerciseCapture(){
     const auto idleNotifications=env.notifications.load();
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
     Expect(env.notifications==idleNotifications,"idle silence stops frame notifications");
+    Expect(capture.Latest().idle,"last idle frame lets the UI clear any slow fall");
     const auto sameDeviceActivations=env.activations[0].load();
     env.sounding[0]=true;
     Expect(Wait([&]{return HasTone(capture,0);}),"same endpoint resumes after silent idle");
+    Expect(!capture.Latest().idle,"first new sound leaves idle");
     Expect(env.activations[0]==sameDeviceActivations,"ordinary silence does not restart the audio stream");
 
     env.sounding[0]=false;env.sounding[1]=true;Select(1);

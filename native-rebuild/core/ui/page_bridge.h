@@ -229,6 +229,16 @@ enum class PageCommand {
     IslandTintStrengthFirst, IslandTintStrengthLast = IslandTintStrengthFirst + 100,
     IslandSampleCompactFirst, IslandSampleCompactLast = IslandSampleCompactFirst + 100,
     IslandSampleExpandedFirst, IslandSampleExpandedLast = IslandSampleExpandedFirst + 100,
+    // Per-style audio response, 50..200 percent.
+    SpectrumPulseSensitivityFirst, SpectrumPulseSensitivityLast = SpectrumPulseSensitivityFirst + 150,
+    SpectrumPulseAmplitudeFirst, SpectrumPulseAmplitudeLast = SpectrumPulseAmplitudeFirst + 150,
+    SpectrumPulseFallSpeedFirst, SpectrumPulseFallSpeedLast = SpectrumPulseFallSpeedFirst + 150,
+    SpectrumBlocksSensitivityFirst, SpectrumBlocksSensitivityLast = SpectrumBlocksSensitivityFirst + 150,
+    SpectrumBlocksAmplitudeFirst, SpectrumBlocksAmplitudeLast = SpectrumBlocksAmplitudeFirst + 150,
+    SpectrumBlocksFallSpeedFirst, SpectrumBlocksFallSpeedLast = SpectrumBlocksFallSpeedFirst + 150,
+    SpectrumWavesSensitivityFirst, SpectrumWavesSensitivityLast = SpectrumWavesSensitivityFirst + 150,
+    SpectrumWavesAmplitudeFirst, SpectrumWavesAmplitudeLast = SpectrumWavesAmplitudeFirst + 150,
+    SpectrumWavesFallSpeedFirst, SpectrumWavesFallSpeedLast = SpectrumWavesFallSpeedFirst + 150,
 };
 
 // Only the exact, versioned page protocol is accepted; no normalization.
