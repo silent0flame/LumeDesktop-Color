@@ -36,6 +36,7 @@ std::optional<WallpaperPageCommand> ParseWallpaperPageJson(std::wstring_view inp
         else if(name=="removeFolder"){command.action=WallpaperAction::RemoveFolder;hasId=true;}
         else if(name=="discoverFolders"){command.action=WallpaperAction::DiscoverFolders;hasValue=true;}
         else if(name=="folderFavorite"){command.action=WallpaperAction::FolderFavorite;hasId=hasValue=true;}
+        else if(name=="revealFile"){command.action=WallpaperAction::RevealFile;hasId=true;}
         else if(name=="openEngine"){command.action=WallpaperAction::OpenEngine;hasId=hasDisplay=hasValue=true;}
         else if(name=="folderRotation"){command.action=WallpaperAction::FolderRotation;hasDisplay=hasValue=true;}
         else if(name=="stopAll")command.action=WallpaperAction::StopAll;
@@ -62,6 +63,8 @@ std::optional<WallpaperPageCommand> ParseWallpaperPageJson(std::wstring_view inp
             if(!value.contains("id")||!value["id"].is_string())return {};
             command.id=value["id"].get<std::string>();
             if(!ValidWallpaperId(command.id))return {};
+            if(command.action==WallpaperAction::RevealFile && (command.id.rfind("mount-",0)!=0 ||
+                command.id.size()==6 || command.id.find_first_not_of("0123456789",6)!=std::string::npos))return {};
         }
         if(hasDisplay) {
             if(!value.contains("display")||!value["display"].is_string())return {};

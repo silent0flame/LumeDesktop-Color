@@ -92,8 +92,11 @@ int main(int argc,char** argv) {
     library.Scan(prefs,stop,true);
     Check(library.entries.size()==145&&library.skipped==4&&!library.truncated,"deduplication and validation");
     Check(library.roots.size()==3&&!library.roots[2].at("online").get<bool>(),"offline root retained");
+    Check(library.RevealFile("mount-unknown",true)=="WALLPAPER_LIBRARY_NOT_FOUND","unknown reveal ID");
     for(const auto& pair:library.entries) {
         const auto& item=pair.second;
+        Check(library.RevealFile(item.id,true)=="WALLPAPER_REVEAL_DISABLED",
+            "all scanned media kinds can be located without opening Explorer in verification");
         if(item.Playable()) {
             Check(library.Available(item.id)&&!item.url.empty(),"all pages get preview leases");
             if(item.kind=="image")Check(item.url==item.thumbnail,"image preview");
@@ -115,6 +118,7 @@ int main(int argc,char** argv) {
         loaded.rotations==prefs.rotations&&loaded.roots==prefs.roots&&!loaded.discover,"restore");
     fs::remove(root/"video"/"film.mp4");
     Check(!library.Available(id),"detect removed media before apply");
+    Check(library.RevealFile(id,true)=="WALLPAPER_LIBRARY_NOT_FOUND","missing media cannot reveal a poster or manifest");
     loaded.roots.clear();
     FolderLibrary disconnected;
     disconnected.Scan(loaded,stop,true);

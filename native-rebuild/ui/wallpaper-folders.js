@@ -133,7 +133,8 @@ function detailControls(state,item) {
   return `<div class="folder-title"><h2>${h(item.title)}</h2>${star(item.id,folders.favorites.includes(item.id))}</div>
     <small>${kindName(item.kind)} · ${wallpaperBytes(item.bytes)} · ${h(folders.roots.find(r=>r.id===item.rootId)?.name||"")}</small>
     ${player}${engine}
-    ${item.url||item.thumbnail?button("color",t("从壁纸取色并预览桌面外观","Preview desktop style from wallpaper")):""}`;
+    <div class="folder-row">${button("revealFile",t("在资源管理器中显示","Show in File Explorer"),item.id,folders.scanning?"disabled":"")}
+    ${item.url||item.thumbnail?button("color",t("从壁纸取色并预览桌面外观","Preview desktop style from wallpaper")):""}</div>`;
 }
 
 export function syncFolderDialog(list,state) {
@@ -240,6 +241,7 @@ export function mountFolderBrowser(root,getState,dispatch,send,previewColor) {
       send(action);
     }else if(action==="scanFolders")send(action);
     else if(action==="removeFolder") {browse({root:""});send(action,{id:key});}
+    else if(action==="revealFile"){browse({feedback:""});send(action,{id:key});}
     else if(action==="favorite")send("folderFavorite",{id:key,value:!info.favorites.includes(key)});
     else if(action==="openEngine") {
       const value=engineMonitor(state,selected(state));

@@ -50,6 +50,7 @@ struct FolderLibrary {
     nlohmann::json Items() const;
     std::optional<lume::wallpaper::LibraryEntry> Find(const std::string& id) const;
     bool Available(const std::string& id) const;
+    std::string RevealFile(const std::string& id,bool verification) const;
     std::string OpenEngine(const std::string& id,std::uint64_t display,unsigned monitor,EngineCompletion& completion) const;
 };
 std::string FolderId(const std::string& path);

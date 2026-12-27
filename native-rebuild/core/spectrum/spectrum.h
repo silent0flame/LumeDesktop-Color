@@ -31,6 +31,7 @@ struct BarStyle {
     // 样式一 keeps its rainbow.
     int color=0xffffff,alpha=255;
     MotionSettings motion{};
+    bool curve=true;
 };
 struct Preferences {
     widget::Preferences window=widget::Defaults(WindowLimits);
@@ -83,6 +84,9 @@ std::vector<float> Bands(const std::vector<float>& magnitudes,unsigned sampleRat
 // right channel; an odd extra bar goes to the right.
 std::vector<float> StereoBands(const std::vector<float>& left,const std::vector<float>& right,
                                unsigned sampleRate,std::size_t count);
+// Smoothed control points, including two quiet endpoints. Advances once per
+// captured frame, independent of how often the desktop repaints.
+void UpdateCurve(std::vector<float>& curve,const std::vector<float>& levels,float seconds,int fallSpeed);
 // cava's smoothing per frame: auto sensitivity keeps the tallest bars just
 // under the top, a falling bar drops under gravity (slow, then faster), and
 // an integral filter (noise reduction 0.77) blends in the previous frames.

@@ -9,7 +9,7 @@ enum class WallpaperAction {
     Snapshot, Refresh, Import, StopAll, Download, Cancel, Remove, Apply,
     Pause, Resume, Stop, Fit, Volume, PauseFullscreen, Preview, EndPreview, Like, ApplyAll, Stats, EndStats,
     RefreshVideos, CancelDownload, ScanFolders, AddFolder, RemoveFolder, DiscoverFolders,
-    FolderFavorite, OpenEngine, FolderRotation
+    FolderFavorite, OpenEngine, FolderRotation, RevealFile
 };
 struct WallpaperPageCommand {
     WallpaperAction action = WallpaperAction::Snapshot;

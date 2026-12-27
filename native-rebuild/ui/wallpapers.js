@@ -306,6 +306,8 @@ export function wallpaperError(error) {
     "WALLPAPER_FOLDER_FAILED":t("无法读取壁纸文件夹或配置，请检查路径和访问权限","Check the folder, settings and permissions."),
     "WALLPAPER_FOLDER_LIMIT":t("最多关联 32 个文件夹、收藏 4096 项","Up to 32 folders and 4096 favorites."),
     "WALLPAPER_LIBRARY_NOT_FOUND":t("找不到该壁纸，请刷新文件夹","Wallpaper not found. Refresh folders."),
+    "WALLPAPER_REVEAL_FAILED":t("无法在资源管理器中显示该文件，请刷新文件夹后重试。","Could not show the file in File Explorer. Refresh folders and try again."),
+    "WALLPAPER_REVEAL_DISABLED":t("验证模式已停用资源管理器跳转。","Opening File Explorer is disabled in verification mode."),
     "WALLPAPER_IMPORT_MISSING":t("文件已丢失，请重新选择文件","File missing. Select the file again."),
     "WALLPAPER_NOT_PLAYING":t("所选显示器尚未播放壁纸","No wallpaper is playing on the selected display."),
     "WALLPAPER_IMPORT_FORMAT":t("不支持此壁纸格式","This wallpaper format is not supported."),

@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -60,6 +61,9 @@ public:
     void AnnularSector(float centerX,float centerY,float innerRadius,float outerRadius,
                        float startDegrees,float sweepDegrees,std::uint32_t rgb,float alpha=1);
     void Line(float x,float y,float endX,float endY,std::uint32_t rgb,float alpha=1,float thickness=1);
+    // Draw a continuous, round-ended spline through uniformly spaced samples.
+    void SmoothLine(float left,float right,float baseline,float scale,const std::vector<float>& samples,
+                    const std::array<std::uint32_t,7>& colors,float alpha,float thickness);
     // A filled polygon of points {x0,y0,x1,y1,...}; round > 0 softens its
     // corners with a round-joined outline of that width (growing it by round/2).
     void Polygon(const std::vector<float>& points,std::uint32_t rgb,float alpha=1,float round=0);

@@ -13,6 +13,8 @@ int main() {
     const auto folders=ParseWallpaperPageJson(LR"({"version":1,"scope":"wallpaper","action":"addFolder"})");
     Expect(folders&&folders->action==WallpaperAction::AddFolder,"only native picker can add roots");
     Expect(!ParseWallpaperPageJson(LR"({"version":1,"scope":"wallpaper","action":"addFolder","path":"D:/"})"),"no page paths");
+    const auto reveal=ParseWallpaperPageJson(LR"({"version":1,"scope":"wallpaper","action":"revealFile","id":"mount-24"})");
+    Expect(reveal&&reveal->action==WallpaperAction::RevealFile&&reveal->id=="mount-24","select a scanned item by ID");
     const auto engine=ParseWallpaperPageJson(LR"({"version":1,"scope":"wallpaper","action":"openEngine","id":"mount-1","display":"24","value":0})");
     Expect(engine&&engine->action==WallpaperAction::OpenEngine&&engine->display==24&&!engine->number,"stable display and zero-based WE monitor");
     Expect(!ParseWallpaperPageJson(LR"({"version":1,"scope":"wallpaper","action":"openEngine","id":"mount-1","value":0})"),"require target display");
@@ -62,6 +64,11 @@ int main() {
         LR"({"version":1,"scope":"wallpaper","action":"cancelDownload","id":"../elsewhere"})",
         LR"({"version":1,"scope":"wallpaper","action":"cancelDownload","id":"ok","display":"1"})",
         LR"({"version":1,"scope":"wallpaper","action":"import","path":"C:/private"})",
+        LR"({"version":1,"scope":"wallpaper","action":"revealFile","id":"C:/private/wallpaper.png"})",
+        LR"({"version":1,"scope":"wallpaper","action":"revealFile","id":"mount-1","path":"D:/other"})",
+        LR"({"version":1,"scope":"wallpaper","action":"revealFile","id":"local-1"})",
+        LR"({"version":1,"scope":"wallpaper","action":"revealFile","id":"mount-"})",
+        LR"({"version":1,"scope":"wallpaper","action":"revealFile","id":"mount-x"})",
         LR"({"version":1,"scope":"wallpaper","action":"refreshVideos","url":"https://elsewhere/manifest.json"})",
         LR"({"version":1,"scope":"wallpaper","action":"stopAll","action":"import"})",
         LR"({"version":2,"scope":"wallpaper","action":"snapshot"})",

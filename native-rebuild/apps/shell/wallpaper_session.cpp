@@ -1419,6 +1419,11 @@ struct WallpaperSession::Impl {
         switch(command.action) {
         case Action::Snapshot:Publish(true);break;
         case Action::ScanFolders:ScanFolders();break;
+        case Action::RevealFile:
+            if(scanning)error="WALLPAPER_BUSY";
+            else if(folders)error=folders->RevealFile(command.id,options.verification);
+            else error="WALLPAPER_LIBRARY_NOT_FOUND";
+            Publish();break;
         case Action::AddFolder:case Action::RemoveFolder:case Action::DiscoverFolders:
             ChangeFolders(command,imported);break;
         case Action::FolderFavorite:case Action::OpenEngine:case Action::FolderRotation:

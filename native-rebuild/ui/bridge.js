@@ -62,6 +62,7 @@ const wallpaperId = value => {
 };
 const wallpaperDisplay = value => typeof value === "string" && /^[1-9]\d{0,19}$/.test(value) &&
   BigInt(value) <= 18446744073709551615n;
+const mounted = id => wallpaperId(id) && /^mount-\d+$/.test(id);
 export function validWallpaperMediaUrl(value, allowEmpty = false) {
   if (typeof value !== "string") return false;
   if (value === "") return allowEmpty;
@@ -91,7 +92,6 @@ function validWallpaperState(m) {
     new Set(items.map(item=>item.id)).size === items.length;
   const media = item => wallpaperId(item.id) && text(item.title) &&
     ["video","image"].includes(item.kind) && validWallpaperMediaUrl(item.thumbnail,true) && count(item.bytes);
-  const mounted = id => wallpaperId(id) && /^mount-\d+$/.test(id);
   const rootId = id => wallpaperId(id) && /^folder-\d+$/.test(id);
   const lease = url => url==="" || (validWallpaperMediaUrl(url) && url.startsWith("http://127.0.0.1:"));
   if (Object.hasOwn(m,"folderItems") && (!unique(m.folderItems,item=>
@@ -156,10 +156,10 @@ function validWallpaperCommand(action, fields) {
   if (["scanFolders","addFolder"].includes(action)) return exactKeys(fields,[]);
   if (action==="removeFolder") return exactKeys(fields,["id"]) && wallpaperId(fields.id) && /^folder-\d+$/.test(fields.id);
   if (action==="discoverFolders") return exactKeys(fields,["value"]) && typeof fields.value==="boolean";
+  if (action==="revealFile") return exactKeys(fields,["id"]) && mounted(fields.id);
   if (action==="openEngine") return exactKeys(fields,["id","display","value"]) && wallpaperDisplay(fields.display) &&
-    wallpaperId(fields.id) && /^mount-\d+$/.test(fields.id) && integerIn(fields.value,0,31);
-  if (action==="folderFavorite") return exactKeys(fields,["id","value"]) && wallpaperId(fields.id) &&
-    /^mount-\d+$/.test(fields.id) && typeof fields.value==="boolean";
+    mounted(fields.id) && integerIn(fields.value,0,31);
+  if (action==="folderFavorite") return exactKeys(fields,["id","value"]) && mounted(fields.id) && typeof fields.value==="boolean";
   if (action==="folderRotation") return exactKeys(fields,["display","value"]) && wallpaperDisplay(fields.display) &&
     [0,5,15,30,60].includes(fields.value);
   if (["snapshot","refresh","refreshVideos","import","stopAll","cancel","endPreview","endStats"].includes(action)) return exactKeys(fields,[]);
@@ -571,7 +571,8 @@ export function validHostMessage(m) {
     // A bare widget over the wallpaper: no material, wide and short bounds.
     const window={...m,material:"liquid-glass"};
     const motion=["sensitivity","amplitude","fallSpeed"];
-    const bar=value=>exactKeys(value,["barWidth","barGap"],motion) &&
+    const bar=value=>exactKeys(value,["barWidth","barGap"],[...motion,"form"]) &&
+      (!Object.hasOwn(value,"form")||["curve","bars"].includes(value.form)) &&
       integerIn(value.barWidth,2,24) && integerIn(value.barGap,0,12) &&
       (motion.every(key=>!Object.hasOwn(value,key))||motion.every(key=>integerIn(value[key],50,200)));
     return exactKeys(m,[...widgetKeys,"style","scale","pulse","blocks","waves","color","instance","instances"]) && validInstances(m) && hexColor(m.color) && m.material==="none" &&
@@ -819,6 +820,7 @@ export function createBridge(webview = globalThis.window?.chrome?.webview) {
             (action==="style" && ["pulse","blocks","waves"].includes(value)) || (action==="size" && integerIn(value,50,300)))) ||
           (parts.length===4 && ["pulse","blocks","waves"].includes(action) && ((value==="barWidth" && integerIn(parts[3],2,24)) ||
             (value==="barGap" && integerIn(parts[3],0,12)) ||
+            (value==="form" && ["curve","bars"].includes(parts[3])) ||
             (["sensitivity","amplitude","fallSpeed"].includes(value) && integerIn(parts[3],50,200)))))) ||
         (kind === "weather" && action === "refresh" && parts.length === 2) ||
         (kind === "weather" && action === "location-settings" && parts.length === 2) ||

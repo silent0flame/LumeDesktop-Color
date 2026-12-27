@@ -876,6 +876,9 @@ void NativeStaticWithoutPlayer(const fs::path& base,bool official,bool mounted=f
             const auto snapshot=State(session);
             registered.id=snapshot["folderItems"][0]["id"].get<std::string>();
             Expect(snapshot["library"].empty(),"no import or download");
+            session.HandlePage({Action::RevealFile,registered.id});
+            Expect(Wait([&]{return State(session).value("error","")=="WALLPAPER_REVEAL_DISABLED";}),
+                "verification dispatch resolves a scanned file without launching Explorer");
             session.HandlePage({Action::Remove,registered.id});
             Expect(Wait([&]{return State(session).value("error","")=="WALLPAPER_LIBRARY_NOT_FOUND";}),
                 "managed deletion cannot touch mounted files");

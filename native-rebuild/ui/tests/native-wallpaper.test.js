@@ -95,6 +95,10 @@ test("folder view keeps read-only media separate and accepts only opaque preview
   assert.deepEqual(state.wallpaper.folderItems,folderItems);
   assert.deepEqual(select("managed"),[local()]);
   const sent=[],bridge=createBridge({postMessage:m=>sent.push(m)});
+  assert.ok(bridge.wallpaper("revealFile",{id:scene.id}));
+  assert.deepEqual(sent.at(-1),{version:1,scope:"wallpaper",action:"revealFile",id:scene.id});
+  for(const fields of [{id:"D:/wall.jpg"},{id:"local-1"},{id:"mount-x"},{id:pic.id,path:"D:/wall.jpg"}])
+    assert.equal(bridge.wallpaper("revealFile",fields),false);
   assert.ok(bridge.wallpaper("openEngine",{id:scene.id,display:"24",value:0}));
   assert.ok(!bridge.wallpaper("openEngine",{id:scene.id,value:0}));
   assert.ok(bridge.wallpaper("folderRotation",{display:"1",value:15}));
@@ -102,7 +106,7 @@ test("folder view keeps read-only media separate and accepts only opaque preview
   assert.ok(!bridge.wallpaper("addFolder",{path:"D:/"}));
   assert.ok(!bridge.wallpaper("openEngine",{id:scene.id,display:"24",value:-1}));
   assert.ok(!bridge.wallpaper("folderRotation",{display:"1",value:1}));
-  assert.equal(sent.length,3);
+  assert.equal(sent.length,4);
 });
 const engagement = (fields = {}) => ({
   version:1,type:"wallpaper-engagement-state",revision:0,id:"official-1",status:"ready",

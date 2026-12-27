@@ -3,6 +3,7 @@
 #include "platform/windows/display_monitors.h"
 #include "platform/windows/text_util.h"
 #include <windows.h>
+#include <shlobj.h>
 #include <tlhelp32.h>
 #include <algorithm>
 #include <memory>
@@ -393,6 +394,23 @@ std::optional<lume::wallpaper::LibraryEntry> FolderLibrary::Find(const std::stri
 bool FolderLibrary::Available(const std::string& id) const {
     const auto found=entries.find(id);
     return found!=entries.end()&&found->second.Playable()&&Accessible(found->second.file);
+}
+std::string FolderLibrary::RevealFile(const std::string& id,bool verification) const {
+    const auto found=entries.find(id);
+    if(found==entries.end())return "WALLPAPER_LIBRARY_NOT_FOUND";
+    const auto& file=found->second.file;
+    if(!Accessible(file))return "WALLPAPER_LIBRARY_NOT_FOUND";
+    if(verification)return "WALLPAPER_REVEAL_DISABLED";
+
+    const auto apartment=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+    if(FAILED(apartment)&&apartment!=RPC_E_CHANGED_MODE)return "WALLPAPER_REVEAL_FAILED";
+    PIDLIST_ABSOLUTE item=nullptr;
+    auto result=SHParseDisplayName(file.c_str(),nullptr,&item,0,nullptr);
+    // With zero children, the Shell opens the parent and selects this absolute item.
+    if(SUCCEEDED(result))result=SHOpenFolderAndSelectItems(item,0,nullptr,0);
+    CoTaskMemFree(item);
+    if(SUCCEEDED(apartment))CoUninitialize();
+    return SUCCEEDED(result)?std::string{}:"WALLPAPER_REVEAL_FAILED";
 }
 std::string FolderLibrary::OpenEngine(const std::string& id,std::uint64_t display,unsigned monitor,
                                       EngineCompletion& completion) const {

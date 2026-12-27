@@ -47,6 +47,7 @@ test("folder tabs, preview, per-display controls and external handoff",{
       const folderItems=Array.from({length:43},(_,i)=>({id:"mount-"+i,rootId:"folder-1",title:"Gallery "+i,
         kind:i===0?"image":i===1?"web":"scene",url:i===0?url:"",thumbnail:url,engine:i!==0,bytes:12345,modified:i}));
       folderItems[41].kind="video";folderItems[41].url=url.replace(".webp",".mp4");
+      folderItems[40].kind="web";
       const displays=["1","24"].map((id,i)=>({id,name:"Display "+id,width:1920,height:1080,primary:i===0,
         engineMonitor:1-i,wallpaperId:"",state:"stopped",autoPaused:false,fit:"cover",volume:0,error:""}));
       const state={version:1,type:"wallpaper-state",revision:0,status:"idle",error:"",loadStatus:"fresh",playerAvailable:true,
@@ -70,6 +71,10 @@ test("folder tabs, preview, per-display controls and external handoff",{
     });
     const click=key=>page.locator('[data-folder="source"][data-key="'+key+'"]').click();
     const last=()=>page.evaluate(()=>window.sent.at(-1));
+    const reveal=async id=>{
+      await page.getByRole("button",{name:/在资源管理器中显示|Show in File Explorer/}).click();
+      assert.deepEqual(await last(),{version:1,scope:"wallpaper",action:"revealFile",id});
+    };
     const screenshot=async name=>{
       if(!process.env.LUME_UI_SCREENSHOT_DIR)return;
       await mkdir(process.env.LUME_UI_SCREENSHOT_DIR,{recursive:true});
@@ -93,12 +98,14 @@ test("folder tabs, preview, per-display controls and external handoff",{
     assert.equal(await page.locator(".folder-tile").count(),1);
     await page.locator(".folder-cover").click();
     assert.equal(await page.locator("dialog [data-folder=apply]").count(),0);
+    await reveal("mount-42");
     assert.equal(await page.locator("[data-folder-select=monitor]").count(),0);
     await page.locator("[data-folder=openEngine]").click();
     assert.deepEqual(await last(),{version:1,scope:"wallpaper",action:"openEngine",id:"mount-42",display:"1",value:1});
     await page.keyboard.press("Escape");
     await click("disk");
     await page.locator(".folder-cover").click();
+    await reveal("mount-0");
     await page.selectOption("[data-folder-select=display]","24");
     await page.locator("dialog [data-folder=apply]").click();
     assert.equal((await last()).display,"24");
@@ -112,7 +119,11 @@ test("folder tabs, preview, per-display controls and external handoff",{
     const [first,next]=await page.locator(".folder-tile").evaluateAll(tiles=>[tiles[0],tiles[3]].map(tile=>tile.getBoundingClientRect()));
     assert.ok(first.height>=136&&next.top>=first.bottom,"rows never overlap at compact width");
     assert.ok(await page.locator(".wallpaper-grid").evaluate(grid=>grid.clientHeight>150&&grid.scrollWidth<=grid.clientWidth+1));
+    await page.locator('.folder-cover[data-key="mount-40"]').click();
+    await reveal("mount-40");
+    await page.keyboard.press("Escape");
     await page.locator('.folder-cover[data-key="mount-41"]').click();
+    await reveal("mount-41");
     const display=page.locator("[data-folder-select=display]");
     const open=page.locator("[data-folder=openEngine]");
     assert.equal(await display.count(),1);
