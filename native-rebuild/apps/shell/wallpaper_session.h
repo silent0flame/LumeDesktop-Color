@@ -70,6 +70,8 @@ struct WallpaperSessionOptions {
         const std::function<void(const lume::wallpaper::CatalogResult&)>&)> verificationCatalogFetch;
     // Isolated cleanup fixtures supply Windows' wallpaper references without changing them.
     std::function<std::optional<std::vector<std::wstring>>()> verificationSystemWallpaperPaths;
+    // Only an isolated actor with an owned parent can simulate an engine acknowledgement.
+    std::function<std::optional<bool>(std::uint64_t,unsigned)> verificationEngineCompletion;
 };
 class WallpaperSession final {
 public:

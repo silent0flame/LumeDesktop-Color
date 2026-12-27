@@ -36,7 +36,7 @@ std::optional<WallpaperPageCommand> ParseWallpaperPageJson(std::wstring_view inp
         else if(name=="removeFolder"){command.action=WallpaperAction::RemoveFolder;hasId=true;}
         else if(name=="discoverFolders"){command.action=WallpaperAction::DiscoverFolders;hasValue=true;}
         else if(name=="folderFavorite"){command.action=WallpaperAction::FolderFavorite;hasId=hasValue=true;}
-        else if(name=="openEngine"){command.action=WallpaperAction::OpenEngine;hasId=hasValue=true;}
+        else if(name=="openEngine"){command.action=WallpaperAction::OpenEngine;hasId=hasDisplay=hasValue=true;}
         else if(name=="folderRotation"){command.action=WallpaperAction::FolderRotation;hasDisplay=hasValue=true;}
         else if(name=="stopAll")command.action=WallpaperAction::StopAll;
         else if(name=="cancel")command.action=WallpaperAction::Cancel;

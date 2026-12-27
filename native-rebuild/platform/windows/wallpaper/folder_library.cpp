@@ -1,9 +1,11 @@
 #include "platform/windows/wallpaper/folder_library.h"
 #include "platform/windows/local_settings_file_store.h"
+#include "platform/windows/display_monitors.h"
 #include "platform/windows/text_util.h"
 #include <windows.h>
 #include <tlhelp32.h>
 #include <algorithm>
+#include <memory>
 #include <stdexcept>
 
 namespace lume::platform::windows::wallpaper {
@@ -155,6 +157,28 @@ Json ReadJson(const fs::path& file,std::size_t maxBytes) {
         return true;
     },false);
 }
+std::string DeviceKey(std::string name) {
+    std::replace(name.begin(),name.end(),'\\','/');
+    return Lower(std::move(name));
+}
+EngineLocations ReadEngineLocations(const fs::path& exe) {
+    try {
+        const auto config=ReadJson(exe.parent_path()/"config.json",8*1024*1024);
+        if(!config.is_object())return {};
+        std::vector<EngineDisplay> displays;
+        for(const auto& monitor:ConnectedDisplayMonitors()) {
+            EngineDisplay display{monitor.id,Utf8(monitor.device),{}};
+            for(DWORD index=0;index<32;++index) {
+                DISPLAY_DEVICEW target{};target.cb=sizeof(target);
+                if(!EnumDisplayDevicesW(monitor.device.c_str(),index,&target,EDD_GET_DEVICE_INTERFACE_NAME))break;
+                if((target.StateFlags&DISPLAY_DEVICE_ACTIVE)&&target.DeviceID[0])
+                    display.interfaces.push_back(Utf8(target.DeviceID));
+            }
+            displays.push_back(std::move(display));
+        }
+        return MatchEngineLocations(config,displays);
+    }catch(...){return {};}
+}
 bool ParseProject(const fs::path& manifest,FolderEntry& item,fs::path& poster) {
     const auto json=ReadJson(manifest,4*1024*1024);
     if(!json.is_object())return false;
@@ -178,6 +202,56 @@ bool ParseProject(const fs::path& manifest,FolderEntry& item,fs::path& poster) {
     return true;
 }
 std::string Config(const std::string& root){return (fs::u8path(root)/"folders.json").u8string();}
+}
+EngineLocations MatchEngineLocations(const Json& config,const std::vector<EngineDisplay>& displays) {
+    // Lume sorts by stable ID. WE's managed locations can have a different
+    // order and may include disconnected hardware or several user profiles.
+    std::map<std::uint64_t,std::set<unsigned>> candidates;
+    for(const auto& profile:config) {
+        if(!profile.contains("general"))continue;
+        const auto& general=profile.at("general");
+        if(!general.contains("user")||!general.contains("wallpaperconfig"))continue;
+        const auto& user=general.at("user");
+        const auto& wallpapers=general.at("wallpaperconfig");
+        if(!user.contains("monitordetection")||user.at("monitordetection")!="managed"||
+            !user.contains("monitormap")||!user.at("monitormap").is_object()||
+            !wallpapers.contains("selectedwallpapers"))continue;
+        std::map<std::string,unsigned> byDevice;
+        for(const auto& pair:user.at("monitormap").items()) {
+            if(!pair.value().contains("location"))continue;
+            const auto& value=pair.value().at("location");
+            if(!value.is_number_integer()||value<0||value>=32)continue;
+            const auto n=value.get<unsigned>();
+            if(wallpapers.at("selectedwallpapers").contains("Monitor"+std::to_string(n)))
+                byDevice[DeviceKey(pair.key())]=n;
+        }
+        for(const auto& display:displays) {
+            std::set<unsigned> matches;
+            for(const auto& path:display.interfaces) {
+                const auto exact=byDevice.find(DeviceKey(path));
+                if(exact!=byDevice.end())matches.insert(exact->second);
+            }
+            const auto legacy=byDevice.find(DeviceKey(display.device));
+            if(matches.empty()&&legacy!=byDevice.end())matches.insert(legacy->second);
+            candidates[display.id].insert(matches.begin(),matches.end());
+        }
+    }
+    std::map<unsigned,unsigned> owners;
+    for(const auto& pair:candidates)for(const auto location:pair.second)++owners[location];
+    EngineLocations result;
+    for(const auto& pair:candidates)if(pair.second.size()==1&&owners[*pair.second.begin()]==1)
+        result[pair.first]=*pair.second.begin();
+    return result;
+}
+std::optional<std::wstring> EngineTarget(std::uint64_t display,unsigned monitor,
+    const EngineLocations& scanned,const EngineLocations& current) {
+    if(!display||monitor>=32)return {};
+    const auto location=current.find(display);
+    const auto before=scanned.find(display);
+    if(before!=scanned.end()&&(location==current.end()||before->second!=location->second))return {};
+    if(location!=current.end()&&location->second!=monitor)return {};
+    // Use only the validated integer in the argument, never raw configuration text.
+    return (location==current.end()?L" -monitor ":L" -location Monitor")+std::to_wstring(monitor);
 }
 std::string FolderId(const std::string& path){return "folder-"+Key(fs::u8path(path));}
 bool ValidFolder(const std::string& path) {
@@ -228,6 +302,7 @@ bool FolderPreferences::Save(const std::string& root) const {
 void FolderLibrary::Scan(const FolderPreferences& prefs,const std::atomic<bool>& stopping,bool verification) {
     const auto engine=verification?fs::path{}:RunningEngine();
     engineRunning=!engine.empty();
+    if(engineRunning)engineLocations=ReadEngineLocations(engine);
     auto sources=prefs.roots;
     if(!verification&&prefs.discover)for(const auto& path:Discover(engine))
         if(ValidFolder(path.u8string()))sources.push_back(path.u8string());
@@ -319,7 +394,8 @@ bool FolderLibrary::Available(const std::string& id) const {
     const auto found=entries.find(id);
     return found!=entries.end()&&found->second.Playable()&&Accessible(found->second.file);
 }
-std::string FolderLibrary::OpenEngine(const std::string& id,unsigned monitor) const {
+std::string FolderLibrary::OpenEngine(const std::string& id,std::uint64_t display,unsigned monitor,
+                                      EngineCompletion& completion) const {
     try {
         const auto found=entries.find(id);
         if(found==entries.end()||found->second.project.empty()||monitor>=32)return "WALLPAPER_LIBRARY_NOT_FOUND";
@@ -329,12 +405,20 @@ std::string FolderLibrary::OpenEngine(const std::string& id,unsigned monitor) co
             return "WALLPAPER_FILE_MISSING";
         const auto exe=RunningEngine();
         if(exe.empty())return "WALLPAPER_ENGINE_OFFLINE";
+        const auto target=EngineTarget(display,monitor,engineLocations,ReadEngineLocations(exe));
+        if(!target)return "WALLPAPER_ENGINE_DISPLAY_CHANGED";
         std::wstring line=L"\""+exe.wstring()+L"\" -control openWallpaper -file \""+item.project.wstring()+
-            L"\" -monitor "+std::to_wstring(monitor);
+            L"\""+*target;
         STARTUPINFOW startup{};startup.cb=sizeof(startup);PROCESS_INFORMATION process{};
         if(!CreateProcessW(exe.c_str(),line.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,
             exe.parent_path().c_str(),&startup,&process))return "WALLPAPER_ENGINE_OFFLINE";
-        CloseHandle(process.hThread);CloseHandle(process.hProcess);
+        CloseHandle(process.hThread);
+        const std::shared_ptr<void> request(process.hProcess,CloseHandle);
+        completion=[request]()->std::optional<bool>{
+            if(WaitForSingleObject(request.get(),0)==WAIT_TIMEOUT)return std::nullopt;
+            DWORD code=0;
+            return GetExitCodeProcess(request.get(),&code)&&code==0&&!RunningEngine().empty();
+        };
         return {};
     }catch(...){return "WALLPAPER_FILE_MISSING";}
 }

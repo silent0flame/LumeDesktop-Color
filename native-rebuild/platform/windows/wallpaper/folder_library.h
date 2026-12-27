@@ -3,10 +3,22 @@
 #include "platform/windows/wallpaper/media_server.h"
 #include "vendor/nlohmann/json.hpp"
 #include <filesystem>
+#include <functional>
 #include <map>
+#include <optional>
 #include <set>
 
 namespace lume::platform::windows::wallpaper {
+struct EngineDisplay {
+    std::uint64_t id;
+    std::string device;
+    std::vector<std::string> interfaces;
+};
+using EngineLocations=std::map<std::uint64_t,unsigned>;
+EngineLocations MatchEngineLocations(const nlohmann::json& config,const std::vector<EngineDisplay>& displays);
+std::optional<std::wstring> EngineTarget(std::uint64_t display,unsigned monitor,
+    const EngineLocations& scanned,const EngineLocations& current);
+using EngineCompletion=std::function<std::optional<bool>()>;
 struct FolderPreferences {
     bool discover=true;
     std::vector<std::string> roots;
@@ -32,12 +44,13 @@ struct FolderLibrary {
     nlohmann::json roots=nlohmann::json::array();
     WallpaperMediaServer previews{"https://lume.local",WallpaperMediaServer::Usage::FolderPreviews};
     bool truncated=false,engineRunning=false;
+    EngineLocations engineLocations;
     unsigned skipped=0;
     void Scan(const FolderPreferences&,const std::atomic<bool>& stopping,bool verification);
     nlohmann::json Items() const;
     std::optional<lume::wallpaper::LibraryEntry> Find(const std::string& id) const;
     bool Available(const std::string& id) const;
-    std::string OpenEngine(const std::string& id,unsigned monitor) const;
+    std::string OpenEngine(const std::string& id,std::uint64_t display,unsigned monitor,EngineCompletion& completion) const;
 };
 std::string FolderId(const std::string& path);
 bool ValidFolder(const std::string& path);

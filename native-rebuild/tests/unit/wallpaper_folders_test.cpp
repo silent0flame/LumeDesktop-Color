@@ -49,9 +49,27 @@ int main(int argc,char** argv) {
             if(!item.thumbnail.empty())++counts["poster"];
             if(!item.url.empty())++counts["playablePreview"];
         }
-        std::cout<<nlohmann::json(counts).dump()<<" skipped="<<library.skipped<<" engine="<<library.engineRunning<<"\n";
+        std::cout<<nlohmann::json(counts).dump()<<" skipped="<<library.skipped<<" engine="<<library.engineRunning
+                 <<" mapped="<<library.engineLocations.size()<<"\n";
         return 0;
     }
+    auto config=nlohmann::json::parse(R"({"account":{"general":{
+        "user":{"monitordetection":"managed","monitormap":{
+            "//?/display#left":{"location":1},"//?/display#right":{"location":0},"//./Display1":{"location":0}}},
+        "wallpaperconfig":{"selectedwallpapers":{"Monitor0":{},"Monitor1":{}}}}}})");
+    const std::vector<EngineDisplay> screens{{24,"//./DISPLAY1",{R"(\\?\DISPLAY#left)"}},
+                                            {99,"//./DISPLAY2",{"//?/DISPLAY#right"}}};
+    const auto matched=MatchEngineLocations(config,screens);
+    Check(matched==EngineLocations{{24,1},{99,0}},
+        "match physical interfaces before legacy GDI names, independent of list order");
+    Check(EngineTarget(24,1,matched,matched)==L" -location Monitor1","use the managed WE identifier");
+    Check(EngineTarget(24,0,{},{})==L" -monitor 0","explicit manual assignment");
+    Check(!EngineTarget(24,0,matched,matched)&&!EngineTarget(24,1,matched,{})&&
+        !EngineTarget(24,0,matched,{{24,0}}),"reject mismatched, missing or changed screen mapping");
+    config["account"]["general"]["user"]["monitormap"]["//?/display#left"]["location"]=0;
+    Check(MatchEngineLocations(config,screens).empty(),"never guess between duplicate locations");
+    config["account"]["general"]["user"]["monitordetection"]="other";
+    Check(MatchEngineLocations(config,screens).empty(),"ignore inactive managed mappings");
     const auto temp=fs::temp_directory_path()/("lume-folders-"+std::to_string(GetCurrentProcessId()));
     Check(fs::create_directory(temp),"unique fixture");
     const auto root=temp/L"本地 壁纸";

@@ -13,10 +13,11 @@ int main() {
     const auto folders=ParseWallpaperPageJson(LR"({"version":1,"scope":"wallpaper","action":"addFolder"})");
     Expect(folders&&folders->action==WallpaperAction::AddFolder,"only native picker can add roots");
     Expect(!ParseWallpaperPageJson(LR"({"version":1,"scope":"wallpaper","action":"addFolder","path":"D:/"})"),"no page paths");
-    const auto engine=ParseWallpaperPageJson(LR"({"version":1,"scope":"wallpaper","action":"openEngine","id":"mount-1","value":0})");
-    Expect(engine&&engine->action==WallpaperAction::OpenEngine&&!engine->number,"zero-based WE monitor");
-    Expect(!ParseWallpaperPageJson(LR"({"version":1,"scope":"wallpaper","action":"openEngine","id":"../project.json","value":0})"),"no project paths");
-    Expect(!ParseWallpaperPageJson(LR"({"version":1,"scope":"wallpaper","action":"openEngine","id":"mount-1","value":32})"),"bound monitor");
+    const auto engine=ParseWallpaperPageJson(LR"({"version":1,"scope":"wallpaper","action":"openEngine","id":"mount-1","display":"24","value":0})");
+    Expect(engine&&engine->action==WallpaperAction::OpenEngine&&engine->display==24&&!engine->number,"stable display and zero-based WE monitor");
+    Expect(!ParseWallpaperPageJson(LR"({"version":1,"scope":"wallpaper","action":"openEngine","id":"mount-1","value":0})"),"require target display");
+    Expect(!ParseWallpaperPageJson(LR"({"version":1,"scope":"wallpaper","action":"openEngine","id":"../project.json","display":"24","value":0})"),"no project paths");
+    Expect(!ParseWallpaperPageJson(LR"({"version":1,"scope":"wallpaper","action":"openEngine","id":"mount-1","display":"24","value":32})"),"bound monitor");
     Expect(!ParseWallpaperPageJson(LR"({"version":1,"scope":"wallpaper","action":"folderRotation","display":"1","value":1})"),"bound interval");
     const auto videos=ParseWallpaperPageJson(LR"({"version":1,"scope":"wallpaper","action":"refreshVideos"})");
     Expect(videos&&videos->action==WallpaperAction::RefreshVideos,"video catalog refresh is explicit and carries no source URL");

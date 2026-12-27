@@ -94,13 +94,21 @@ function manageFolders(state) {
     <div class="folder-row">${button("addFolder",t("＋ 添加文件夹","＋ Add folder"),"",`class="folder-primary" ${disabled}`)}
     ${button("scanFolders",info?.scanning?t("扫描中…","Scanning…"):t("重新扫描","Rescan"),"",disabled)}</div>`;
 }
+function engineMonitor(state,display) {
+  if(!display)return null;
+  if(display.engineMonitor!==undefined)return display.engineMonitor;
+  if(state.wallpaper.displays.length===1)return 0;
+  const pairing=state.folderBrowse.monitor;
+  return pairing?.display===display.id?pairing.index:null;
+}
 function detailControls(state,item) {
   const {folders,displays,playerAvailable}=state.wallpaper;
   const display=selected(state),mine=display?.wallpaperId===item.id;
-  const monitor=Math.min(state.folderBrowse.monitor,Math.max(0,displays.length-1));
+  const monitor=engineMonitor(state,display);
+  const manual=displays.length>1&&display?.engineMonitor===undefined;
   const minutes=folders.rotations.find(row=>row.display===display?.id)?.minutes||0;
   const displayPicker=`<select data-folder-select="display" aria-label="${t("显示器","Display")}">
-    ${displays.map((screen,i)=>option(screen.id,`${i+1} · ${screen.name} · ${screen.width}×${screen.height}`,display?.id)).join("")}</select>`;
+    ${displays.map((screen,i)=>option(screen.id,`${screen.primary?t("主屏","Primary"):i+1} · ${screen.name} · ${screen.width}×${screen.height}`,display?.id)).join("")}</select>`;
   const player=playable(item)?`<div class="folder-row">${displayPicker}
     ${button("apply",mine?t("重新应用","Reapply"):t("应用壁纸","Apply wallpaper"),item.id,
     `class="folder-primary" ${!display||(!playerAvailable&&item.kind==="video")?"disabled":""}`)}
@@ -109,16 +117,19 @@ function detailControls(state,item) {
     ${mine?button("stop",t("停止","Stop"),display.id):""}</div>
     ${mine?`<label>${t("随机轮换收藏的图片和视频","Shuffle favorite pictures and videos")}
       <select data-folder-select="rotation">${[0,5,15,30,60].map(n=>option(n,n?t(`每 ${n} 分钟`,`Every ${n} min`):t("关闭","Off"),minutes)).join("")}</select></label>`:""}`:"";
-  const release=displays.map((screen,i)=>screen.wallpaperId?
-    button("stop",t(`停止屏幕 ${i+1} 的 Lume 壁纸`,`Stop Lume on screen ${i+1}`),screen.id,
-      `title="${h(screen.name)} · ${screen.width}×${screen.height}"`):"").join("");
+  const pairing=manual?`<select data-folder-select="monitor" aria-label="Wallpaper Engine">
+    ${option("",t("选择对应的 WE 屏幕","Match a WE screen"),monitor??"")}
+    ${displays.slice(0,32).map((_,i)=>option(i,t(`WE 屏幕 ${i+1}`,`WE screen ${i+1}`),monitor)).join("")}</select>`:"";
   const engine=item.engine?`<div class="folder-row">
-    <select data-folder-select="monitor" aria-label="Wallpaper Engine">${displays.map((_,i)=>option(i,t(`WE 屏幕 ${i+1}`,`WE screen ${i+1}`),monitor)).join("")}</select>
-    ${button("openEngine",t("用 Wallpaper Engine 打开","Open in Wallpaper Engine"),item.id,!displays.length?"disabled":"")}
-    </div><p>${folders.engineRunning?t("WE 屏幕编号以 Wallpaper Engine 为准。","WE screen numbers follow Wallpaper Engine."):
-      t("请先启动 Wallpaper Engine，再打开项目。","Start Wallpaper Engine before opening a project.")}</p>
-    ${release?`<p>${t("Lume 壁纸优先显示。要看 Wallpaper Engine，请停止对应屏幕的 Lume 壁纸。","Lume appears in front. Stop Lume on the corresponding display to see Wallpaper Engine.")}</p>
-      <div class="folder-row" data-folder-release>${release}</div>`:""}`:"";
+    ${playable(item)?"":displayPicker}${pairing}
+    ${button("openEngine",display?.openingEngine?t("正在切换…","Switching…"):t("用 Wallpaper Engine 打开","Open in Wallpaper Engine"),
+      item.id,monitor===null||display?.openingEngine?"disabled":"")}
+    ${!mine&&display?.wallpaperId&&!display.openingEngine?button("stop",
+      t("停止此屏幕的 Lume 壁纸","Stop Lume on this display"),display.id,"data-folder-release"):""}
+    </div><p>${!folders.engineRunning?t("如未启动 Wallpaper Engine，请先启动再刷新。","Start Wallpaper Engine and refresh if needed."):
+      manual?t("请选择与上方显示器对应的 WE 屏幕。","Match the selected display to its WE screen."):
+      t("已匹配所选显示器。","The selected display is matched.")}
+    ${display?.wallpaperId?t("打开命令成功发送后，仅停止此屏幕的 Lume 壁纸和轮换。","Once the command succeeds, only this display’s Lume wallpaper and shuffle will stop."):""}</p>`:"";
   return `<div class="folder-title"><h2>${h(item.title)}</h2>${star(item.id,folders.favorites.includes(item.id))}</div>
     <small>${kindName(item.kind)} · ${wallpaperBytes(item.bytes)} · ${h(folders.roots.find(r=>r.id===item.rootId)?.name||"")}</small>
     ${player}${engine}
@@ -218,7 +229,7 @@ export function mountFolderBrowser(root,getState,dispatch,send,previewColor) {
       browse(manage?{manage:true,detail:""}:{source:key,root:"",manage:false,detail:""},true);
       if((manage||key!=="managed")&&!info?.loaded&&!info?.scanning)send("scanFolders");
     } else if(action==="close")close();
-    else if(action==="detail")browse({detail:key,manage:false});
+    else if(action==="detail")browse({detail:key,manage:false,monitor:null});
     else if(action==="color") {
       let color="";
       try{color=sampleColor(root.querySelector(".folder-preview :is(img,video)"));}catch{}
@@ -231,8 +242,11 @@ export function mountFolderBrowser(root,getState,dispatch,send,previewColor) {
     else if(action==="removeFolder") {browse({root:""});send(action,{id:key});}
     else if(action==="favorite")send("folderFavorite",{id:key,value:!info.favorites.includes(key)});
     else if(action==="openEngine") {
-      const value=Number(button.closest(".folder-row").querySelector("select").value);
-      if(send(action,{id:key,value}))browse({feedback:t("已请求 Wallpaper Engine 打开项目。","Requested playback in Wallpaper Engine.")});
+      const value=engineMonitor(state,selected(state));
+      if(display&&value!==null&&send(action,{id:key,display,value})){
+        root.querySelector(".folder-preview video")?.pause();
+        browse({feedback:t("已向 Wallpaper Engine 发送打开请求。","Sent the request to Wallpaper Engine.")});
+      }
     }else if(action==="apply")send(action,{id:key,display});
     else if(action==="applyAll")send(action,{id:key});
     else if(["pause","resume","stop"].includes(action))send(action,{display:key});
@@ -242,7 +256,7 @@ export function mountFolderBrowser(root,getState,dispatch,send,previewColor) {
     switch(dataset.folderSelect) {
       case "sort":case "root":browse({[dataset.folderSelect]:value},true);break;
       case "display":dispatch({type:"wallpaper-display",display:value});break;
-      case "monitor":browse({monitor:Number(value)});break;
+      case "monitor":browse({monitor:value===""?null:{display:selected(getState()).id,index:Number(value)}});break;
       case "rotation":send("folderRotation",{display:selected(getState()).id,value:Number(value)});break;
       case "discover":send("discoverFolders",{value:checked});break;
     }

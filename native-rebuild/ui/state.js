@@ -75,7 +75,7 @@ export const initialState = () => ({
   wallpaperEngagement:emptyWallpaperEngagement(),
   wallpaperAccount:{revision:-1,status:"signed-out",id:""},
   wallpaperBrowse:{local:{kind:"all",query:"",page:1},official:{kind:"video",query:"",page:1}},
-  folderBrowse:{source:"managed",sort:"newest",root:"",detail:"",manage:false,monitor:0},
+  folderBrowse:{source:"managed",sort:"newest",root:"",detail:"",manage:false,monitor:null},
   wallpaperSelection:null,wallpaperDisplay:"",wallpaperSearchPage:1,wallpaperPanel:null,wallpaperApplyTarget:"display",
   status: "loading",
   visible: true,
@@ -139,7 +139,7 @@ export function reduce(state, event) {
       return ["display","all"].includes(event.target) ? {...state,wallpaperApplyTarget:event.target} : state;
     case "wallpaper-display":
       return state.wallpaper.displays.some(display=>display.id === event.display)
-        ? {...state,wallpaperDisplay:event.display} : state;
+        ? {...state,wallpaperDisplay:event.display,folderBrowse:{...state.folderBrowse,monitor:null,feedback:""}} : state;
     case "folder-browse": {
       const folderBrowse={...state.folderBrowse,...event.patch};
       const local=state.wallpaperBrowse.local;

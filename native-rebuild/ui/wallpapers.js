@@ -301,6 +301,8 @@ export function wallpaperError(error) {
     "MPV_EXECUTABLE_NOT_FOUND":t("播放器不可用，请检查安装文件","Player unavailable. Check the installation files."),
     "WALLPAPER_FILE_MISSING":t("文件已丢失，请重新导入或下载","File missing. Import or download it again."),
     "WALLPAPER_ENGINE_OFFLINE":t("请先启动 Wallpaper Engine，再重试打开项目","Start Wallpaper Engine and try again."),
+    "WALLPAPER_ENGINE_FAILED":t("Wallpaper Engine 未确认接收，已保留原壁纸。","Wallpaper Engine did not acknowledge the request. Your wallpaper was kept."),
+    "WALLPAPER_ENGINE_DISPLAY_CHANGED":t("屏幕对应关系已变化，请刷新文件夹后重试。","Display mapping changed. Refresh folders and try again."),
     "WALLPAPER_FOLDER_FAILED":t("无法读取壁纸文件夹或配置，请检查路径和访问权限","Check the folder, settings and permissions."),
     "WALLPAPER_FOLDER_LIMIT":t("最多关联 32 个文件夹、收藏 4096 项","Up to 32 folders and 4096 favorites."),
     "WALLPAPER_LIBRARY_NOT_FOUND":t("找不到该壁纸，请刷新文件夹","Wallpaper not found. Refresh folders."),

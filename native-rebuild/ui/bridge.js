@@ -127,7 +127,9 @@ function validWallpaperState(m) {
     (!Object.hasOwn(item,"width") || count(item.width)) &&
     (!Object.hasOwn(item,"height") || count(item.height)))) return false;
   if (!unique(m.displays, display => exactKeys(display,["id","name","width","height","primary","wallpaperId",
-    "state","autoPaused","fit","volume","error"]) && wallpaperDisplay(display.id) && text(display.name) &&
+    "state","autoPaused","fit","volume","error"],["engineMonitor","openingEngine"]) && wallpaperDisplay(display.id) && text(display.name) &&
+    (!Object.hasOwn(display,"engineMonitor")||integerIn(display.engineMonitor,0,31)) &&
+    (!Object.hasOwn(display,"openingEngine")||mounted(display.openingEngine)) &&
     count(display.width) && count(display.height) && typeof display.primary === "boolean" &&
     (display.wallpaperId === "" || wallpaperId(display.wallpaperId)) &&
     ["stopped","starting","playing","paused","failed"].includes(display.state) &&
@@ -154,8 +156,10 @@ function validWallpaperCommand(action, fields) {
   if (["scanFolders","addFolder"].includes(action)) return exactKeys(fields,[]);
   if (action==="removeFolder") return exactKeys(fields,["id"]) && wallpaperId(fields.id) && /^folder-\d+$/.test(fields.id);
   if (action==="discoverFolders") return exactKeys(fields,["value"]) && typeof fields.value==="boolean";
-  if (["openEngine","folderFavorite"].includes(action)) return exactKeys(fields,["id","value"]) && wallpaperId(fields.id) &&
-    /^mount-\d+$/.test(fields.id) && (action==="openEngine"?integerIn(fields.value,0,31):typeof fields.value==="boolean");
+  if (action==="openEngine") return exactKeys(fields,["id","display","value"]) && wallpaperDisplay(fields.display) &&
+    wallpaperId(fields.id) && /^mount-\d+$/.test(fields.id) && integerIn(fields.value,0,31);
+  if (action==="folderFavorite") return exactKeys(fields,["id","value"]) && wallpaperId(fields.id) &&
+    /^mount-\d+$/.test(fields.id) && typeof fields.value==="boolean";
   if (action==="folderRotation") return exactKeys(fields,["display","value"]) && wallpaperDisplay(fields.display) &&
     [0,5,15,30,60].includes(fields.value);
   if (["snapshot","refresh","refreshVideos","import","stopAll","cancel","endPreview","endStats"].includes(action)) return exactKeys(fields,[]);

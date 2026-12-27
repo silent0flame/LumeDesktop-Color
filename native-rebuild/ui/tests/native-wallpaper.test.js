@@ -95,11 +95,12 @@ test("folder view keeps read-only media separate and accepts only opaque preview
   assert.deepEqual(state.wallpaper.folderItems,folderItems);
   assert.deepEqual(select("managed"),[local()]);
   const sent=[],bridge=createBridge({postMessage:m=>sent.push(m)});
-  assert.ok(bridge.wallpaper("openEngine",{id:scene.id,value:0}));
+  assert.ok(bridge.wallpaper("openEngine",{id:scene.id,display:"24",value:0}));
+  assert.ok(!bridge.wallpaper("openEngine",{id:scene.id,value:0}));
   assert.ok(bridge.wallpaper("folderRotation",{display:"1",value:15}));
   assert.ok(bridge.wallpaper("folderFavorite",{id:pic.id,value:true}));
   assert.ok(!bridge.wallpaper("addFolder",{path:"D:/"}));
-  assert.ok(!bridge.wallpaper("openEngine",{id:scene.id,value:-1}));
+  assert.ok(!bridge.wallpaper("openEngine",{id:scene.id,display:"24",value:-1}));
   assert.ok(!bridge.wallpaper("folderRotation",{display:"1",value:1}));
   assert.equal(sent.length,3);
 });

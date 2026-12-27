@@ -273,6 +273,12 @@ struct WallpaperSession::Impl {
     std::thread folderWorker;
     net::FolderPreferences folderPrefs;
     std::shared_ptr<net::FolderLibrary> folders;
+    struct EngineTransfer {
+        std::string id;
+        ULONGLONG expires;
+        net::EngineCompletion completion;
+    };
+    std::map<std::uint64_t,EngineTransfer> transfers;
     bool scanning=false,folderWritable=true,folderDirty=true,itemsDirty=true;
     std::map<std::uint64_t,ULONGLONG> rotateAt;
     std::mt19937 shuffle{static_cast<unsigned>(GetTickCount64())};
@@ -791,11 +797,14 @@ struct WallpaperSession::Impl {
                 {"state",!errors[display.id].empty()?"failed":running?(paused?"paused":"playing"):"stopped"},
                 {"autoPaused",automaticPause.count(display.id)!=0},{"fit",!has||pref->cover?"cover":"contain"},
                 {"volume",has?pref->volume:0},{"error",errors[display.id]}});
+            if(folders&&folders->engineLocations.count(display.id))
+                screens.back()["engineMonitor"]=folders->engineLocations.at(display.id);
+            if(transfers.count(display.id))screens.back()["openingEngine"]=transfers.at(display.id).id;
         }
         // A temporarily disconnected or cooling-down display still needs the
         // actor to recover it later, even when no player process exists.
         const bool recoveryPending=!preferences.displays.empty();
-        work=scanning||networkBusy||!downloadQueue.empty()||catalogStatus=="loading"||recoveryPending||
+        work=scanning||!transfers.empty()||networkBusy||!downloadQueue.empty()||catalogStatus=="loading"||recoveryPending||
             (controller&&!controller->ActiveDisplays().empty());
         auto queued=Json::array();
         for(const auto& request:downloadQueue)queued.push_back(request.id);
@@ -952,6 +961,50 @@ struct WallpaperSession::Impl {
         if(SaveFolders(std::move(next)))ScanFolders();
         else Publish();
     }
+    void BeginEngineTransfer(const ui::WallpaperPageCommand& command) {
+        if(options.verification&&(!options.verificationParent||!options.verificationEngineCompletion)){
+            error="WALLPAPER_SYSTEM_EFFECTS_DISABLED";return;
+        }
+        if(!writable||!folderWritable){error="WALLPAPER_SAVE_FAILED";return;}
+        if(transfers.count(command.display)){error="WALLPAPER_BUSY";return;}
+        if(folders->entries.at(command.id).project.empty()){error="WALLPAPER_LIBRARY_NOT_FOUND";return;}
+        const auto current=EnumerateMpvDisplays();
+        if(std::none_of(current.begin(),current.end(),[&](const auto& d){return d.id==command.display;})||
+            (!folders->engineLocations.count(command.display)&&command.number>=current.size())){
+            error="WALLPAPER_DISPLAY_MISSING";return;
+        }
+        net::EngineCompletion completion;
+        if(options.verification) {
+            completion=[this,command]{return options.verificationEngineCompletion(command.display,command.number);};
+        }else error=folders->OpenEngine(command.id,command.display,command.number,completion);
+        if(!error.empty())return;
+        // A queued download must not replace the user's new selection later.
+        SupersedePendingApply({command.display});
+        transfers.emplace(command.display,EngineTransfer{command.id,GetTickCount64()+8000,std::move(completion)});
+    }
+    void FinishEngineTransfers() {
+        for(auto it=transfers.begin();it!=transfers.end();) {
+            const auto display=it->first;
+            const auto connected=std::any_of(displays.begin(),displays.end(),[&](const auto& d){return d.id==display;});
+            const auto reply=connected?it->second.completion():std::optional<bool>{false};
+            if(!reply&&GetTickCount64()<it->second.expires){++it;continue;}
+            const auto id=it->second.id;
+            it=transfers.erase(it);
+            if(!connected)error="WALLPAPER_DISPLAY_MISSING";
+            else if(!reply.value_or(false))error="WALLPAPER_ENGINE_FAILED";
+            else {
+                error.clear();
+                // Keep the previous image and rotation until delivery succeeds.
+                // Normal Stop also removes the saved assignment and sign-in still.
+                if(std::any_of(preferences.displays.begin(),preferences.displays.end(),
+                    [display](const auto& pref){return pref.display==display;})) {
+                    Control({Action::Stop,"",display});
+                }
+                if(error.empty())RememberFolderItem(id);
+            }
+            Publish();
+        }
+    }
     void FolderCommand(const ui::WallpaperPageCommand& command) {
         auto next=folderPrefs;
         if(command.action==Action::FolderRotation) {
@@ -969,12 +1022,7 @@ struct WallpaperSession::Impl {
             else next.favorites.erase(command.id);
             if(next.favorites.size()>4096)error="WALLPAPER_FOLDER_LIMIT";
             else SaveFolders(std::move(next));
-        }else if(options.verification)error="WALLPAPER_SYSTEM_EFFECTS_DISABLED";
-        else if(command.number>=displays.size())error="WALLPAPER_DISPLAY_MISSING";
-        else {
-            error=folders->OpenEngine(command.id,command.number);
-            if(error.empty())RememberFolderItem(command.id);
-        }
+        }else BeginEngineTransfer(command);
         Publish();
     }
     void RotateFolders() {
@@ -982,7 +1030,7 @@ struct WallpaperSession::Impl {
         const auto now=GetTickCount64();
         for(const auto& pref:preferences.displays) {
             const auto timer=folderPrefs.rotations.find(pref.display);
-            if(timer==folderPrefs.rotations.end()||!IsMounted(pref.wallpaperId)||pref.paused||
+            if(transfers.count(pref.display)||timer==folderPrefs.rotations.end()||!IsMounted(pref.wallpaperId)||pref.paused||
                 automaticPause.count(pref.display)||!controller->IsRunning(pref.display))continue;
             auto& due=rotateAt[pref.display];
             if(!due)due=now+60000ULL*timer->second;
@@ -1023,6 +1071,7 @@ struct WallpaperSession::Impl {
             Publish();return;
         }
         if(command.action==Action::StopAll) {
+            transfers.clear();
             pendingApplyTargets.clear();
             for(auto& request:downloadQueue)request.applyTargets.clear();
             auto next=preferences;next.displays.clear();
@@ -1092,6 +1141,7 @@ struct WallpaperSession::Impl {
         if(!failure.empty()){error=failure;Publish();}
     }
     void SupersedePendingApply(const std::vector<std::uint64_t>& targets) {
+        for(const auto target:targets)transfers.erase(target);
         const auto clear=[&](auto& pending) {
             pending.erase(std::remove_if(pending.begin(),pending.end(),[&](auto display) {
                 return std::find(targets.begin(),targets.end(),display)!=targets.end();
@@ -1822,6 +1872,7 @@ struct WallpaperSession::Impl {
         if(!stopping&&writable&&config.status=="loaded")RestoreSystemWallpaper();
         while(!stopping) {
             auto wait=preferences.displays.empty()?INFINITE:WaitingForDesktop()?static_cast<DWORD>(DesktopRetryMs):500;
+            if(!transfers.empty())wait=std::min(wait,100UL);
             if(frameSweepAt) {
                 const auto now=GetTickCount64();
                 wait=std::min(wait,frameSweepAt<=now?0UL:static_cast<DWORD>(frameSweepAt-now));
@@ -1844,6 +1895,7 @@ struct WallpaperSession::Impl {
             if(!stopping) {
                 AdvanceDownloads();
                 Poll();
+                FinishEngineTransfers();
                 RotateFolders();
                 if(frameSweepAt&&GetTickCount64()>=frameSweepAt)SweepFrames();
             }

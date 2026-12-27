@@ -936,6 +936,84 @@ void NativeStaticWithoutPlayer(const fs::path& base,bool official,bool mounted=f
     } catch(...) {DestroyWindow(parent);throw;}
     DestroyWindow(parent);
 }
+void EngineTransfer(const fs::path& base) {
+    const auto root=base/"library",folder=base/"projects";
+    fs::create_directories(root);fs::create_directories(folder/"1234");
+    WriteNativeBitmap(folder/"still.bmp");
+    Write(folder/"1234"/"project.json",R"({"title":"Video","file":"sample.webm","type":"video"})");
+    Write(folder/"1234"/"sample.webm","sample");
+    lume::platform::windows::wallpaper::FolderPreferences settings;
+    settings.discover=false;settings.roots={folder.u8string()};
+    Expect(settings.Save(root.u8string()),"prepare handoff fixtures");
+    const auto displays=lume::platform::windows::EnumerateMpvDisplays();
+    Expect(!displays.empty(),"handoff fixture has display");
+    const auto display=displays.front().id;
+    const auto parent=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,L"STATIC",L"Transfer fixture",
+        WS_POPUP,-30000,-30000,320,180,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    Expect(parent!=nullptr,"create offscreen transfer fixture");
+    auto options=ImportOptions(root);options.verificationParent=parent;
+    std::atomic<int> outcome{0};
+    options.verificationEngineCompletion=[&](std::uint64_t screen,unsigned monitor)->std::optional<bool>{
+        if(screen!=display||monitor!=0)return false;
+        const auto result=outcome.load();
+        if(!result)return std::nullopt;
+        return result>0;
+    };
+    try {
+        Session session(GetModuleHandleW(nullptr),options,[](const auto&){});
+        Expect(session.Restore()&&Wait([&]{return !session.State().empty()&&!session.HasWork();}),"transfer ready");
+        session.HandlePage({Action::ScanFolders});
+        Expect(Wait([&]{return State(session)["folderItems"].size()==2&&!session.HasWork();}),"image and WE project");
+        const auto snapshot=State(session);
+        std::string still,video;
+        for(const auto& item:snapshot.at("folderItems"))
+            (item.value("engine",false)?video:still)=item.at("id").get<std::string>();
+        Expect(!video.empty()&&!still.empty(),"identify local files");
+        session.HandlePage({Action::ApplyAll,still});
+        Expect(Wait([&]{
+            const auto state=State(session);
+            for(const auto& d:displays)if(Screen(state,d.id).value("state","")!="playing")return false;
+            return true;
+        },5000),"apply still before transfer");
+        session.HandlePage({Action::FolderRotation,"",display,0,false,5});
+        Expect(Wait([&]{return State(session)["folders"]["rotations"].size()==1;}),"enable shuffle");
+        const auto open=[&]{
+            session.HandlePage({Action::OpenEngine,video,display});
+            Expect(Wait([&]{return Screen(State(session),display).value("openingEngine","")==video;}),"await delivery");
+            Expect(Screen(State(session),display).value("wallpaperId","")==still,"retain still until delivery");
+        };
+        open();
+        outcome=-1;
+        Expect(Wait([&]{return State(session).value("error","")=="WALLPAPER_ENGINE_FAILED";}),"failed delivery reported");
+        Expect(Screen(State(session),display).value("state","")=="playing"&&
+            State(session)["folders"]["rotations"].size()==1,"failure preserves image and timer");
+        outcome=0;
+        open();
+        session.HandlePage({Action::Apply,still,display});
+        Expect(Wait([&]{return !Screen(State(session),display).contains("openingEngine");}),"new apply cancels release");
+        outcome=1;Pump(200);
+        Expect(Screen(State(session),display).value("state","")=="playing","late success cannot undo newer apply");
+        session.HandlePage({Action::OpenEngine,video,display});
+        Expect(Wait([&]{
+            const auto state=State(session);
+            return Screen(state,display).value("state","")=="stopped"&&state.at("folders").at("recent").at(0)==video;
+        }),"successful transfer releases only the requested display");
+        Expect(State(session)["folders"]["rotations"].empty(),"no shuffle can reclaim the display");
+        for(const auto& d:displays)if(d.id!=display)
+            Expect(Screen(State(session),d.id).value("wallpaperId","")==still,"preserve other display");
+        session.Shutdown();
+        Session reopened(GetModuleHandleW(nullptr),options,[](const auto&){});
+        Expect(reopened.Restore()&&Wait([&]{
+            const auto state=State(reopened);
+            for(const auto& d:displays)if(Screen(state,d.id).value("state","")!=
+                (d.id==display?"stopped":"playing"))return false;
+            return true;
+        },5000),"restart does not restore the released wallpaper or stop other screens");
+        reopened.HandlePage({Action::StopAll});
+        Expect(Wait([&]{return !reopened.HasWork();}),"transfer fixture idle");
+    }catch(...){DestroyWindow(parent);throw;}
+    DestroyWindow(parent);
+}
 void MountedVideo(const fs::path& base,const fs::path& player={},const fs::path& movie={}) {
     const auto root=base/"library",folder=base/"projects"/"1234";
     fs::create_directories(root);fs::create_directories(folder);
@@ -962,7 +1040,7 @@ void MountedVideo(const fs::path& base,const fs::path& player={},const fs::path&
         session.HandlePage({Action::ScanFolders});
         Expect(Wait([&]{return State(session)["folderItems"].size()==1&&!session.HasWork();}),"one project");
         const auto id=State(session)["folderItems"][0]["id"].get<std::string>();
-        session.HandlePage({Action::OpenEngine,id});
+        session.HandlePage({Action::OpenEngine,id,display});
         Expect(Wait([&]{return State(session).value("error","")=="WALLPAPER_SYSTEM_EFFECTS_DISABLED";}),
             "verification blocks external engine launches");
         session.HandlePage({Action::Apply,id,display});
@@ -1312,6 +1390,7 @@ int main(int argc,char** argv) {
     if(argc==2&&std::string_view(argv[1])=="--folders-only") {
         run("native-mounted-folder",[](const auto& root){NativeStaticWithoutPlayer(root,false,true);});
         run("mounted-project-video",[](const auto& root){MountedVideo(root);});
+        run("engine-transfer",EngineTransfer);
         fs::remove_all(base);return failures?1:0;
     }
     if(argc==4&&std::string_view(argv[1])=="--folder-video") {

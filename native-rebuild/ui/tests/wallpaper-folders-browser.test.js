@@ -48,7 +48,7 @@ test("folder tabs, preview, per-display controls and external handoff",{
         kind:i===0?"image":i===1?"web":"scene",url:i===0?url:"",thumbnail:url,engine:i!==0,bytes:12345,modified:i}));
       folderItems[41].kind="video";folderItems[41].url=url.replace(".webp",".mp4");
       const displays=["1","24"].map((id,i)=>({id,name:"Display "+id,width:1920,height:1080,primary:i===0,
-        wallpaperId:"",state:"stopped",autoPaused:false,fit:"cover",volume:0,error:""}));
+        engineMonitor:1-i,wallpaperId:"",state:"stopped",autoPaused:false,fit:"cover",volume:0,error:""}));
       const state={version:1,type:"wallpaper-state",revision:0,status:"idle",error:"",loadStatus:"fresh",playerAvailable:true,
         catalogStatus:"ready",catalogError:"",catalog:[],library:[],displays,pauseFullscreen:false,
         download:{id:"",status:"idle",received:0,total:0,error:""}};
@@ -60,6 +60,10 @@ test("folder tabs, preview, per-display controls and external handoff",{
           if(cmd.action==="folderFavorite")folders.favorites=cmd.value?[cmd.id]:[];
           if(cmd.action==="apply")Object.assign(displays.find(d=>d.id===cmd.display),{state:"playing",wallpaperId:cmd.id});
           if(cmd.action==="folderRotation")folders.rotations=[{display:cmd.display,minutes:cmd.value}];
+          if(cmd.action==="openEngine"&&cmd.id==="mount-41") {
+            displays[1].openingEngine=cmd.id;
+            delete displays[0].engineMonitor;
+          }
           if(["refresh","refreshVideos"].includes(cmd.action))return;
           queueMicrotask(()=>{state.revision++;for(const fn of listeners)fn({data:structuredClone(state)});});
         }}};
@@ -89,9 +93,9 @@ test("folder tabs, preview, per-display controls and external handoff",{
     assert.equal(await page.locator(".folder-tile").count(),1);
     await page.locator(".folder-cover").click();
     assert.equal(await page.locator("dialog [data-folder=apply]").count(),0);
-    await page.selectOption("[data-folder-select=monitor]","1");
+    assert.equal(await page.locator("[data-folder-select=monitor]").count(),0);
     await page.locator("[data-folder=openEngine]").click();
-    assert.deepEqual(await last(),{version:1,scope:"wallpaper",action:"openEngine",id:"mount-42",value:1});
+    assert.deepEqual(await last(),{version:1,scope:"wallpaper",action:"openEngine",id:"mount-42",display:"1",value:1});
     await page.keyboard.press("Escape");
     await click("disk");
     await page.locator(".folder-cover").click();
@@ -108,11 +112,27 @@ test("folder tabs, preview, per-display controls and external handoff",{
     const [first,next]=await page.locator(".folder-tile").evaluateAll(tiles=>[tiles[0],tiles[3]].map(tile=>tile.getBoundingClientRect()));
     assert.ok(first.height>=136&&next.top>=first.bottom,"rows never overlap at compact width");
     assert.ok(await page.locator(".wallpaper-grid").evaluate(grid=>grid.clientHeight>150&&grid.scrollWidth<=grid.clientWidth+1));
-    await page.locator(".folder-cover").first().click();
-    const release=page.locator("[data-folder-release] button");
-    assert.equal(await release.count(),1);
-    await release.click();
-    assert.deepEqual(await last(),{version:1,scope:"wallpaper",action:"stop",display:"24"});
+    await page.locator('.folder-cover[data-key="mount-41"]').click();
+    const display=page.locator("[data-folder-select=display]");
+    const open=page.locator("[data-folder=openEngine]");
+    assert.equal(await display.count(),1);
+    assert.equal(await display.inputValue(),"24");
+    assert.equal(await page.locator("[data-folder-select=monitor]").count(),0);
+    assert.equal(await page.locator("[data-folder-release]").getAttribute("data-key"),"24");
+    await screenshot("folders-before-handoff");
+    await open.click();
+    assert.deepEqual(await last(),{version:1,scope:"wallpaper",action:"openEngine",id:"mount-41",display:"24",value:0});
+    assert.equal(await page.evaluate(()=>window.sent.some(cmd=>cmd.action==="stop")),false);
+    await page.waitForSelector("[data-folder=openEngine]:disabled");
+    assert.equal(await page.locator("[data-folder-release]").count(),0);
+    if(movie)assert.ok(await page.locator(".folder-preview video").evaluate(v=>v.paused));
+    await screenshot("folders-handoff");
+    await display.selectOption("1");
+    assert.ok(await open.isDisabled(),"do not guess when the managed mapping is missing");
+    await page.selectOption("[data-folder-select=monitor]","1");
+    assert.ok(await open.isEnabled());
+    await display.selectOption("24");
+    assert.ok(await open.isDisabled(),"pending transfer is scoped to its display");
     await page.locator("[data-folder=close]").click();
     await page.locator("[data-folder=manage]").click();
     await page.locator("dialog [data-folder=addFolder]").click();
