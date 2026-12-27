@@ -194,6 +194,36 @@ struct DesktopParent {
     bool raised = false;
 };
 
+// On classic WorkerW desktops a layered DirectX surface can cover an ordinary
+// GDI child even when the GDI child is already first in the sibling order.
+// Look only at direct wallpaper siblings intersecting this monitor. Never
+// change the other renderer's visibility, style, playback or configuration.
+struct WallpaperPeer {
+    bool engine = false;
+    HWND blocker = nullptr;
+};
+
+WallpaperPeer FindWallpaperPeer(HWND parent, HWND host, const RECT& screen) {
+    bool above = true;
+    HWND blocker = nullptr;
+    for (auto child = GetTopWindow(parent); child; child = GetWindow(child, GW_HWNDNEXT)) {
+        if (child == host) { above = false; continue; }
+        std::array<wchar_t, 96> name{};
+        if (!GetClassNameW(child, name.data(), static_cast<int>(name.size()))) continue;
+        constexpr wchar_t prefix[] = L"WPEDesktop";
+        const bool engine = _wcsnicmp(name.data(), prefix, std::size(prefix) - 1) == 0;
+        if ((!engine && wcscmp(name.data(), kHostClass) != 0) ||
+            !(GetWindowLongPtrW(child, GWL_STYLE) & WS_VISIBLE)) continue;
+        RECT bounds{}, overlap{};
+        if (!GetWindowRect(child, &bounds) || !IntersectRect(&overlap, &bounds, &screen)) continue;
+        // The outgoing Lume host can still clip its replacement until the
+        // first frame is confirmed. Keep that host intact for rollback.
+        if (above && !blocker) blocker = child;
+        if (engine) return {true, blocker};
+    }
+    return {};
+}
+
 DesktopParent FindDesktopParent(bool refresh = false) {
     DesktopParent result;
     const auto progman = FindWindowW(L"Progman", nullptr);
@@ -560,31 +590,54 @@ struct MpvProcessController::Impl {
             OffsetRect(&target, -parentBounds.left, -parentBounds.top);
         }
         if (target.right <= target.left || target.bottom <= target.top) return Fail("MPV_HOST_BOUNDS_FAILED");
+        RECT screen = target;
+        MapWindowPoints(desktop.parent, nullptr, reinterpret_cast<POINT*>(&screen), 2);
+        const auto peer = desktop.raised ? WallpaperPeer{} :
+            FindWallpaperPeer(desktop.parent, player.host, screen);
+        const bool layered = desktop.raised || peer.engine;
         const bool reparent=GetParent(player.host)!=desktop.parent;
         if (reparent) {
             auto style = GetWindowLongPtrW(player.host, GWL_STYLE);
             style = (style | WS_CHILD) & ~static_cast<LONG_PTR>(WS_POPUP);
             SetWindowLongPtrW(player.host, GWL_STYLE, style);
-            auto extended = GetWindowLongPtrW(player.host, GWL_EXSTYLE);
-            if (desktop.raised) extended |= WS_EX_LAYERED;
-            else extended &= ~static_cast<LONG_PTR>(WS_EX_LAYERED);
-            SetWindowLongPtrW(player.host, GWL_EXSTYLE, extended);
-            if (desktop.raised && !SetLayeredWindowAttributes(player.host, 0, 255, LWA_ALPHA))
-                return Fail("MPV_DESKTOP_ATTACH_FAILED");
             SetLastError(ERROR_SUCCESS);
             if (!SetParent(player.host, desktop.parent) && GetLastError() != ERROR_SUCCESS)
                 return Fail("MPV_DESKTOP_ATTACH_FAILED");
+        }
+        // Re-evaluate on the existing playback health check too. Wallpaper
+        // Engine may start, exit or rebuild its surface after we attached.
+        const auto extended = GetWindowLongPtrW(player.host, GWL_EXSTYLE);
+        const bool layerChanged = layered != ((extended & WS_EX_LAYERED) != 0);
+        if (layerChanged) {
+            const auto next = layered ? extended | WS_EX_LAYERED : extended & ~static_cast<LONG_PTR>(WS_EX_LAYERED);
+            SetLastError(ERROR_SUCCESS);
+            if (!SetWindowLongPtrW(player.host, GWL_EXSTYLE, next) && GetLastError() != ERROR_SUCCESS)
+                return Fail("MPV_DESKTOP_ATTACH_FAILED");
+        }
+        if (layered && (layerChanged || reparent) && !SetLayeredWindowAttributes(player.host, 0, 255, LWA_ALPHA)) {
+            SetWindowLongPtrW(player.host, GWL_EXSTYLE, extended & ~static_cast<LONG_PTR>(WS_EX_LAYERED));
+            return Fail("MPV_DESKTOP_ATTACH_FAILED");
         }
         RECT before{};
         const bool haveBounds=GetWindowRect(player.host,&before)!=FALSE;
         if(haveBounds)MapWindowPoints(nullptr,desktop.parent,reinterpret_cast<POINT*>(&before),2);
         const bool moved=!haveBounds||!EqualRect(&before,&target);
         const bool ownVisible=(GetWindowLongPtrW(player.host,GWL_STYLE)&WS_VISIBLE)!=0;
-        if ((reparent||moved||ownVisible!=show) && !SetWindowPos(player.host, nullptr, target.left, target.top,
+        if ((reparent||layerChanged||moved||ownVisible!=show) && !SetWindowPos(player.host, nullptr, target.left, target.top,
                           target.right - target.left, target.bottom - target.top,
-                          SWP_NOZORDER | SWP_NOACTIVATE | (reparent?SWP_FRAMECHANGED:0) |
+                          SWP_NOZORDER | SWP_NOACTIVATE | ((reparent||layerChanged)?SWP_FRAMECHANGED:0) |
                           (show ? SWP_SHOWWINDOW : SWP_HIDEWINDOW)))
             return Fail("MPV_DESKTOP_ATTACH_FAILED");
+        if (show && peer.blocker && GetParent(peer.blocker) == desktop.parent) {
+            // Move just above the competing surface, below unrelated desktop
+            // tools. Never raise the WorkerW itself or use a topmost window.
+            const auto previous = GetWindow(peer.blocker, GW_HWNDPREV);
+            if (previous != player.host && !SetWindowPos(player.host, previous, 0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER))
+                return Fail("MPV_DESKTOP_ATTACH_FAILED");
+        }
+        if (layerChanged && show)
+            RedrawWindow(player.host, nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
         if (desktop.raised && desktop.shellView) {
             // Every display shares the same Explorer shell view. Keep Lume's
             // hosts in one stable sibling chain below it instead of making

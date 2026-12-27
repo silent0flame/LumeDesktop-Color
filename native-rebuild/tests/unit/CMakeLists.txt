@@ -1121,10 +1121,16 @@ lume_enable_native_warnings(lume-wallpaper-service-test)
 add_test(NAME lume-wallpaper-service-test COMMAND lume-wallpaper-service-test)
 
 add_executable(lume-mpv-process-controller-test mpv_process_controller_test.cpp)
+if(WIN32 AND MSVC)
+  foreach(target IN ITEMS lume-mpv-process-controller-test lume-wallpaper-session-test)
+    target_sources(${target} PRIVATE "${CMAKE_SOURCE_DIR}/platform/windows/wallpaper/desktop_layers.manifest")
+  endforeach()
+endif()
 target_compile_features(lume-mpv-process-controller-test PRIVATE cxx_std_17)
 target_link_libraries(lume-mpv-process-controller-test PRIVATE lume-core lume-platform-windows)
 lume_enable_native_warnings(lume-mpv-process-controller-test)
 add_test(NAME lume-mpv-process-controller-test COMMAND lume-mpv-process-controller-test)
+add_test(NAME lume-wallpaper-layer-order-test COMMAND lume-mpv-process-controller-test --layer-order-only)
 
 add_executable(lume-home-screen-model-test
   home_screen_model_test.cpp

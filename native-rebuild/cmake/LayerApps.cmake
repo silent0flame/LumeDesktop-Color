@@ -5,6 +5,9 @@
 add_executable(LumeLauncher WIN32 apps/launcher/main.cpp platform/windows/lume_app.rc)
 
 add_executable(LumeShell WIN32 apps/shell/main.cpp platform/windows/lume_app.rc)
+if(WIN32 AND MSVC)
+  target_sources(LumeShell PRIVATE platform/windows/wallpaper/desktop_layers.manifest)
+endif()
 
 # Metadata alone does not register identity. A trusted signed identity package
 # can be supplied to the installer for normal per-user registration.

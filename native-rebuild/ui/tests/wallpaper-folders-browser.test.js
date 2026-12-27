@@ -108,6 +108,12 @@ test("folder tabs, preview, per-display controls and external handoff",{
     const [first,next]=await page.locator(".folder-tile").evaluateAll(tiles=>[tiles[0],tiles[3]].map(tile=>tile.getBoundingClientRect()));
     assert.ok(first.height>=136&&next.top>=first.bottom,"rows never overlap at compact width");
     assert.ok(await page.locator(".wallpaper-grid").evaluate(grid=>grid.clientHeight>150&&grid.scrollWidth<=grid.clientWidth+1));
+    await page.locator(".folder-cover").first().click();
+    const release=page.locator("[data-folder-release] button");
+    assert.equal(await release.count(),1);
+    await release.click();
+    assert.deepEqual(await last(),{version:1,scope:"wallpaper",action:"stop",display:"24"});
+    await page.locator("[data-folder=close]").click();
     await page.locator("[data-folder=manage]").click();
     await page.locator("dialog [data-folder=addFolder]").click();
     assert.equal((await last()).action,"addFolder");

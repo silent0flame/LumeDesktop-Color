@@ -1086,6 +1086,82 @@ bool ContainPixels(HWND parent) {
         HostPixel(parent, 160, 2) == 0 && HostPixel(parent, 160, 177) == 0;
 }
 
+void TestWallpaperLayerOrder() {
+    TemporaryMedia files;
+    VerificationWindow window;
+    Controller controller(ThisExecutable(), window.handle);
+    const auto display = Display();
+    const auto image = WriteSplitBmp(files.root / L"layer.bmp");
+    WNDCLASSW wc{};
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.lpszClassName = L"WPEDesktopDX11Window";
+    Expect(RegisterClassW(&wc) != 0, "fixture registers a local desktop peer");
+    const auto makePeer = [&](int left) {
+        const auto peer = CreateWindowExW(WS_EX_LAYERED | WS_EX_NOACTIVATE, wc.lpszClassName, L"",
+            WS_CHILD | WS_VISIBLE, left, 0, 320, 180, window.handle, nullptr, wc.hInstance, nullptr);
+        Expect(peer && SetLayeredWindowAttributes(peer, 0, 255, LWA_ALPHA), "layered sibling created");
+        return peer;
+    };
+    const auto host = [&] { return FindWindowExW(window.handle, nullptr, L"Lume.Native.WallpaperHost", nullptr); };
+    const auto opaque = [&] {
+        BYTE alpha = 0;
+        DWORD flags = 0;
+        return host() && GetLayeredWindowAttributes(host(), nullptr, &alpha, &flags) &&
+            (flags & LWA_ALPHA) && alpha == 255;
+    };
+    const auto place = [](HWND child, HWND after, int left) {
+        Expect(SetWindowPos(child, after, left, 0, 320, 180, SWP_NOACTIVATE) != FALSE, "arrange desktop fixture");
+    };
+    const auto peer = makePeer(330);
+    Expect(controller.Start(display, image.u8string()), "start with a peer on a different screen");
+    const auto firstHost = host();
+    Expect(firstHost && !(GetWindowLongPtrW(firstHost, GWL_EXSTYLE) & WS_EX_LAYERED),
+        "unaffected screen keeps ordinary rendering");
+    place(peer, HWND_BOTTOM, 0);
+    Expect(controller.EnsurePlayback(display, false) && host() == firstHost && opaque() && CoverPixels(window.handle),
+        "a peer below an existing GDI host still requires opaque layered composition");
+    const auto outgoing = CreateWindowExW(WS_EX_NOACTIVATE, L"Lume.Native.WallpaperHost", L"",
+        WS_CHILD | WS_VISIBLE, 0, 0, 320, 180, window.handle, nullptr, wc.hInstance, nullptr);
+    place(outgoing, HWND_TOP, 0);
+    Expect(outgoing && controller.EnsureAttached(display) && GetTopWindow(window.handle) == firstHost &&
+        GetWindow(firstHost, GW_HWNDNEXT) == outgoing && GetWindow(outgoing, GW_HWNDNEXT) == peer,
+        "an outgoing Lume surface cannot clip the new image while both are above Wallpaper Engine");
+    DestroyWindow(outgoing);
+    const auto tool = CreateWindowExW(0, L"STATIC", L"Desktop tool", WS_CHILD | WS_VISIBLE,
+        0, 0, 10, 10, window.handle, nullptr, wc.hInstance, nullptr);
+    place(tool, HWND_TOP, 0);
+    place(peer, tool, 0);
+    Expect(controller.EnsureAttached(display) && GetWindow(firstHost, GW_HWNDPREV) == tool &&
+        GetWindow(firstHost, GW_HWNDNEXT) == peer && opaque(), "raise only Lume above the competing wallpaper");
+    Expect(controller.EnsurePlayback(display, true) && GetWindow(firstHost, GW_HWNDPREV) == tool &&
+        GetWindow(firstHost, GW_HWNDNEXT) == peer && (GetWindowLongPtrW(peer, GWL_STYLE) & WS_VISIBLE),
+        "paused checks preserve order and leave the peer visible");
+    DestroyWindow(tool);
+    DestroyWindow(peer);
+    Expect(controller.EnsureAttached(display) && host() == firstHost &&
+        !(GetWindowLongPtrW(firstHost, GWL_EXSTYLE) & WS_EX_LAYERED) && CoverPixels(window.handle),
+        "recover ordinary rendering in place when the peer exits");
+    const auto replacement = makePeer(0);
+    Expect(controller.Start(display, files.media.u8string()) && opaque() &&
+        GetWindow(host(), GW_HWNDNEXT) == replacement, "video starts above an existing layered wallpaper");
+    const auto video = host();
+    place(replacement, HWND_TOP, 0);
+    Expect(controller.EnsureAttached(display) && host() == video && GetWindow(video, GW_HWNDNEXT) == replacement,
+        "video playback repairs stacking without relaunching the player");
+    ShowWindow(replacement, SW_HIDE);
+    Expect(controller.EnsureAttached(display) && !(GetWindowLongPtrW(video, GWL_EXSTYLE) & WS_EX_LAYERED),
+        "hidden peers do not force layered rendering");
+    ShowWindow(replacement, SW_SHOWNA);
+    Expect(controller.EnsureAttached(display) && host() == video && opaque(),
+        "a late peer activates composition without restarting the video");
+    controller.Stop(display);
+    Expect(!host() && GetTopWindow(window.handle) == replacement && (GetWindowLongPtrW(replacement, GWL_STYLE) & WS_VISIBLE),
+        "stopping Lume uncovers the original wallpaper");
+    DestroyWindow(replacement);
+    UnregisterClassW(wc.lpszClassName, wc.hInstance);
+}
+
 void TestNativeStaticWithoutPlayer() {
     TemporaryMedia files;
     VerificationWindow window;
@@ -1203,6 +1279,11 @@ int main(int argc, char** argv) {
     if (std::any_of(arguments.begin(), arguments.end(), [](const auto& argument) {
         return argument.find("--input-ipc-server=") == 0;
     })) return RunControlledPlayer(arguments);
+    if(arguments==std::vector<std::string>{"--layer-order-only"}){
+        TestWallpaperLayerOrder();
+        std::cout<<"wallpaper layer order: "<<failures<<" failure(s)\n";
+        return failures?1:0;
+    }
     if(arguments==std::vector<std::string>{"--startup-visibility-only"}){
         TestStartupPresentationGate();
         std::cout<<"startup presentation gate: "<<failures<<" failure(s)\n";
@@ -1223,6 +1304,7 @@ int main(int argc, char** argv) {
     TestMediaSwitchRemovalAndCancellation();
     TestDelayedRestoreAfterFilterTimeout();
     TestCancellation();
+    TestWallpaperLayerOrder();
     TestNativeStaticWithoutPlayer();
     TestNativeStaticCallbackSource();
     TestNativeAndPlayerSwitches();

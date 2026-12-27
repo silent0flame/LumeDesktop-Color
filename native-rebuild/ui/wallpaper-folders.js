@@ -109,11 +109,16 @@ function detailControls(state,item) {
     ${mine?button("stop",t("停止","Stop"),display.id):""}</div>
     ${mine?`<label>${t("随机轮换收藏的图片和视频","Shuffle favorite pictures and videos")}
       <select data-folder-select="rotation">${[0,5,15,30,60].map(n=>option(n,n?t(`每 ${n} 分钟`,`Every ${n} min`):t("关闭","Off"),minutes)).join("")}</select></label>`:""}`:"";
+  const release=displays.map((screen,i)=>screen.wallpaperId?
+    button("stop",t(`停止屏幕 ${i+1} 的 Lume 壁纸`,`Stop Lume on screen ${i+1}`),screen.id,
+      `title="${h(screen.name)} · ${screen.width}×${screen.height}"`):"").join("");
   const engine=item.engine?`<div class="folder-row">
     <select data-folder-select="monitor" aria-label="Wallpaper Engine">${displays.map((_,i)=>option(i,t(`WE 屏幕 ${i+1}`,`WE screen ${i+1}`),monitor)).join("")}</select>
     ${button("openEngine",t("用 Wallpaper Engine 打开","Open in Wallpaper Engine"),item.id,!displays.length?"disabled":"")}
-    </div><p>${folders.engineRunning?t("屏幕编号以 Wallpaper Engine 为准。两个程序同时播放可能互相遮挡。","Use Wallpaper Engine screen order. Players can overlap."):
-      t("请先启动 Wallpaper Engine，再打开项目。","Start Wallpaper Engine before opening a project.")}</p>`:"";
+    </div><p>${folders.engineRunning?t("WE 屏幕编号以 Wallpaper Engine 为准。","WE screen numbers follow Wallpaper Engine."):
+      t("请先启动 Wallpaper Engine，再打开项目。","Start Wallpaper Engine before opening a project.")}</p>
+    ${release?`<p>${t("Lume 壁纸优先显示。要看 Wallpaper Engine，请停止对应屏幕的 Lume 壁纸。","Lume appears in front. Stop Lume on the corresponding display to see Wallpaper Engine.")}</p>
+      <div class="folder-row" data-folder-release>${release}</div>`:""}`:"";
   return `<div class="folder-title"><h2>${h(item.title)}</h2>${star(item.id,folders.favorites.includes(item.id))}</div>
     <small>${kindName(item.kind)} · ${wallpaperBytes(item.bytes)} · ${h(folders.roots.find(r=>r.id===item.rootId)?.name||"")}</small>
     ${player}${engine}
