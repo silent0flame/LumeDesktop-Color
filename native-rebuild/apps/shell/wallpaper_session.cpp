@@ -164,18 +164,28 @@ std::string ChooseMedia(HWND owner,bool folder=false) {
 }
 }
 namespace {
+bool FullscreenBounds(const RECT& window,const RECT& display) {
+    return window.left<=display.left+2&&window.top<=display.top+2&&
+        window.right>=display.right-2&&window.bottom>=display.bottom-2;
+}
 struct DisplayWindowSnapshot {
-    DWORD shellPid=0;
     std::vector<detail::WallpaperCoverageWindow> windows;
     bool desktopForeground=false;
 };
-DisplayWindowSnapshot ReadDisplayWindowSnapshot(const RECT& display) {
-    DisplayWindowSnapshot result;
+std::vector<DisplayWindowSnapshot> ReadDisplayWindowSnapshots(
+    const std::vector<RECT>& displays,decltype(&EnumWindows) enumerate) {
+    std::vector<DisplayWindowSnapshot> result(displays.size());
+    if(displays.empty())return result;
     const auto shell=GetShellWindow();
-    if(shell)GetWindowThreadProcessId(shell,&result.shellPid);
-    struct Context {DWORD shellPid;RECT display;std::vector<detail::WallpaperCoverageWindow>* windows;};
-    Context context{result.shellPid,display,&result.windows};
-    EnumWindows([](HWND window,LPARAM data)->BOOL {
+    DWORD shellPid=0;
+    if(shell)GetWindowThreadProcessId(shell,&shellPid);
+    struct Context {
+        DWORD shellPid;
+        const std::vector<RECT>& displays;
+        std::vector<DisplayWindowSnapshot>& snapshots;
+    };
+    Context context{shellPid,displays,result};
+    enumerate([](HWND window,LPARAM data)->BOOL {
         auto& context=*reinterpret_cast<Context*>(data);
         if(!IsWindowVisible(window)||IsIconic(window))return TRUE;
         DWORD pid=0;GetWindowThreadProcessId(window,&pid);
@@ -191,11 +201,13 @@ DisplayWindowSnapshot ReadDisplayWindowSnapshot(const RECT& display) {
         // Query process identity only for windows that can cover this display.
         // Taskbar thumbnails, Start and search are transparent shell surfaces,
         // so they must not pause/recreate a video playing behind them.
-        const auto& screen=context.display;
-        const bool covers=bounds.left<=screen.left+2&&bounds.top<=screen.top+2&&
-            bounds.right>=screen.right-2&&bounds.bottom>=screen.bottom-2;
-        const bool overlay=!desktop&&covers&&platform::windows::shell_surface::ShellSurface(window);
-        context.windows->push_back({bounds,desktop,overlay,IsZoomed(window)!=FALSE});
+        const bool maximized=IsZoomed(window)!=FALSE;
+        std::optional<bool> shellSurface;
+        for(std::size_t i=0;i<context.displays.size();++i){
+            const bool covers=!desktop&&FullscreenBounds(bounds,context.displays[i]);
+            if(covers&&!shellSurface.has_value())shellSurface=platform::windows::shell_surface::ShellSurface(window);
+            context.snapshots[i].windows.push_back({bounds,desktop,covers&&*shellSurface,maximized});
+        }
         return TRUE;
     },reinterpret_cast<LPARAM>(&context));
     // The Explorer desktop in front means the user has explicitly returned to
@@ -205,15 +217,10 @@ DisplayWindowSnapshot ReadDisplayWindowSnapshot(const RECT& display) {
         DWORD pid=0;GetWindowThreadProcessId(foreground,&pid);
         wchar_t name[128]{};GetClassNameW(foreground,name,128);
         RECT bounds{};
-        result.desktopForeground=pid==result.shellPid&&(wcscmp(name,L"Progman")==0||wcscmp(name,L"WorkerW")==0)&&
-            GetWindowRect(foreground,&bounds)&&bounds.left<=display.left+2&&bounds.top<=display.top+2&&
-            bounds.right>=display.right-2&&bounds.bottom>=display.bottom-2;
+        if(pid==shellPid&&(wcscmp(name,L"Progman")==0||wcscmp(name,L"WorkerW")==0)&&GetWindowRect(foreground,&bounds))
+            for(std::size_t i=0;i<displays.size();++i)result[i].desktopForeground=FullscreenBounds(bounds,displays[i]);
     }
     return result;
-}
-bool FullscreenBounds(const RECT& window,const RECT& display) {
-    return window.left<=display.left+2&&window.top<=display.top+2&&
-        window.right>=display.right-2&&window.bottom>=display.bottom-2;
 }
 bool IntersectsDisplay(const RECT& window,const RECT& display) {
     RECT intersection{};
@@ -221,16 +228,14 @@ bool IntersectsDisplay(const RECT& window,const RECT& display) {
 }
 }
 bool detail::WallpaperDisplayCoveredNative(const RECT& display) {
-    const auto snapshot=ReadDisplayWindowSnapshot(display);
+    const auto snapshots=ReadDisplayWindowSnapshots({display},&EnumWindows);
+    const auto& snapshot=snapshots.front();
     return WallpaperDisplayCovered(display,snapshot.windows,snapshot.desktopForeground);
 }
 bool detail::WallpaperDisplayGridCoveredNative(const RECT& display) {
-    const auto snapshot=ReadDisplayWindowSnapshot(display);
-    return WallpaperDisplayGridCovered(display,snapshot.windows,snapshot.desktopForeground);
+    return WallpaperCoverageNative({display},true).front();
 }
 bool detail::WallpaperFullscreenWindowNative(const RECT& display,bool foregroundOnly) {
-    const auto snapshot=ReadDisplayWindowSnapshot(display);
-    if(snapshot.desktopForeground)return false;
     if(foregroundOnly) {
         const HWND active=GetForegroundWindow();
         HWND window=active?GetAncestor(active,GA_ROOTOWNER):nullptr;
@@ -240,11 +245,23 @@ bool detail::WallpaperFullscreenWindowNative(const RECT& display,bool foreground
         return GetWindowRect(window,&bounds)&&IntersectsDisplay(bounds,display)&&
             (IsZoomed(window)||FullscreenBounds(bounds,display));
     }
-    for(const auto& window:snapshot.windows) {
-        if(window.desktop||window.shellOverlay||!IntersectsDisplay(window.bounds,display))continue;
-        if(window.maximized||FullscreenBounds(window.bounds,display))return true;
+    return WallpaperCoverageNative({display},false).front();
+}
+std::vector<bool> detail::WallpaperCoverageNative(const std::vector<RECT>& displays,bool grid,
+                                                 decltype(&EnumWindows) enumerate) {
+    const auto snapshots=ReadDisplayWindowSnapshots(displays,enumerate);
+    std::vector<bool> covered(displays.size());
+    for(std::size_t i=0;i<displays.size();++i) {
+        const auto& snapshot=snapshots[i];
+        if(snapshot.desktopForeground)continue;
+        const auto& display=displays[i];
+        if(grid)covered[i]=WallpaperDisplayGridCovered(display,snapshot.windows);
+        else for(const auto& window:snapshot.windows) {
+            if(window.desktop||window.shellOverlay||!IntersectsDisplay(window.bounds,display))continue;
+            if(window.maximized||FullscreenBounds(window.bounds,display)){covered[i]=true;break;}
+        }
     }
-    return false;
+    return covered;
 }
 bool detail::WallpaperExternalApplicationForegroundNative(HWND active) {
     HWND window=active?GetAncestor(active,GA_ROOTOWNER):nullptr;
@@ -384,15 +401,19 @@ struct WallpaperSession::Impl {
             return std::max<ULONGLONG>(1,normal*std::max(100u,options.verificationRecoveryMilliseconds)/RecoveryCooldownMs);
         return normal;
     }
-    bool GridCovered(const MpvDisplay& display)const{
+    using Coverage=std::map<std::uint64_t,bool>;
+    bool FullscreenApplication(const MpvDisplay& display,Coverage& coverage)const{
         if(options.verification)return options.verificationParent&&options.verificationFullscreen?
             options.verificationFullscreen(display.id):false;
-        return detail::WallpaperDisplayGridCoveredNative(display.bounds);
-    }
-    bool FullscreenApplication(const MpvDisplay& display,bool foregroundOnly)const{
-        if(options.verification)return options.verificationParent&&options.verificationFullscreen?
-            options.verificationFullscreen(display.id):false;
-        return detail::WallpaperFullscreenWindowNative(display.bounds,foregroundOnly);
+        if(performanceSettings.algorithm=="foreground")
+            return detail::WallpaperFullscreenWindowNative(display.bounds,true);
+        if(coverage.empty()){
+            std::vector<RECT> bounds;
+            for(const auto& candidate:displays)bounds.push_back(candidate.bounds);
+            const auto covered=detail::WallpaperCoverageNative(bounds,performanceSettings.algorithm=="grid");
+            for(std::size_t i=0;i<displays.size();++i)coverage.emplace(displays[i].id,covered[i]);
+        }
+        return coverage.at(display.id);
     }
     bool OnBatteryPower()const{
         if(options.verification)return false;
@@ -407,24 +428,19 @@ struct WallpaperSession::Impl {
     bool RemoteDesktopActive()const{
         return !options.verification&&GetSystemMetrics(SM_REMOTESESSION)!=0;
     }
-    bool PolicyPauseForDisplay(const MpvDisplay& display){
-        bool fullscreen=false;
-        if(performanceSettings.fullscreenBehavior=="pause") {
-            if(performanceSettings.algorithm=="foreground")fullscreen=FullscreenApplication(display,true);
-            else if(performanceSettings.algorithm=="all")fullscreen=FullscreenApplication(display,false);
-            else if(performanceSettings.algorithm=="grid")fullscreen=GridCovered(display);
-        }
+    bool PolicyPauseForDisplay(const MpvDisplay& display,Coverage& coverage){
+        const bool fullscreen=performanceSettings.fullscreenBehavior=="pause"&&FullscreenApplication(display,coverage);
         const bool focus=performanceSettings.focusBehavior=="pause"&&ForegroundApplicationActive(&display);
         return fullscreen||focus;
     }
-    bool ShouldPause(const MpvDisplay& display){
+    bool ShouldPause(const MpvDisplay& display,Coverage& coverage){
         if(lockSuppressed.count(display.id)||Inactive()||
             (performanceSettings.batteryBehavior=="pause"&&OnBatteryPower())||
             (performanceSettings.powerSaverBehavior=="pause"&&PowerSaverActive())||
             (performanceSettings.remoteDesktopBehavior=="pause"&&RemoteDesktopActive()))return true;
-        if(performanceSettings.displayPausePolicy!="all")return PolicyPauseForDisplay(display);
+        if(performanceSettings.displayPausePolicy!="all")return PolicyPauseForDisplay(display,coverage);
         for(const auto& candidate:displays)
-            if(PolicyPauseForDisplay(candidate))return true;
+            if(PolicyPauseForDisplay(candidate,coverage))return true;
         return false;
     }
     void ResetRecovery(std::uint64_t id,ULONGLONG now){
@@ -865,7 +881,8 @@ struct WallpaperSession::Impl {
             }
         }
         const auto monitor=std::find_if(displays.begin(),displays.end(),[&](const auto& d){return d.id==pref.display;});
-        const bool autoPause=monitor!=displays.end()&&ShouldPause(*monitor);
+        Coverage coverage;
+        const bool autoPause=monitor!=displays.end()&&ShouldPause(*monitor,coverage);
         const auto previousPlayer=controller->PlayerIdentity(pref.display);
         const auto refreshGeneration=gpuRefreshGeneration.load();
         if(!controller->Start(pref.display,resolved.path)) {
@@ -1500,11 +1517,12 @@ struct WallpaperSession::Impl {
                 controller->Stop(id);automaticPause.erase(id);changed=true;
             }
         }
+        // Refresh on every poll, including wakeups for lock and display changes.
+        Coverage coverage;
         for(const auto& pref:preferences.displays) {
             const auto display=std::find_if(displays.begin(),displays.end(),[&](const auto& d){return d.id==pref.display;});
             if(display==displays.end())continue;
-            const auto entry=FindPlayable(pref.wallpaperId);
-            const bool shouldPause=ShouldPause(*display);
+            const bool shouldPause=ShouldPause(*display,coverage);
             auto& pausedSince=systemPausedSince[pref.display];
             if(shouldPause){if(!pausedSince)pausedSince=now;}else pausedSince=0;
             // A normal fullscreen/desktop transition only changes pause. Keep
@@ -1512,7 +1530,9 @@ struct WallpaperSession::Impl {
             // exposes the static wallpaper on every return or taskbar switch.
             // Power/display notifications still request fresh GPU resources,
             // and EnsurePlayback below recovers a stalled or failed player.
-            if(pendingGpuRefresh.count(pref.display)&&!shouldPause&&entry&&
+            const auto entry=pendingGpuRefresh.count(pref.display)&&!shouldPause?
+                FindPlayable(pref.wallpaperId):std::nullopt;
+            if(entry&&
                 entry->item.kind==lume::wallpaper::MediaKind::Video&&controller->IsRunning(pref.display)){
                 const auto previous=lastPlayerRebuildAt.find(pref.display);
                 const auto builtGeneration=lastPlayerGpuGeneration.find(pref.display);
@@ -1544,7 +1564,7 @@ struct WallpaperSession::Impl {
                 }
                 continue;
             }
-            if(!controller->EnsurePlayback(pref.display,pref.paused||shouldPause)) {
+            if(!controller->EnsurePlayback(pref.display,pref.paused||shouldPause,&*display)) {
                 errors[pref.display]=controller->LastError();changed=true;
                 healthySince.erase(pref.display);
                 if(GetTickCount64()>=retryAfter[pref.display]) {

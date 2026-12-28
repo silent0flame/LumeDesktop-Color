@@ -28,12 +28,27 @@ using Json=nlohmann::json;
 using Session=lume::shell::WallpaperSession;
 using Action=lume::ui::WallpaperAction;
 void Expect(bool b,const char* why){if(!b)throw std::runtime_error(why);}
+unsigned windowScans=0;
+BOOL WINAPI EnumerateEmptyDesktop(WNDENUMPROC,LPARAM) {
+    ++windowScans;
+    return TRUE;
+}
 void DesktopCoverage(const fs::path&) {
     using lume::shell::detail::WallpaperCoverageWindow;
     using lume::shell::detail::WallpaperDisplayCovered;
     using lume::shell::detail::WallpaperForegroundWindowIntersectsDisplay;
     using lume::shell::detail::WallpaperForegroundApplicationEligible;
     const RECT first{0,0,1920,1080},second{1920,0,3840,1080},desktop{0,0,3840,1080};
+    using lume::shell::detail::WallpaperCoverageNative;
+    windowScans=0;
+    Expect(WallpaperCoverageNative({},true,EnumerateEmptyDesktop).empty()&&windowScans==0,
+        "no monitors need no window enumeration");
+    for(const bool grid:{true,false}){
+        const auto before=windowScans;
+        const auto covered=WallpaperCoverageNative({first,second},grid,EnumerateEmptyDesktop);
+        Expect(windowScans==before+1&&covered.size()==2&&!covered[0]&&!covered[1],
+            "each new poll scans windows once across both screens for grid and all-window policies");
+    }
     Expect(WallpaperForegroundWindowIntersectsDisplay(RECT{100,100,900,700},first)&&
         !WallpaperForegroundWindowIntersectsDisplay(RECT{100,100,900,700},second)&&
         WallpaperForegroundWindowIntersectsDisplay(RECT{1800,100,2100,700},first)&&
@@ -1391,6 +1406,7 @@ int main(int argc,char** argv) {
         catch(const std::exception& error){++failures;std::cerr<<"FAIL: "<<name<<": "<<error.what()<<'\n';}
     };
     if(argc==2&&std::string_view(argv[1])=="--folders-only") {
+        run("desktop-coverage",DesktopCoverage);
         run("native-mounted-folder",[](const auto& root){NativeStaticWithoutPlayer(root,false,true);});
         run("mounted-project-video",[](const auto& root){MountedVideo(root);});
         run("engine-transfer",EngineTransfer);

@@ -7,6 +7,7 @@
 #include <ks.h>
 #include <ksmedia.h>
 #include <wrl/client.h>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -19,6 +20,12 @@ namespace lume::platform::windows {
 using Microsoft::WRL::ComPtr;
 namespace {
 constexpr auto Interval=std::chrono::milliseconds(16);  // about 60 frames a second
+// Leave at least half the endpoint buffer free for the first sound after idle.
+// Short or unknown buffers keep the normal polling cadence.
+constexpr auto IdleInterval(unsigned rate,UINT32 bufferFrames){
+    constexpr auto slower=2*Interval;
+    return rate && 1000ULL*bufferFrames>=2ULL*slower.count()*rate ? slower : Interval;
+}
 // Without packets for this long the output is silent: let the bars fall.
 constexpr auto SilenceAfter=std::chrono::milliseconds(150);
 // After this much silence stop waking the UI until sound returns.
@@ -83,6 +90,7 @@ struct EndpointRoute {
 struct Stream {
     ComPtr<IAudioClient> client;ComPtr<IAudioCaptureClient> capture;
     unsigned rate=0,channels=0;bool floating=false;unsigned bits=0;
+    std::chrono::milliseconds idleInterval=Interval;
     bool Open(IMMDevice* device){
         if(!device||FAILED(device->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,reinterpret_cast<void**>(client.GetAddressOf()))))
             return false;
@@ -96,7 +104,10 @@ struct Stream {
         const HRESULT hr=supported?client->Initialize(AUDCLNT_SHAREMODE_SHARED,AUDCLNT_STREAMFLAGS_LOOPBACK,
             1000000,0,format,nullptr):E_FAIL;
         CoTaskMemFree(format);
-        return SUCCEEDED(hr)&&SUCCEEDED(client->GetService(IID_PPV_ARGS(&capture)))&&SUCCEEDED(client->Start());
+        if(FAILED(hr)||FAILED(client->GetService(IID_PPV_ARGS(&capture))))return false;
+        UINT32 frames=0;
+        idleInterval=SUCCEEDED(client->GetBufferSize(&frames))?IdleInterval(rate,frames):Interval;
+        return SUCCEEDED(client->Start());
     }
     void Close(){if(client)client->Stop();capture.Reset();client.Reset();rate=channels=bits=0;floating=false;}
 };
@@ -121,7 +132,10 @@ struct SpectrumCapture::State {
         // Left and right are kept apart: the bars show them mirrored, as in
         // the reference (cava's stereo layout). Mono plays on both sides;
         // more channels contribute their front left and right.
-        std::vector<float> left(spectrum::FrameSize,0.f),right(spectrum::FrameSize,0.f);std::size_t head=0;
+        std::vector<float> left(spectrum::FrameSize,0.f),right(spectrum::FrameSize,0.f),ordered(spectrum::FrameSize);
+        std::size_t head=0;
+        Frame next;
+        bool samplesCleared=true,publishedSilence=false;
         EndpointRoute route;ComPtr<IMMDevice> device;std::wstring deviceId;
         std::uint64_t observedRevision=0;
         Stream stream;bool open=false;
@@ -129,7 +143,7 @@ struct SpectrumCapture::State {
         auto nextRouteCheck=nextOpen;
         const auto clearSamples=[&](const auto& now){
             std::fill(left.begin(),left.end(),0.f);std::fill(right.begin(),right.end(),0.f);
-            head=0;lastData=now-IdleAfter-Interval;idle=false;
+            head=0;samplesCleared=true;publishedSilence=false;lastData=now-IdleAfter-Interval;idle=false;
         };
         std::unique_lock lock(mutex);
         while(!stop){
@@ -164,7 +178,7 @@ struct SpectrumCapture::State {
                 open=stream.Open(device.Get());
                 if(!open){stream.Close();nextOpen=now+std::chrono::seconds(2);}
             }
-            bool heard=false,lost=false;
+            bool heard=false,lost=false,samplesChanged=false;
             while(open){
                 UINT32 packet=0;
                 HRESULT hr=stream.capture->GetNextPacketSize(&packet);
@@ -178,34 +192,59 @@ struct SpectrumCapture::State {
                     if(stream.floating){float v;std::memcpy(&v,data+(i*stream.channels+c)*4,4);return v;}
                     std::int16_t v;std::memcpy(&v,data+(i*stream.channels+c)*2,2);return static_cast<float>(v)/32768.f;
                 };
-                for(UINT32 i=0;i<frames;++i){
-                    left[head]=silent?0.f:sample(i,0);
-                    right[head]=silent?0.f:sample(i,stream.channels>1?1:0);
-                    head=(head+1)%left.size();
+                bool packetHasSignal=false;
+                if(!silent||!samplesCleared){
+                    for(UINT32 i=0;i<frames;++i){
+                        left[head]=silent?0.f:sample(i,0);
+                        right[head]=silent?0.f:sample(i,stream.channels>1?1:0);
+                        packetHasSignal=packetHasSignal||left[head]!=0.f||right[head]!=0.f;
+                        if(++head==left.size())head=0;
+                    }
                 }
                 hr=stream.capture->ReleaseBuffer(frames);
                 if(FAILED(hr)){lost=true;break;}
-                if(!silent)heard=true;
+                if(packetHasSignal){heard=true;samplesCleared=false;}
+                if(frames&&!samplesCleared)samplesChanged=true;
             }
             // Device changed or vanished: reopen the new default shortly.
             if(lost){stream.Close();open=false;clearSamples(now);heard=false;nextOpen=now+std::chrono::milliseconds(500);}
             if(heard)lastData=now;
-            if(now-lastData>SilenceAfter){std::fill(left.begin(),left.end(),0.f);std::fill(right.begin(),right.end(),0.f);}
+            if(!samplesCleared&&now-lastData>SilenceAfter){
+                std::fill(left.begin(),left.end(),0.f);std::fill(right.begin(),right.end(),0.f);
+                samplesCleared=true;
+            }
             const bool audible=now-lastData<=IdleAfter;
             if(audible||!idle){
-                const auto ordered=[&](const std::vector<float>& ring){
-                    std::vector<float> frame(ring.size());
-                    for(std::size_t i=0;i<ring.size();++i)frame[i]=ring[(head+i)%ring.size()];
-                    return frame;
-                };
-                Frame next{spectrum::Magnitudes(ordered(left)),spectrum::Magnitudes(ordered(right)),stream.rate?stream.rate:48000,!audible};
-                {std::lock_guard guard(mutex);latest=std::move(next);}
+                const bool updateBins=samplesCleared?!publishedSilence:samplesChanged;
+                if(updateBins){
+                    if(samplesCleared){
+                        next.left.assign(spectrum::FrameSize/2,0.f);
+                        next.right.assign(spectrum::FrameSize/2,0.f);
+                    }else{
+                        const auto analyze=[&](const auto& ring,auto& bins){
+                            std::rotate_copy(ring.begin(),ring.begin()+head,ring.end(),ordered.begin());
+                            spectrum::Magnitudes(ordered,bins);
+                        };
+                        analyze(left,next.left);
+                        // Some stereo endpoints duplicate mono. Compare the whole
+                        // analysis window so earlier stereo samples still matter.
+                        if(stream.channels==1||std::memcmp(left.data(),right.data(),left.size()*sizeof(float))==0)
+                            next.right=next.left;
+                        else analyze(right,next.right);
+                    }
+                    publishedSilence=samplesCleared;
+                }
+                {
+                    std::lock_guard guard(mutex);
+                    if(updateBins)std::swap(latest,next);
+                    latest.sampleRate=stream.rate?stream.rate:48000;latest.idle=!audible;
+                }
                 // One last frame of silence lets the bars settle, then rest.
                 idle=!audible;
                 if(notify)notify();
             }
             lock.lock();
-            wake.wait_for(lock,Interval,[this]{return stop||!active;});
+            wake.wait_for(lock,idle?stream.idleInterval:Interval,[this]{return stop||!active;});
         }
         lock.unlock();
         stream.Close();device.Reset();route.Close();
@@ -224,5 +263,6 @@ void SpectrumCapture::SetActive(bool active){
 }
 void SpectrumCapture::Stop(){state_->Stop();}
 bool SpectrumCapture::Running()const{return state_->worker.joinable();}
-SpectrumCapture::Frame SpectrumCapture::Latest()const{std::lock_guard lock(state_->mutex);return state_->latest;}
+SpectrumCapture::Frame SpectrumCapture::Latest()const{Frame frame;Latest(frame);return frame;}
+void SpectrumCapture::Latest(Frame& out)const{std::lock_guard lock(state_->mutex);out=state_->latest;}
 }

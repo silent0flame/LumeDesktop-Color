@@ -1,4 +1,5 @@
 #include "platform/windows/dynamic_island/player_position.h"
+#include "platform/windows/dynamic_island/media_poll_demand.h"
 #include "platform/windows/dynamic_island/cloud_music_duration.h"
 #include <windows.h>
 #include <ole2.h>
@@ -60,7 +61,7 @@ struct PlayerPosition::Impl {
     std::mutex mutex;
     std::condition_variable wake;
     bool stop = false, done = false;
-    ULONGLONG requested = 0;
+    MediaPollDemand demand;
     std::wstring title;  // wanted track (window title starts with it)
     // Latest reading.
     bool valid = false;
@@ -159,23 +160,22 @@ struct PlayerPosition::Impl {
     }
     void Run() {
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-        if (FAILED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER, IID_IUIAutomation,
-                reinterpret_cast<void**>(uia.Put())))) uia.Reset();
+        bool attemptedAutomation = false;
         for (;;) {
             std::wstring wanted, song, artist;
             bool active = false;
             {
                 std::unique_lock lock(mutex);
-                wake.wait_for(lock, std::chrono::milliseconds(250), [this] { return stop || lookup; });
+                demand.Wait(wake, lock, std::chrono::milliseconds(250), [this] { return stop || lookup; });
                 if (stop) break;
                 if (lookup) {
                     song = cloudTitle;
                     artist = cloudArtist;
                     lookup = false;
                 }
-                active = GetTickCount64() - requested < 3000;
-                wanted = title;
-                if (!active) valid = false;
+                active = demand.BeginPoll(GetTickCount64());
+                if (active) wanted = title;
+                else valid = false;
             }
             if (!song.empty()) {
                 double duration = 0;
@@ -183,7 +183,13 @@ struct PlayerPosition::Impl {
                 std::lock_guard lock(mutex);
                 if (cloudTitle == song && cloudArtist == artist) cloudDuration = duration;
             }
-            if (!active || !uia) { elapsed.Reset(); length.Reset(); window = nullptr; continue; }
+            if (!active) { elapsed.Reset(); length.Reset(); window = nullptr; continue; }
+            if (!attemptedAutomation) {
+                attemptedAutomation = true;
+                if (FAILED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER, IID_IUIAutomation,
+                        reinterpret_cast<void**>(uia.Put())))) uia.Reset();
+            }
+            if (!uia) continue;
             try { Sample(wanted); } catch (...) { LocateFailed(); }
         }
         elapsed.Reset(); length.Reset(); uia.Reset();
@@ -230,7 +236,7 @@ std::optional<PlayerPosition::Reading> PlayerPosition::Read(const std::string& a
     if (_stricmp(app.c_str(), "QQMusic.exe") != 0 || title.empty()) return {};
     const auto now = GetTickCount64();
     std::lock_guard lock(impl_->mutex);
-    impl_->requested = now;
+    if (impl_->demand.Request(now)) impl_->wake.notify_one();
     if (impl_->title != title) { impl_->title = title; impl_->valid = false; impl_->seconds = -1; }
     if (!impl_->valid || now - impl_->sampledAt > 1500) return {};
     const double fraction = playing ? std::clamp(static_cast<double>(now - impl_->changedAt) / 1000, 0.0, .999) : 0;

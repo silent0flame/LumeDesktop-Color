@@ -3,6 +3,7 @@
 #include <windows.h>
 #include "../lume_window_ids.h"
 #include <algorithm>
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -13,6 +14,7 @@ namespace lume_glass {
 
 class WakeSignal {
   HANDLE event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+  std::atomic<bool> framesEnabled_{true};
 public:
   WakeSignal() { if (!event_) throw std::runtime_error("Cannot create glass wake event"); }
   ~WakeSignal() { CloseHandle(event_); }
@@ -20,6 +22,10 @@ public:
   WakeSignal& operator=(const WakeSignal&) = delete;
   HANDLE Handle() const { return event_; }
   void Notify() const { SetEvent(event_); }
+  // Only capture frames can be skipped. Show, parameter changes and shutdown
+  // must still reach a hidden surface sharing the same capture as a visible one.
+  void EnableFrames(bool enabled) { framesEnabled_.store(enabled, std::memory_order_relaxed); }
+  void NotifyFrame() const { if (framesEnabled_.load(std::memory_order_relaxed)) Notify(); }
 };
 
 // A layer owns its subscription. A capture callback owns only this fanout, so
@@ -43,7 +49,7 @@ public:
   void Notify() {
     std::lock_guard<std::mutex> lock(mutex_);
     for (auto it = subscribers_.begin(); it != subscribers_.end();) {
-      if (auto subscription = it->lock()) { subscription->signal->Notify(); ++it; }
+      if (auto subscription = it->lock()) { subscription->signal->NotifyFrame(); ++it; }
       else it = subscribers_.erase(it);
     }
   }
@@ -51,7 +57,7 @@ public:
 
 class WindowEvents {
   inline static thread_local WindowEvents* current_ = nullptr;
-  HWINEVENTHOOK hook_ = nullptr;
+  HWINEVENTHOOK structure_ = nullptr, location_ = nullptr;
   static bool IsDesktopIconWindow(HWND window) {
     for (HWND current = window; current; current = GetParent(current)) {
       wchar_t name[64]{};
@@ -79,13 +85,20 @@ class WindowEvents {
 public:
   explicit WindowEvents(std::shared_ptr<WakeSignal> signal) : signal_(std::move(signal)) {
     current_ = this;
-    hook_ = SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_LOCATIONCHANGE, nullptr,
+    // Avoid queuing focus, selection and state changes on every glass thread.
+    structure_ = SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_REORDER, nullptr,
+        OnEvent, 0, 0, WINEVENT_OUTOFCONTEXT);
+    location_ = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, nullptr,
         OnEvent, 0, 0, WINEVENT_OUTOFCONTEXT);
   }
-  ~WindowEvents() { if (hook_) UnhookWinEvent(hook_); current_ = nullptr; }
+  ~WindowEvents() {
+    if (location_) UnhookWinEvent(location_);
+    if (structure_) UnhookWinEvent(structure_);
+    current_ = nullptr;
+  }
   WindowEvents(const WindowEvents&) = delete;
   WindowEvents& operator=(const WindowEvents&) = delete;
-  bool Available() const { return hook_ != nullptr; }
+  bool Available() const { return structure_ && location_; }
 };
 
 }  // namespace lume_glass

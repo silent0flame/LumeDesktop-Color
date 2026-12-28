@@ -1329,13 +1329,19 @@ bool MpvProcessController::EnsureAttached(std::uint64_t id) {
         (pause.is_boolean() || impl_->Fail("MPV_IPC_INVALID_REPLY"));
 }
 
-bool MpvProcessController::EnsurePlayback(std::uint64_t id, bool paused) {
+bool MpvProcessController::EnsurePlayback(std::uint64_t id, bool paused, const MpvDisplay* currentDisplay) {
     impl_->error.clear();
     if (!impl_->CheckThread()) return false;
     const auto player = impl_->FindPlayer(id);
     if (!player) return false;
-    const auto display = impl_->FindDisplay(id);
-    if (!display || !impl_->Attach(*player, *display)) return false;
+    std::optional<MpvDisplay> resolved;
+    if (!currentDisplay) {
+        resolved = impl_->FindDisplay(id);
+        if (!resolved) return false;
+        currentDisplay = &*resolved;
+    }
+    if (currentDisplay->id != id) return impl_->Fail("MPV_DISPLAY_NOT_FOUND");
+    if (!impl_->Attach(*player, *currentDisplay)) return false;
     if (player->Native()) {
         player->paused = paused;
         return impl_->RefitNative(*player, player->cover, false);

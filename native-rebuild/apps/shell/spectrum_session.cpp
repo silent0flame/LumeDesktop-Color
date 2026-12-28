@@ -244,11 +244,9 @@ struct SpectrumSession::Impl{
         pending=false;if(stopped||!window.ContentVisible())return;
         const auto now=std::chrono::steady_clock::now();
         const float seconds=last.time_since_epoch().count()?std::chrono::duration<float>(now-last).count():0.f;last=now;
-        const auto frame=capture.Latest();
+        capture.Latest(frame);
         if(frame.idle){motion.Rest(shown);window.Paint();return;}
-        const auto count=shown.size();
-        const auto levels=frame.left.empty()?std::vector<float>(count,0.f):
-            spectrum::StereoBands(frame.left,frame.right,frame.sampleRate,count);
+        spectrum::StereoBands(frame.left,frame.right,frame.sampleRate,shown.size(),levels);
         motion.Step(shown,levels,std::min(seconds,.1f),prefs.Current().motion);
         window.Paint();
     }
@@ -256,10 +254,10 @@ struct SpectrumSession::Impl{
     std::string path;Notify notify;std::function<void()> openSettings;
     std::function<void()> create;
     LocalSettingsFileStore localFiles;spectrum::PreferencesStore store;spectrum::LoadedPreferences loaded;spectrum::Preferences prefs;
-    std::vector<float> shown;spectrum::Motion motion;std::chrono::steady_clock::time_point last{};
+    std::vector<float> shown,levels;spectrum::Motion motion;std::chrono::steady_clock::time_point last{};
     bool stopped=false,applying=false;std::wstring error;
     std::atomic<HWND> target{nullptr};std::atomic<bool> pending{false};
-    NativeWidgetWindow window;SpectrumCapture capture;
+    NativeWidgetWindow window;SpectrumCapture capture;SpectrumCapture::Frame frame;
 };
 SpectrumSession::SpectrumSession(HINSTANCE instance,std::string path,Notify notify,std::function<void()> settings,settings::IFileStore* files):
     impl_(std::make_unique<Impl>(instance,std::move(path),std::move(notify),std::move(settings),files)){}

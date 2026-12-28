@@ -1,4 +1,5 @@
 #include "platform/windows/material/capture_retirement.h"
+#include "platform/windows/material/glass-wake.h"
 #include <windows.h>
 #include <atomic>
 #include <cstdlib>
@@ -11,6 +12,26 @@
 namespace {
 using Queue=lume_glass::CaptureRetirementQueue;
 void Check(bool ok,const char* reason){if(!ok){std::cerr<<"FAIL: "<<reason<<'\n';std::exit(1);}}
+void CheckFrameWakes(){
+    lume_glass::FrameNotifications frames;
+    auto hidden=std::make_shared<lume_glass::WakeSignal>();
+    auto visible=std::make_shared<lume_glass::WakeSignal>();
+    auto first=frames.Subscribe(hidden);
+    auto second=frames.Subscribe(visible);
+    hidden->EnableFrames(false);
+    for(int i=0;i<120;++i){
+        frames.Notify();
+        Check(WaitForSingleObject(hidden->Handle(),0)==WAIT_TIMEOUT,"hidden subscriber skips frame wakes");
+        Check(WaitForSingleObject(visible->Handle(),0)==WAIT_OBJECT_0,"visible subscriber still receives every frame");
+    }
+    hidden->Notify();
+    Check(WaitForSingleObject(hidden->Handle(),0)==WAIT_OBJECT_0,"explicit commands wake a hidden subscriber");
+    hidden->EnableFrames(true);
+    second.reset();
+    frames.Notify();
+    Check(WaitForSingleObject(hidden->Handle(),0)==WAIT_OBJECT_0,"first frame wakes restored subscriber");
+    Check(WaitForSingleObject(visible->Handle(),0)==WAIT_TIMEOUT,"retired subscriber stays asleep");
+}
 template<class Predicate> bool Wait(Predicate predicate,DWORD timeout=3000){
     const auto end=GetTickCount64()+timeout;
     do{if(predicate())return true;Sleep(1);}while(GetTickCount64()<end);
@@ -96,6 +117,7 @@ void CheckBlockedExit(){
 }
 int main(int argc,char** argv){
     if(argc==2&&std::strcmp(argv[1],"--blocked-exit")==0)return BlockedExit();
+    CheckFrameWakes();
     // These fixtures explicitly omit the production DLL pin callback. They do
     // not attempt to pin an EXE or pretend to verify material-module identity.
     auto& queue=*new Queue(nullptr,nullptr);

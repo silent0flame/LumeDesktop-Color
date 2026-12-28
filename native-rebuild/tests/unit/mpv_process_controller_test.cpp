@@ -1090,7 +1090,10 @@ void TestWallpaperLayerOrder() {
     TemporaryMedia files;
     VerificationWindow window;
     Controller controller(ThisExecutable(), window.handle);
-    const auto display = Display();
+    const auto displays = lume::platform::windows::EnumerateMpvDisplays();
+    Expect(!displays.empty(), "layer fixture needs a display snapshot");
+    if (displays.empty()) return;
+    const auto display = displays.front().id;
     const auto image = WriteSplitBmp(files.root / L"layer.bmp");
     WNDCLASSW wc{};
     wc.hInstance = GetModuleHandleW(nullptr);
@@ -1119,7 +1122,12 @@ void TestWallpaperLayerOrder() {
     Expect(firstHost && !(GetWindowLongPtrW(firstHost, GWL_EXSTYLE) & WS_EX_LAYERED),
         "unaffected screen keeps ordinary rendering");
     place(peer, HWND_BOTTOM, 0);
-    Expect(controller.EnsurePlayback(display, false) && host() == firstHost && opaque() && CoverPixels(window.handle),
+    auto other = displays.front();
+    other.id = 0;
+    Expect(!controller.EnsurePlayback(display, false, &other) && controller.LastError() == "MPV_DISPLAY_NOT_FOUND" &&
+        host() == firstHost && !(GetWindowLongPtrW(firstHost, GWL_EXSTYLE) & WS_EX_LAYERED),
+        "a different display snapshot cannot move or change a live host");
+    Expect(controller.EnsurePlayback(display, false, &displays.front()) && host() == firstHost && opaque() && CoverPixels(window.handle),
         "a peer below an existing GDI host still requires opaque layered composition");
     const auto outgoing = CreateWindowExW(WS_EX_NOACTIVATE, L"Lume.Native.WallpaperHost", L"",
         WS_CHILD | WS_VISIBLE, 0, 0, 320, 180, window.handle, nullptr, wc.hInstance, nullptr);
@@ -1147,7 +1155,7 @@ void TestWallpaperLayerOrder() {
         GetWindow(host(), GW_HWNDNEXT) == replacement, "video starts above an existing layered wallpaper");
     const auto video = host();
     place(replacement, HWND_TOP, 0);
-    Expect(controller.EnsureAttached(display) && host() == video && GetWindow(video, GW_HWNDNEXT) == replacement,
+    Expect(controller.EnsurePlayback(display, false, &displays.front()) && host() == video && GetWindow(video, GW_HWNDNEXT) == replacement,
         "video playback repairs stacking without relaunching the player");
     ShowWindow(replacement, SW_HIDE);
     Expect(controller.EnsureAttached(display) && !(GetWindowLongPtrW(video, GWL_EXSTYLE) & WS_EX_LAYERED),

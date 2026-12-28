@@ -23,6 +23,7 @@ public:
     // Latest FFT magnitudes of the left and right channel; empty while
     // nothing has been heard yet.
     Frame Latest()const;
+    void Latest(Frame& out)const;
 private:
     struct State;
     std::unique_ptr<State> state_;

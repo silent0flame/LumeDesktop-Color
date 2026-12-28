@@ -30,6 +30,9 @@ bool WallpaperForegroundWindowIntersectsDisplay(const RECT& window,const RECT& d
 // fullscreen fixtures; does not move windows or alter input/desktop state.
 bool WallpaperDisplayCoveredNative(const RECT& display);
 bool WallpaperDisplayGridCoveredNative(const RECT& display);
+// Preserve per-display shell overlay filtering while enumerating Z order once.
+std::vector<bool> WallpaperCoverageNative(const std::vector<RECT>& displays,bool grid,
+                                         decltype(&EnumWindows) enumerate=&EnumWindows);
 bool WallpaperFullscreenWindowNative(const RECT& display,bool foregroundOnly);
 // True while a normal external application owns the foreground; desktop and
 // recognized Windows shell overlays are deliberately excluded.

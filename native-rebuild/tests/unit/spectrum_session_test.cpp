@@ -233,6 +233,19 @@ int main(){
         const auto peak=static_cast<std::size_t>(std::max_element(stereo.begin(),stereo.end())-stereo.begin());
         Expect(stereo.size()==128&&peak==63-loud&&*std::max_element(stereo.begin()+64,stereo.end())==0.f,
                "left channel mirrored on the left half");
+        std::vector<float> levels(129,-1.f);
+        const auto* storage=levels.data();
+        const auto signal=spectrum::Magnitudes(frame);
+        for(auto count:{129u,128u,1u,0u,65u}){
+            auto expected=spectrum::Bands(signal,48000,count/2);
+            std::reverse(expected.begin(),expected.end());
+            const auto other=spectrum::Bands(signal,48000,count-count/2);
+            expected.insert(expected.end(),other.begin(),other.end());
+            spectrum::StereoBands(signal,signal,48000,count,levels);
+            Expect(levels==expected&&(!count||levels.data()==storage),"reused buffer preserves both halves across bar count changes");
+            spectrum::StereoBands({},{},48000,count,levels);
+            Expect(levels==std::vector<float>(count,0.f),"empty samples clear previously drawn levels");
+        }
     }
     {
         // Steady sound settles at the top; on silence a bar first

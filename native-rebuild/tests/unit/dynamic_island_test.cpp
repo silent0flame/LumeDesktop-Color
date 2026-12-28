@@ -2,6 +2,7 @@
 #include "platform/windows/dynamic_island/island_window.h"
 #include "platform/windows/dynamic_island/external_media_playback_intent.h"
 #include "platform/windows/dynamic_island/media_session_cache.h"
+#include "platform/windows/dynamic_island/media_poll_demand.h"
 #include "platform/windows/dynamic_island/media_timeline.h"
 #include "platform/windows/dynamic_island/cloud_music_duration.h"
 #include "platform/windows/widget_ui/window_layer_policy.h"
@@ -317,7 +318,45 @@ void CheckCloudMusicProgress() {
         window.Stop();
     }
 }
+void CheckMediaPollDemand() {
+    using namespace std::chrono_literals;
+    for (const auto period : {100ms, 250ms, 1000ms}) {
+        platform::windows::MediaPollDemand demand;
+        Check(!demand.WaitInterval(period), "unused media worker has no timed wake");
+        Check(!demand.BeginPoll(0), "unrelated commands do not start position polling");
+        Check(demand.Request(0) && demand.WaitInterval(period) == 0ms,
+              "first snapshot requests an immediate poll even at zero uptime");
+        Check(demand.BeginPoll(0) && demand.WaitInterval(period) == period,
+              "active worker preserves its sample period");
+        Check(!demand.Request(2900) && demand.WaitInterval(period) == period,
+              "repeated snapshots renew the lease without waking the worker");
+        Check(demand.BeginPoll(5900) && !demand.BeginPoll(5901) && !demand.WaitInterval(period),
+              "the last sample expires and the next wait has no deadline");
+        Check(demand.Request(90000) && demand.WaitInterval(period) == 0ms && demand.BeginPoll(90000),
+              "the first request after inactivity resumes immediately");
+    }
+
+    platform::windows::MediaPollDemand demand;
+    std::mutex mutex;
+    std::condition_variable wake, parked;
+    bool waiting = false, sampled = false;
+    std::thread worker([&] {
+        std::unique_lock lock(mutex);
+        waiting = true;
+        parked.notify_one();
+        demand.Wait(wake, lock, 1000ms, [] { return false; });
+        sampled = demand.BeginPoll(100);
+    });
+    {
+        std::unique_lock lock(mutex);
+        parked.wait(lock, [&] { return waiting; });
+        if (demand.Request(100)) wake.notify_one();
+    }
+    worker.join();
+    Check(sampled, "a snapshot wakes an already parked media worker");
+}
 void ExternalPlaybackScenario() {
+    CheckMediaPollDemand();
     using namespace platform::windows;
     CheckStaleMediaSession();
     using Intent = ExternalMediaPlaybackIntent;

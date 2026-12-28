@@ -1,6 +1,7 @@
 #include "platform/windows/dynamic_island/system_media_session.h"
 #include "platform/windows/dynamic_island/external_media_playback_intent.h"
 #include "platform/windows/dynamic_island/media_session_cache.h"
+#include "platform/windows/dynamic_island/media_poll_demand.h"
 #include "platform/windows/dynamic_island/media_timeline.h"
 #include "platform/windows/diagnostics/runtime_log.h"
 #include <windows.h>
@@ -69,7 +70,7 @@ struct SystemMediaSession::Impl {
     ULONGLONG fastUntil = 0;
     bool stop = false, done = false;
     // Queries run only while the island asks for snapshots (it is enabled).
-    ULONGLONG requested = 0;
+    MediaPollDemand demand;
     ULONGLONG latestAt = 0;  // when latest was read
 
     void Run() {
@@ -86,11 +87,12 @@ struct SystemMediaSession::Impl {
                 {
                     std::unique_lock lock(mutex);
                     const auto interval = GetTickCount64() < fastUntil ? std::chrono::milliseconds(100) : std::chrono::milliseconds(1000);
-                    wake.wait_for(lock, interval, [this] { return stop || !controls.empty() || playbackIntent.Queued(); });
+                    demand.Wait(wake, lock, interval, [this] { return stop || !controls.empty() || playbackIntent.Queued(); });
                     if (stop) break;
                     pending.swap(controls);
                     intent = playbackIntent.Pending();
-                    if (!intent && pending.empty() && GetTickCount64() - requested > 3000) { latest.reset(); continue; }
+                    const bool active = demand.BeginPoll(GetTickCount64());
+                    if (!intent && pending.empty() && !active) { latest.reset(); continue; }
                 }
                 try {
                     // Renew before dispatch AND on confirmation. Otherwise a
@@ -210,10 +212,10 @@ struct SystemMediaSession::Impl {
 
     // Called under mutex for both polling and the immediate click response.
     // Metadata lookups only queue work here; never open a file on the UI thread.
-    std::optional<dynamic_island::Media> Projected(PlayerPosition& position) const {
+    std::optional<dynamic_island::Media> Projected(PlayerPosition& position, ULONGLONG now) const {
         auto media = latest;
         if (!media || !media->available) return media;
-        const double age = static_cast<double>(requested - latestAt) / 1000;
+        const double age = static_cast<double>(now - latestAt) / 1000;
         if (media->playing && media->positionKnown)
             media->position = std::min(media->duration > 0 ? media->duration : 604800.0, media->position + age);
         if (_stricmp(media->app.c_str(), "cloudmusic.exe") == 0) {
@@ -226,7 +228,7 @@ struct SystemMediaSession::Impl {
                 media->positionKnown = true;
             }
         }
-        media->playing = playbackIntent.Project(Target(*media), media->playing, requested);
+        media->playing = playbackIntent.Project(Target(*media), media->playing, now);
         return media;
     }
 };
@@ -251,15 +253,17 @@ SystemMediaSession::~SystemMediaSession() {
 }
 std::optional<dynamic_island::Media> SystemMediaSession::Snapshot() {
     std::lock_guard lock(impl_->mutex);
-    impl_->requested = GetTickCount64();
-    return impl_->Projected(position_);
+    const auto now = GetTickCount64();
+    if (impl_->demand.Request(now)) impl_->wake.notify_one();
+    return impl_->Projected(position_, now);
 }
 void SystemMediaSession::Control(dynamic_island::Action action) {
     if (action == dynamic_island::Action::Toggle) return;
     { std::lock_guard lock(impl_->mutex);
       if(impl_->stop||impl_->controls.size()>=32)return;
       impl_->playbackIntent.Cancel();
-      impl_->controls.push_back(action); }
+      impl_->controls.push_back(action);
+      impl_->demand.Request(GetTickCount64()); }
     impl_->wake.notify_all();
 }
 std::optional<dynamic_island::Media> SystemMediaSession::SetPlaying(
@@ -278,9 +282,9 @@ std::optional<dynamic_island::Media> SystemMediaSession::SetPlaying(
         const auto intent = impl_->playbackIntent.Set(target, observed, playing, now);
         if (!intent) return {};
         impl_->fastUntil = now + 1500;
-        impl_->requested = now;
+        impl_->demand.Request(now);
 
-        result = impl_->Projected(position_);
+        result = impl_->Projected(position_, now);
     }
     impl_->wake.notify_all();
     return result;

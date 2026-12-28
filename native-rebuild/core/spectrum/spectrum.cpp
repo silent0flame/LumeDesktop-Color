@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <iterator>
 #include <set>
 #include <stdexcept>
 namespace lume::spectrum {
@@ -236,9 +237,10 @@ std::pair<std::size_t,std::size_t> BandBins(std::size_t index,std::size_t count,
     return {first,std::clamp(edges[index+1]?edges[index+1]-1:0,first,bins-1)};
 }
 
-std::vector<float> Bands(const std::vector<float>& magnitudes,unsigned sampleRate,std::size_t count){
-    std::vector<float> out(count,0.f);
-    if(!count||magnitudes.empty()||!sampleRate)return out;
+namespace {
+template<class Output>
+void WriteBands(const std::vector<float>& magnitudes,unsigned sampleRate,std::size_t count,Output out){
+    if(!count||magnitudes.empty()||!sampleRate){std::fill_n(out,count,0.f);return;}
     const auto& plan=PlanBands(count,sampleRate,magnitudes.size());const auto& edges=plan.edges;
     for(std::size_t b=0;b<count;++b){
         const auto first=std::min(edges[b],magnitudes.size()-1);
@@ -247,18 +249,28 @@ std::vector<float> Bands(const std::vector<float>& magnitudes,unsigned sampleRat
         for(std::size_t i=first;i<=last;++i)sum+=magnitudes[i];
         // Music is quieter the higher it goes; weighting by frequency evens
         // the bars out across the width (1 kHz reads as is).
-        out[b]=sum/static_cast<float>(last-first+1)*plan.weights[b];
+        *out++=sum/static_cast<float>(last-first+1)*plan.weights[b];
     }
+}
+}
+std::vector<float> Bands(const std::vector<float>& magnitudes,unsigned sampleRate,std::size_t count){
+    std::vector<float> out(count);
+    WriteBands(magnitudes,sampleRate,count,out.begin());
     return out;
 }
 
+void StereoBands(const std::vector<float>& left,const std::vector<float>& right,
+                 unsigned sampleRate,std::size_t count,std::vector<float>& out){
+    out.resize(count);
+    if(!count)return;
+    const auto middle=out.begin()+count/2;
+    WriteBands(left,sampleRate,count/2,std::make_reverse_iterator(middle));
+    WriteBands(right,sampleRate,count-count/2,middle);
+}
 std::vector<float> StereoBands(const std::vector<float>& left,const std::vector<float>& right,
                                unsigned sampleRate,std::size_t count){
-    const std::size_t half=count/2;
-    auto out=Bands(left,sampleRate,half);
-    std::reverse(out.begin(),out.end());
-    const auto second=Bands(right,sampleRate,count-half);
-    out.insert(out.end(),second.begin(),second.end());
+    std::vector<float> out;
+    StereoBands(left,right,sampleRate,count,out);
     return out;
 }
 

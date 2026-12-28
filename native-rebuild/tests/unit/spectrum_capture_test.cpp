@@ -26,17 +26,20 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "core/spectrum/spectrum.h"
 
 namespace spectrum_capture_test {
 using Clock=std::chrono::steady_clock;
 constexpr UINT32 PacketFrames=1024;
 constexpr unsigned SampleRate=48000;
+constexpr WORD Channels(int endpoint){return endpoint==0?2:1;}
 constexpr wchar_t EndpointA[]=L"spectrum-test-endpoint-A";
 constexpr wchar_t EndpointB[]=L"spectrum-test-endpoint-B";
 const wchar_t* Id(int endpoint){return endpoint==0?EndpointA:endpoint==1?EndpointB:nullptr;}
 struct Environment {
     std::atomic<int> selected{0};
     std::atomic<bool> sounding[2]{{true},{false}};
+    std::atomic<bool> zeroPcm{false},silentRight{false};
     std::atomic<bool> failPacket[2]{},failBuffer[2]{},failRelease[2]{};
     std::atomic<bool> failActivate[2]{};
     std::atomic<bool> failRegistration{false};
@@ -45,6 +48,7 @@ struct Environment {
     std::atomic<unsigned> activations[2]{},packets[2]{},zeroPolls[2]{};
     std::atomic<unsigned> activationAttempts[2]{},activationFailures[2]{},querySwitches{0};
     std::atomic<unsigned> liveObjects{0},unexpectedFactories{0};
+    std::atomic<unsigned> transforms{0};
 } env;
 struct Registration {void* owner;IMMNotificationClient* callback;};
 std::mutex callbackMutex;
@@ -87,9 +91,11 @@ public:
         if(!data||!frames||!flags)return E_POINTER;
         constexpr double Pi=3.14159265358979323846;
         const double frequency=endpoint_==0?750.0:1500.0;
+        const bool zero=env.zeroPcm.load(),muteRight=env.silentRight.load();
         for(UINT32 i=0;i<PacketFrames;++i){
-            const float value=static_cast<float>(0.6*std::sin(2.0*Pi*frequency*static_cast<double>(offset_+i)/SampleRate));
-            data_[i*2]=value;data_[i*2+1]=value;
+            const float value=zero?0.f:static_cast<float>(0.6*std::sin(2.0*Pi*frequency*static_cast<double>(offset_+i)/SampleRate));
+            if(Channels(endpoint_)==1)data_[i]=value;
+            else {data_[i*2]=value;data_[i*2+1]=muteRight?0.f:value;}
         }
         *data=reinterpret_cast<BYTE*>(data_.data());*frames=PacketFrames;*flags=0;
         if(position)*position=offset_;if(qpc)*qpc=0;
@@ -116,13 +122,13 @@ private:
 
 class FakeAudio final:public IAudioClient {
 public:
-    explicit FakeAudio(int endpoint):capture_(new FakeCapture(endpoint)){++env.liveObjects;}
+    explicit FakeAudio(int endpoint):endpoint_(endpoint),capture_(new FakeCapture(endpoint)){++env.liveObjects;}
     ~FakeAudio(){capture_->Release();--env.liveObjects;}
     SPECTRUM_TEST_COM(IAudioClient);
     HRESULT STDMETHODCALLTYPE Initialize(AUDCLNT_SHAREMODE mode,DWORD flags,REFERENCE_TIME,REFERENCE_TIME,const WAVEFORMATEX*,LPCGUID) override {
         return mode==AUDCLNT_SHAREMODE_SHARED&&(flags&AUDCLNT_STREAMFLAGS_LOOPBACK)?S_OK:E_INVALIDARG;
     }
-    HRESULT STDMETHODCALLTYPE GetBufferSize(UINT32* value) override {if(!value)return E_POINTER;*value=PacketFrames;return S_OK;}
+    HRESULT STDMETHODCALLTYPE GetBufferSize(UINT32* value) override {if(!value)return E_POINTER;*value=endpoint_==0?SampleRate/10:PacketFrames;return S_OK;}
     HRESULT STDMETHODCALLTYPE GetStreamLatency(REFERENCE_TIME* value) override {if(!value)return E_POINTER;*value=0;return S_OK;}
     HRESULT STDMETHODCALLTYPE GetCurrentPadding(UINT32* value) override {if(!value)return E_POINTER;*value=0;return S_OK;}
     HRESULT STDMETHODCALLTYPE IsFormatSupported(AUDCLNT_SHAREMODE,const WAVEFORMATEX*,WAVEFORMATEX**) override {return E_NOTIMPL;}
@@ -130,9 +136,10 @@ public:
         if(!format)return E_POINTER;
         *format=static_cast<WAVEFORMATEX*>(CoTaskMemAlloc(sizeof(WAVEFORMATEX)));
         if(!*format)return E_OUTOFMEMORY;
-        **format={};(*format)->wFormatTag=WAVE_FORMAT_IEEE_FLOAT;(*format)->nChannels=2;
+        **format={};(*format)->wFormatTag=WAVE_FORMAT_IEEE_FLOAT;(*format)->nChannels=Channels(endpoint_);
         (*format)->nSamplesPerSec=SampleRate;(*format)->wBitsPerSample=32;
-        (*format)->nBlockAlign=8;(*format)->nAvgBytesPerSec=SampleRate*8;return S_OK;
+        (*format)->nBlockAlign=Channels(endpoint_)*4;
+        (*format)->nAvgBytesPerSec=SampleRate*(*format)->nBlockAlign;return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetDevicePeriod(REFERENCE_TIME*,REFERENCE_TIME*) override {return E_NOTIMPL;}
     HRESULT STDMETHODCALLTYPE Start() override {return S_OK;}
@@ -141,6 +148,7 @@ public:
     HRESULT STDMETHODCALLTYPE SetEventHandle(HANDLE) override {return E_NOTIMPL;}
     HRESULT STDMETHODCALLTYPE GetService(REFIID iid,void** out) override {return capture_->QueryInterface(iid,out);}
 private:
+    int endpoint_;
     FakeCapture* capture_;
 };
 
@@ -216,9 +224,17 @@ HRESULT FakeCoCreateInstance(REFCLSID clsid,LPUNKNOWN outer,DWORD,REFIID iid,LPV
 
 // System declarations are already included. Only this production call site is
 // redirected; the worker, frame clearing, FFT publication, and lifecycle are real.
+namespace lume::spectrum {
+void CountedMagnitudes(const std::vector<float>& samples,std::vector<float>& bins){
+    ++spectrum_capture_test::env.transforms;
+    Magnitudes(samples,bins);
+}
+}
+#define Magnitudes CountedMagnitudes
 #define CoCreateInstance spectrum_capture_test::FakeCoCreateInstance
 #include "platform/windows/spectrum/spectrum_capture.cpp"
 #undef CoCreateInstance
+#undef Magnitudes
 
 namespace spectrum_capture_test {
 using Capture=lume::platform::windows::SpectrumCapture;
@@ -244,12 +260,30 @@ void Expect(bool ok,const char* message){
 void VerifyNoObjects(){Expect(env.liveObjects==0&&CallbackCount()==0,"Stop releases all fake COM objects and callbacks");}
 
 void ExerciseCapture(){
+    using lume::platform::windows::IdleInterval;
+    Expect(IdleInterval(SampleRate,SampleRate/10).count()==32&&IdleInterval(SampleRate,PacketFrames).count()==16&&
+        IdleInterval(SampleRate,0).count()==16,"long buffers allow slower idle polling; short and unknown buffers stay responsive");
     Capture capture([]{++env.notifications;});
     Expect(capture.Start(),"capture starts without touching real audio");
     Expect(Wait([&]{return HasTone(capture,0);}),"A samples produce real FFT at A frequency");
+    Capture::Frame snapshot;capture.Latest(snapshot);
+    const auto* leftBuffer=snapshot.left.data();const auto* rightBuffer=snapshot.right.data();
+    capture.Latest(snapshot);
+    Expect(snapshot.left.data()==leftBuffer&&snapshot.right.data()==rightBuffer,"UI snapshots reuse both channel buffers");
+    env.silentRight=true;
+    Expect(Wait([&]{
+        capture.Latest(snapshot);
+        return snapshot.left[128]>0.01f&&*std::max_element(snapshot.right.begin(),snapshot.right.end())==0.f;
+    }),"stereo samples with a silent right channel are analyzed independently");
+    env.silentRight=false;
+    Expect(Wait([&]{capture.Latest(snapshot);return snapshot.left==snapshot.right&&snapshot.left[128]>0.01f;}),
+        "matching channels converge after the last distinct samples leave the window");
     env.sounding[0]=false;
     Expect(Wait([&]{return ReadPeak(capture).value==0.f;}),"silence clears the existing FFT");
+    const auto fadeTransforms=env.transforms.load();
+    const auto fadeNotifications=env.notifications.load();
     std::this_thread::sleep_for(std::chrono::milliseconds(1150));
+    Expect(env.transforms==fadeTransforms&&env.notifications>fadeNotifications,"silent fall continues to notify without recomputing the FFT");
     const auto idleNotifications=env.notifications.load();
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
     Expect(env.notifications==idleNotifications,"idle silence stops frame notifications");
@@ -259,6 +293,12 @@ void ExerciseCapture(){
     Expect(Wait([&]{return HasTone(capture,0);}),"same endpoint resumes after silent idle");
     Expect(!capture.Latest().idle,"first new sound leaves idle");
     Expect(env.activations[0]==sameDeviceActivations,"ordinary silence does not restart the audio stream");
+    env.zeroPcm=true;
+    Expect(Wait([&]{return capture.Latest().idle&&ReadPeak(capture).value==0.f;}),"zero-filled PCM reaches idle with the stream still sending packets");
+    const auto quietPackets=env.packets[0].load(),quietTransforms=env.transforms.load();
+    Expect(Wait([&]{return env.packets[0]>=quietPackets+4;})&&env.transforms==quietTransforms,"continuous silent PCM does no idle FFT work");
+    env.zeroPcm=false;
+    Expect(Wait([&]{return HasTone(capture,0);}),"first nonzero PCM resumes spectrum on the same stream");
 
     env.sounding[0]=false;env.sounding[1]=true;Select(1);
     Expect(Wait([&]{return HasTone(capture,1);}),"default A-to-B switch recovers while valid A returns zero packets");
@@ -295,9 +335,13 @@ void ExerciseCapture(){
     const auto restartNotifications=env.notifications.load();
     Expect(capture.Start(),"capture can restart on the same object");
     Expect(Wait([&]{return env.notifications>restartNotifications&&!capture.Latest().left.empty();}),"silent restart publishes an initial cleared frame");
+    const auto monoTransforms=env.transforms.load(),monoPackets=env.packets[1].load();
     env.sounding[1]=true;
     Expect(Wait([&]{return HasTone(capture,1);}),"sound resumes after Stop and Start");
+    const auto mono=capture.Latest();
     capture.Stop();VerifyNoObjects();
+    Expect(!mono.left.empty()&&mono.left==mono.right&&env.transforms-monoTransforms==env.packets[1]-monoPackets,
+        "mono capture mirrors one FFT per packet across both channels");
 }
 
 void ExerciseRegistrationFallback(){

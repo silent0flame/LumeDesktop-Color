@@ -963,7 +963,12 @@ bool InitializeAndRun(GlassInstance* glass) {
     // the desktop flash and repeatedly allocated capture-service buffers.
     // Ignore capture-frame wakes while covered: no scene/dequeue/Present work
     // is useful until the foreground observer uncovers this desktop pane.
-    if(GetPropW(glass->owner,lume::window_ids::ContentOccludedProp)) {
+    const bool covered = GetPropW(glass->owner,lume::window_ids::ContentOccludedProp) != nullptr;
+    const bool hiddenReady = !ownerVisible && presentedFrames >= 2 &&
+        (glass->frameReady || GetTickCount64() >= hiddenWarmupUntil) &&
+        glass->revision.load() == renderedRevision;
+    glass->wake->EnableFrames(!covered && !hiddenReady);
+    if(covered) {
       MsgWaitForMultipleObjectsEx(0,nullptr,kHiddenResumeWaitMs,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
       interactionTime=std::chrono::steady_clock::now();syncPending=false;continue;
     }
@@ -974,9 +979,7 @@ bool InitializeAndRun(GlassInstance* glass) {
     // hidden panel rendering continuously for the lifetime of the Dock.
     // Explicit parameter updates may still prepare new content before Show.
     // Bound warmup for an unavailable source; showing the owner always resumes it.
-    if (!ownerVisible && presentedFrames >= 2 &&
-        (glass->frameReady || GetTickCount64() >= hiddenWarmupUntil) &&
-        glass->revision.load() == renderedRevision) {
+    if (hiddenReady) {
       const HANDLE wakeEvent = glass->wake->Handle();
       MsgWaitForMultipleObjectsEx(1, &wakeEvent, kHiddenResumeWaitMs,
           QS_ALLINPUT, MWMO_INPUTAVAILABLE);
