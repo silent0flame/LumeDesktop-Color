@@ -37,7 +37,19 @@ export function glassValue(key,value) {
   return Number(Math.min(max,Math.max(min,value)).toFixed(decimals));
 }
 export const glassDecimals=key=>{const step=glassRanges[key][2];return step>=1?0:step>=0.1?1:step>=0.01?2:3;};
+export const accentTargets=[...glassComponents.filter(id=>!['notes','radial'].includes(id)),'spectrum'];
+function validFollow({enabled,strength,targets}) {
+  return typeof enabled==='boolean'&&Number.isInteger(strength)&&strength>=0&&strength<=100&&
+    Array.isArray(targets)&&(!enabled||targets.length>0)&&targets.length<=accentTargets.length&&
+    new Set(targets).size===targets.length&&targets.every(id=>accentTargets.includes(id));
+}
+export function validWallpaperAccentState(m){
+  return exact(m,['type','version','enabled','targets','strength','color','saved'])&&
+    m.type==='wallpaper-accent-state'&&m.version===1&&typeof m.saved==='boolean'&&validFollow(m)&&
+    (m.color===null||validGlassValue('acrylicColor',m.color));
+}
 export function validGlassSettingsCommand(action,fields={}) {
+  if(action==='wallpaperAccent')return exact(fields,['enabled','strength','targets'])&&validFollow(fields);
   if(action==='snapshot')return exact(fields,[]);
   if(action==='palette'){
     if(!exact(fields,['paletteId','values'])||!validPaletteId(fields.paletteId)||

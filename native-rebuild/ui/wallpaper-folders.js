@@ -1,6 +1,10 @@
 import {escapeHTML as h} from "./dom.js";
 import {t} from "./localization.js";
 import {wallpaperBytes,wallpaperCollection,wallpaperNotice,wallpaperPageSize} from "./wallpapers.js";
+import {readTags,saveTags,editTags,tagIndex,randomPreview} from "./wallpaper-tags.js";
+
+let initialTags;
+const tagsFor=state=>state.folderBrowse.tags??(initialTags??=readTags());
 
 const kindName=kind=>({image:t("图片","Image"),video:t("视频","Video"),scene:t("场景","Scene"),web:t("网页","Web")})[kind];
 const playable=item=>["image","video"].includes(item.kind);
@@ -17,7 +21,9 @@ export function localCollection(state) {
   const {folderItems=[],folders}=state.wallpaper;
   const filter=state.wallpaperBrowse.local;
   const favorites=new Set(folders?.favorites),recent=new Map(folders?.recent.map((id,i)=>[id,i]));
-  const q=filter.query.trim().toLocaleLowerCase();
+  const tags=tagsFor(state),index=tagIndex(tags);
+  const tag=tags.some(row=>row.name===browse.tag)?browse.tag:"";
+  const terms=filter.query.trim().normalize("NFC").toLowerCase().split(/\s+/).filter(Boolean);
   const root=folders?.roots.some(r=>r.id===browse.root)?browse.root:"";
   const items=folderItems.filter(item=>{
     if(root && item.rootId!==root)return false;
@@ -25,14 +31,19 @@ export function localCollection(state) {
     if(browse.source==="recent" && !recent.has(item.id))return false;
     if(browse.source==="engine" && !item.engine)return false;
     if(browse.source==="disk" && item.engine)return false;
-    return (filter.kind==="all"||filter.kind===item.kind) && item.title.toLocaleLowerCase().includes(q);
+    if(filter.kind!=="all"&&filter.kind!==item.kind)return false;
+    const labels=index.get(item.id)||[];
+    if(tag&&!labels.includes(tag))return false;
+    if(!terms.length)return true;
+    const text=[item.title,...labels].join(" ").normalize("NFC").toLowerCase();
+    return terms.every(term=>text.includes(term));
   });
   const collator=new Intl.Collator(undefined,{numeric:true,sensitivity:"base"});
   items.sort((a,b)=>browse.source==="recent"?recent.get(a.id)-recent.get(b.id):
     (browse.sort==="newest"?b.modified-a.modified:browse.sort==="size"?b.bytes-a.bytes:0)||collator.compare(a.title,b.title));
   const pages=Math.max(1,Math.ceil(items.length/wallpaperPageSize)),page=Math.min(pages,filter.page);
   return {...filter,source:"folders",items:items.slice((page-1)*wallpaperPageSize,page*wallpaperPageSize),
-    total:items.length,pages,page,favorites,root};
+    total:items.length,pages,page,favorites,root,tags,tag,index,matches:items};
 }
 
 export function folderTools(state,collection) {
@@ -44,7 +55,11 @@ export function folderTools(state,collection) {
     item.rootId===r.id && (source==="engine"?item.engine:source==="disk"?!item.engine:true)));
   const filter=roots.length<2&&!collection.root?"":`<select data-folder-select="root" aria-label="${t("来源文件夹","Source folder")}">
     ${option("",t("所有目录","All folders"),collection.root)}${roots.map(r=>option(r.id,r.name,collection.root)).join("")}</select>`;
-  const controls=source==="managed"?"":`<small>${collection.total} ${t("项","items")}</small>${filter}${sortMenu}
+  const tagMenu=!collection.tags?.length?"":`<select data-folder-select="tag" aria-label="${t("按标签筛选","Filter by tag")}">
+    ${option("",t("全部标签","All tags"),collection.tag)}${collection.tags.map(({name})=>option(name,name,collection.tag)).join("")}</select>`;
+  const controls=source==="managed"?"":`<small>${collection.total} ${t("项","items")}</small>${filter}${sortMenu}${tagMenu}
+    ${button("tags",t("管理标签","Manage tags"))}
+    ${button("random",t("随机预览","Random preview"),"",collection.total?disabled:"disabled")}
     ${button("scanFolders",info?.scanning?t("扫描中…","Scanning…"):t("刷新","Refresh"),"",disabled)}`;
   return `<div class="folder-tabs">${tabs().map(([key,name])=>button("source",name,key,`aria-pressed="${key===source}"`)).join("")}</div>
     <div class="folder-tools">${controls}${button("manage",t("管理文件夹","Manage folders"))}
@@ -54,7 +69,7 @@ export function folderTools(state,collection) {
 export function folderGrid(state,collection) {
   const info=state.wallpaper.folders;
   if(!collection.total) {
-    const empty=collection.query||collection.kind!=="all"||collection.root?t("没有匹配的壁纸","No matching wallpapers"):
+    const empty=collection.query||collection.kind!=="all"||collection.root||collection.tag?t("没有匹配的壁纸","No matching wallpapers"):
       ({disk:t("添加图片或视频所在的文件夹，原文件保留在原处。","Add a folder of images or videos. Files stay in place."),
         engine:t("未找到项目。可添加创意工坊的 431960 目录或包含 project.json 的文件夹。","Add a Workshop 431960 folder or a folder containing project.json."),
         favorites:t("点击文件夹壁纸上的爱心即可收藏。","Use the heart on a folder wallpaper to save it here."),
@@ -65,10 +80,12 @@ export function folderGrid(state,collection) {
     const active=state.wallpaper.displays.some(d=>d.wallpaperId===item.id&&["playing","paused"].includes(d.state));
     const poster=item.thumbnail?`<img src="${h(item.thumbnail)}" loading="lazy" decoding="async" alt="">`:"";
     const hover=item.kind==="video"&&item.url?` data-hover-video="${h(item.url)}"`:"";
+    const labels=collection.index.get(item.id)||[];
+    const badge=labels.length?`<span class="folder-tag" title="${h(labels.join(" · "))}">${h(labels[0])}${labels.length>1?` +${labels.length-1}`:""}</span>`:"";
     return `<article class="folder-tile">
       <button data-folder="detail" data-key="${item.id}" class="folder-cover"${hover} title="${h(item.title)}">
         <span class="folder-placeholder">${item.kind==="video"?"▷":kindName(item.kind)}</span>${poster}
-        <span class="folder-caption"><strong>${h(item.title)}</strong><small>${kindName(item.kind)} · ${wallpaperBytes(item.bytes)}</small></span>
+        <span class="folder-caption"><strong>${h(item.title)}</strong><small>${kindName(item.kind)} · ${wallpaperBytes(item.bytes)}${badge}</small></span>
         ${active?`<span class="folder-active">${t("使用中","In use")}</span>`:""}
       </button>${star(item.id,collection.favorites.has(item.id))}</article>`;
   }).join("");
@@ -93,6 +110,30 @@ function manageFolders(state) {
     ${info?.skipped?t(`已跳过 ${info.skipped} 个不完整、不可读或不支持的项目。`,`Skipped ${info.skipped} incomplete, inaccessible or unsupported items.`):""}</p>
     <div class="folder-row">${button("addFolder",t("＋ 添加文件夹","＋ Add folder"),"",`class="folder-primary" ${disabled}`)}
     ${button("scanFolders",info?.scanning?t("扫描中…","Scanning…"):t("重新扫描","Rescan"),"",disabled)}</div>`;
+}
+const tagInput=(name="")=>`<input data-tag-input maxlength="32" autocomplete="off" value="${h(name)}"
+  aria-label="${name?h(t(`重命名标签 ${name}`,`Rename tag ${name}`)):t("标签名称","Tag name")}"
+  placeholder="${t("输入标签名称","Enter a tag name")}">`;
+const addTag=id=>`<div class="folder-row folder-tag-editor">${tagInput()}
+  ${button("newTag",id?t("创建并添加","Create and add"):t("创建标签","Create tag"),id)}</div>`;
+function manageTags(state) {
+  const rows=tagsFor(state).map(({name,ids})=>`<li class="folder-tag-editor">
+    ${state.folderBrowse.confirmTag===name?
+      `<strong>${h(t(`删除标签“${name}”？`,`Delete tag “${name}”?`))}</strong>
+      ${button("confirmTag",t("取消","Cancel"))}${button("deleteTag",t("确认删除","Delete tag"),name)}`:
+      `${tagInput(name)}<small>${ids.length} ${t("项","items")}</small>
+      ${button("renameTag",t("重命名","Rename"),name)}${button("confirmTag",t("删除","Delete"),name)}`}
+  </li>`).join("");
+  return `<h2>${t("管理壁纸标签","Manage wallpaper tags")}</h2>
+    <p>${t("打开壁纸详情即可添加多个标签。搜索框支持壁纸名称和标签。标签仅保存在本机，删除标签会保留原文件。",
+      "Add tags in wallpaper details and search by title or tag. Tags are saved locally. Deleting a tag keeps the files.")}</p>
+    ${addTag("")}${rows?`<ul>${rows}</ul>`:""}`;
+}
+function detailTags(state,id) {
+  const chips=tagsFor(state).map(({name,ids})=>button("toggleTag",name,name,
+    `aria-pressed="${ids.includes(id)}"`)).join("");
+  return `<section class="folder-tags"><strong>${t("标签","Tags")}</strong>
+    ${chips?`<div class="folder-row">${chips}</div>`:""}${addTag(id)}</section>`;
 }
 function engineMonitor(state,display) {
   if(!display)return null;
@@ -134,7 +175,9 @@ function detailControls(state,item) {
     <small>${kindName(item.kind)} · ${wallpaperBytes(item.bytes)} · ${h(folders.roots.find(r=>r.id===item.rootId)?.name||"")}</small>
     ${player}${engine}
     <div class="folder-row">${button("revealFile",t("在资源管理器中显示","Show in File Explorer"),item.id,folders.scanning?"disabled":"")}
-    ${item.url||item.thumbnail?button("color",t("从壁纸取色并预览桌面外观","Preview desktop style from wallpaper")):""}</div>`;
+    ${item.url||item.thumbnail?button("color",t("从壁纸取色并预览桌面外观","Preview desktop style from wallpaper")):""}
+    ${state.folderBrowse.random?button("random",t("再选一张","Pick another"),"",folders.scanning?"disabled":""):""}</div>
+    ${detailTags(state,item.id)}`;
 }
 
 export function syncFolderDialog(list,state) {
@@ -159,9 +202,16 @@ export function syncFolderDialog(list,state) {
       '<div class="folder-controls"></div><p class="folder-feedback" role="status"></p>';
   }
   const controls=dialog.querySelector(".folder-controls");
-  const markup=manage?manageFolders(state):detailControls(state,item);
-  if(controls.dataset.markup!==markup){controls.innerHTML=markup;controls.dataset.markup=markup;}
-  dialog.querySelector(".folder-feedback").textContent=wallpaperNotice(state)||state.folderBrowse.feedback||"";
+  const markup=manage==="tags"?manageTags(state):manage?manageFolders(state):detailControls(state,item);
+  if(controls.dataset.markup!==markup){
+    // Keep the edited row visible when rebuilding a long tag list.
+    const selector=manage==="tags"?"ul":".folder-tags .folder-row:not(.folder-tag-editor)";
+    const scroll=controls.querySelector(selector)?.scrollTop;
+    controls.innerHTML=markup;controls.dataset.markup=markup;
+    const rows=controls.querySelector(selector);
+    if(rows&&scroll)rows.scrollTop=scroll;
+  }
+  dialog.querySelector(".folder-feedback").textContent=[wallpaperNotice(state),state.folderBrowse.feedback].filter(Boolean).join(" ");
   if(!dialog.open)dialog.showModal();
 }
 
@@ -188,7 +238,7 @@ function sampleColor(media) {
 
 export function mountFolderBrowser(root,getState,dispatch,send,previewColor) {
   const browse=(patch,first=false)=>dispatch({type:"folder-browse",patch:{feedback:"",...patch},first});
-  const close=()=>browse({manage:false,detail:""});
+  const close=()=>browse({manage:false,detail:"",random:false,confirmTag:""});
   let hoverTimer,hoverCard;
   function stopHover() {
     clearTimeout(hoverTimer);
@@ -214,6 +264,11 @@ export function mountFolderBrowser(root,getState,dispatch,send,previewColor) {
   root.addEventListener("cancel",event=>{
     if(event.target.matches("[data-folder-dialog]")){event.preventDefault();close();}
   },true);
+  root.addEventListener("keydown",event=>{
+    if(event.key!=="Enter"||event.isComposing||!event.target.matches("[data-tag-input]"))return;
+    event.preventDefault();
+    event.target.closest(".folder-tag-editor").querySelector("[data-folder]").click();
+  });
   root.addEventListener("error",event=>{
     const preview=event.target.closest?.(".folder-preview");
     if(preview){event.target.hidden=true;preview.querySelector("small").hidden=false;}
@@ -227,10 +282,39 @@ export function mountFolderBrowser(root,getState,dispatch,send,previewColor) {
     const display=selected(state)?.id;
     if(action==="source"||action==="manage") {
       const manage=action==="manage";
-      browse(manage?{manage:true,detail:""}:{source:key,root:"",manage:false,detail:""},true);
+      browse(manage?{manage:true,detail:""}:{source:key,root:"",tag:"",manage:false,detail:""},true);
       if((manage||key!=="managed")&&!info?.loaded&&!info?.scanning)send("scanFolders");
     } else if(action==="close")close();
-    else if(action==="detail")browse({detail:key,manage:false,monitor:null});
+    else if(action==="detail")browse({detail:key,manage:false,random:false,monitor:null});
+    else if(action==="random") {
+      const matches=localCollection(state).matches||[];
+      const detail=randomPreview(matches,state.folderBrowse.lastRandom);
+      // Like opening a tile, preview never sends playback or WE commands.
+      if(detail)browse({detail,manage:false,random:matches.length>1,lastRandom:detail,monitor:null});
+      else browse({random:false,feedback:t("没有匹配的壁纸","No matching wallpapers")});
+    }
+    else if(action==="tags")browse({manage:"tags",detail:"",confirmTag:""});
+    else if(action==="confirmTag")browse({confirmTag:key});
+    else if(["newTag","renameTag","toggleTag","deleteTag"].includes(action)) {
+      const view=state.folderBrowse;
+      if(action==="deleteTag"&&key!==view.confirmTag)return;
+      const input=button.closest(".folder-tag-editor")?.querySelector("[data-tag-input]");
+      const tags=editTags(tagsFor(state),action,action==="newTag"?input.value:key,
+        action==="renameTag"?input.value:view.detail);
+      if(!tags) {
+        browse({feedback:action==="toggleTag"?t("标签关联已达上限，请先移除部分关联。",
+          "Tag assignment limit reached. Remove some assignments first."):
+          t("请使用不重复的标签名，限 1–32 个字符，不能包含路径分隔符或控制字符。最多 64 个标签。",
+          "Use a unique name with 1–32 characters, without path separators or control characters. Limit 64 tags.")});
+        return;
+      }
+      const patch={tags,confirmTag:""};
+      if(view.tag===key&&action==="renameTag")patch.tag=input.value.trim().normalize("NFC");
+      if(view.tag===key&&action==="deleteTag")patch.tag="";
+      if(!saveTags(tags))patch.feedback=t("本机存储不可用，标签更改仅在本次会话生效。",
+        "Local storage unavailable. Tag changes will only last for this session.");
+      browse(patch);
+    }
     else if(action==="color") {
       let color="";
       try{color=sampleColor(root.querySelector(".folder-preview :is(img,video)"));}catch{}
@@ -256,7 +340,7 @@ export function mountFolderBrowser(root,getState,dispatch,send,previewColor) {
   root.addEventListener("change",event=>{
     const {value,checked,dataset}=event.target;
     switch(dataset.folderSelect) {
-      case "sort":case "root":browse({[dataset.folderSelect]:value},true);break;
+      case "sort":case "root":case "tag":browse({[dataset.folderSelect]:value},true);break;
       case "display":dispatch({type:"wallpaper-display",display:value});break;
       case "monitor":browse({monitor:value===""?null:{display:selected(getState()).id,index:Number(value)}});break;
       case "rotation":send("folderRotation",{display:selected(getState()).id,value:Number(value)});break;

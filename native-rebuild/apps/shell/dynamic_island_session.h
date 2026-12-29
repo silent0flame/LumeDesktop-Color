@@ -94,6 +94,7 @@ public:
     void Update(dynamic_island::Media);
     void UpdateExternal(dynamic_island::Media);
     void SetEnglish(bool);
+    void SetWallpaperAccent(std::optional<unsigned> color,unsigned strength);
     void RefreshTodos();
     // Re-reads the weather component for compact widgets.
     void RefreshWeather();

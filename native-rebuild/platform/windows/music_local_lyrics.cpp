@@ -96,7 +96,65 @@ std::string EmbeddedLyrics(const std::filesystem::path& source) {
     return text;
 }
 
+LocalLyricsResult ReadLrcFile(HANDLE handle, const std::filesystem::path& path, double duration,
+                               const std::function<bool()>& stop) {
+    LARGE_INTEGER size{};
+    if (!PlainDiskFile(handle, path) ||
+        !GetFileSizeEx(handle, &size) || size.QuadPart < 0 ||
+        static_cast<unsigned long long>(size.QuadPart) > kLyricsMaxFileBytes) return {{}, "file-limit"};
+    Handle event{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
+    if (!event.value) return {{}, "read"};
+    std::string bytes(static_cast<std::size_t>(size.QuadPart), '\0');
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    std::size_t offset = 0;
+    while (offset < bytes.size()) {
+        if (stop() || std::chrono::steady_clock::now() >= deadline) return {{}, "cancelled"};
+        OVERLAPPED overlapped{};
+        overlapped.hEvent = event.value;
+        overlapped.Offset = static_cast<DWORD>(offset);
+        ResetEvent(event.value);
+        DWORD received = 0;
+        const auto count = static_cast<DWORD>(std::min<std::size_t>(16384, bytes.size() - offset));
+        if (!ReadFile(handle, bytes.data() + offset, count, &received, &overlapped)) {
+            if (GetLastError() != ERROR_IO_PENDING) return {{}, "read"};
+            while (WaitForSingleObject(event.value, 10) == WAIT_TIMEOUT) {
+                if (stop() || std::chrono::steady_clock::now() >= deadline) {
+                    CancelIoEx(handle, &overlapped);
+                    GetOverlappedResult(handle, &overlapped, &received, TRUE);
+                    return {{}, "cancelled"};
+                }
+            }
+            if (!GetOverlappedResult(handle, &overlapped, &received, TRUE)) return {{}, "read"};
+        }
+        if (!received) return {{}, "read"};
+        offset += received;
+    }
+    if (stop()) return {{}, "cancelled"};
+    if (!SameResolvedPath(handle, path)) return {{}, "invalid-path"};
+    return ParseLrc(LyricsText(std::move(bytes)), duration);
+}
+
 }  // namespace
+
+LocalLyricsResult LoadLyricsFile(const std::filesystem::path& path, double duration,
+                                 const std::function<bool()>& cancelled) noexcept {
+    try {
+        const auto stop = [&] { return cancelled && cancelled(); };
+        if (stop()) return {{}, "cancelled"};
+        const auto root = path.root_path().wstring();
+        if (!path.is_absolute() || root.size() != 3 || root[1] != L':' ||
+            path.wstring().find(L':', 2) != std::wstring::npos || path.extension() != L".lrc" ||
+            path != path.lexically_normal() || GetDriveTypeW(root.c_str()) == DRIVE_REMOTE) return {{}, "not-local"};
+        const auto attrs = GetFileAttributesW(path.parent_path().c_str());
+        if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) return {{}, "missing"};
+        Handle file{CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+            nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OVERLAPPED, nullptr)};
+        if (file.value == INVALID_HANDLE_VALUE) return {{}, "missing"};
+        return ReadLrcFile(file.value, path, duration, stop);
+    } catch (...) {
+        return {{}, "invalid"};
+    }
+}
 
 LocalLyricsResult LoadLocalLyrics(const Track& track, const std::function<bool()>& cancelled) noexcept {
     try {
@@ -125,40 +183,10 @@ LocalLyricsResult LoadLocalLyrics(const Track& track, const std::function<bool()
             if (parsed.lines.empty()) return {{}, "missing"};
             return parsed;
         }
-        LARGE_INTEGER size{};
-        if (!PlainDiskFile(file.value, path) || !SameResolvedPath(audio.value, source) ||
-            !GetFileSizeEx(file.value, &size) || size.QuadPart < 0 ||
-            static_cast<unsigned long long>(size.QuadPart) > kLyricsMaxFileBytes) return {{}, "file-limit"};
-        Handle event{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
-        if (!event.value) return {{}, "read"};
-        std::string bytes(static_cast<std::size_t>(size.QuadPart), '\0');
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-        std::size_t offset = 0;
-        while (offset < bytes.size()) {
-            if (stop() || std::chrono::steady_clock::now() >= deadline) return {{}, "cancelled"};
-            OVERLAPPED overlapped{};
-            overlapped.hEvent = event.value;
-            overlapped.Offset = static_cast<DWORD>(offset);
-            ResetEvent(event.value);
-            DWORD received = 0;
-            const auto count = static_cast<DWORD>(std::min<std::size_t>(16384, bytes.size() - offset));
-            if (!ReadFile(file.value, bytes.data() + offset, count, &received, &overlapped)) {
-                if (GetLastError() != ERROR_IO_PENDING) return {{}, "read"};
-                while (WaitForSingleObject(event.value, 10) == WAIT_TIMEOUT) {
-                    if (stop() || std::chrono::steady_clock::now() >= deadline) {
-                        CancelIoEx(file.value, &overlapped);
-                        GetOverlappedResult(file.value, &overlapped, &received, TRUE);
-                        return {{}, "cancelled"};
-                    }
-                }
-                if (!GetOverlappedResult(file.value, &overlapped, &received, TRUE)) return {{}, "read"};
-            }
-            if (!received) return {{}, "read"};
-            offset += received;
-        }
-        if (stop()) return {{}, "cancelled"};
-        if (!SameResolvedPath(audio.value, source) || !SameResolvedPath(file.value, path)) return {{}, "invalid-path"};
-        return ParseLrc(LyricsText(std::move(bytes)), track.duration);
+        if (!SameResolvedPath(audio.value, source)) return {{}, "invalid-path"};
+        auto result = ReadLrcFile(file.value, path, track.duration, stop);
+        if (!SameResolvedPath(audio.value, source)) return {{}, "invalid-path"};
+        return result;
     } catch (...) {
         return {{}, "invalid"};
     }

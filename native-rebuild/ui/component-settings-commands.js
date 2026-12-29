@@ -30,6 +30,7 @@ const toggles={
   'pomodoro-autoStart':['pomodoro','autoStart','autoStart'],'pomodoro-sound':['pomodoro','sound','sound'],
   'countdown-yearly':['countdown','yearly','yearly'],
   'moments-shuffle':['moments','shuffle','shuffle'],
+  'spectrum-followCover':['spectrum','followCover','followCover'],
   'dock-reflection':['dock','reflection','reflection'],'dock-show-running':['dock','showRunning','showRunning'],
   ...Object.fromEntries(['animation','animateRestore','animateLaunch','animateClose'].map(key=>['dock-'+key,['dock',key,key]])),
   'dock-launchpad-enabled':['dock','launchpadEnabled','launchpadEnabled'],

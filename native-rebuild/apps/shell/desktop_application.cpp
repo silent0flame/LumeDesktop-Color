@@ -57,6 +57,7 @@
 #include "apps/shell/clock_session.h"
 #include <objbase.h>
 #include <array>
+#include <atomic>
 #include <filesystem>
 #include <deque>
 #include <set>
@@ -91,11 +92,13 @@ MinimizeAnimationScope AnimationScope(const DesktopApplicationOptions& options) 
 }
 WallpaperSessionOptions WallpaperOptions(const DesktopApplicationOptions& options,
     const application_settings::Preferences::PerformanceSettings& performanceSettings,
+    std::function<void(unsigned)> wallpaperAccent,
     std::function<void(std::string,std::string)> downloaded,
     std::function<void(std::string,std::string,std::function<void(std::string)>)> authorize) {
     auto wallpaper=options.wallpaperOptions;
     wallpaper.verification=options.verification;
     wallpaper.performanceSettings=performanceSettings;
+    if(!options.verification)wallpaper.wallpaperAccent=std::move(wallpaperAccent);
     if(!wallpaper.downloadCompleted)wallpaper.downloadCompleted=std::move(downloaded);
     if(!options.verification)wallpaper.authorizeDownload=std::move(authorize);
     return wallpaper;
@@ -292,11 +295,18 @@ struct DesktopApplication::State {
                 return result;
             });
     }
-    // Music from another player, for its minimized window in the Dock.
+    // Keep a single decoded image for the Dock and every spectrum instance.
+    void CacheArtwork(const std::string& artwork){
+        if(artwork==dockCoverKey)return;
+        dockCoverKey=artwork;
+        dockCover=artwork.empty()?nullptr:platform::windows::DecodeMediaArtwork(artwork);
+        coverSampled=false;
+        coverAccent.reset();
+    }
     std::optional<NowPlaying> NowPlayingCover() {
         const auto media=systemMedia.Snapshot();
         if(!media||media->app.empty()||media->artwork.empty())return std::nullopt;
-        if(media->artwork!=dockCoverKey){dockCoverKey=media->artwork;dockCover=platform::windows::DecodeMediaArtwork(dockCoverKey);}
+        CacheArtwork(media->artwork);
         if(!dockCover)return std::nullopt;
         return NowPlaying{media->app,dockCover};
     }
@@ -477,7 +487,9 @@ struct DesktopApplication::State {
             [this,instance](std::string path,SpectrumSession::Notify notify){
                 // 打开设置 on a widget shows that widget's settings.
                 auto open=[this,file=path]{spectrum.Show(file);Open(ManagerPage::Spectrum);};
-                return std::make_unique<SpectrumSession>(instance,std::move(path),std::move(notify),std::move(open));},
+                auto session=std::make_unique<SpectrumSession>(instance,std::move(path),std::move(notify),std::move(open));
+                session->SetWallpaperAccent(glassSettings.AccentFor("spectrum"));
+                return session;},
             [](const SpectrumSession& session){return session.Snapshot().window.enabled;}),
         almanac(this->options.almanacPreferencesPath,ui::PageCommand::AlmanacInstanceFirst,ui::PageCommand::AlmanacEnable,
             Notifier(ManagerPage::Almanac),
@@ -506,6 +518,8 @@ struct DesktopApplication::State {
             Notifier(ManagerPage::Dock),
             [this]{Open(ManagerPage::Home);},[this]{Open(ManagerPage::Dock);},[this]{return visible;}),
         systemMedia(),
+        externalLyrics(this->options.dynamicIslandPreferencesPath.empty()||this->options.verification?
+            std::filesystem::path{}:std::filesystem::u8path(this->options.dynamicIslandPreferencesPath).parent_path()/L"Lyrics"),
         dynamicIsland(instance, IslandOptions()),
         desktopIcons(instance,this->options.desktopIconsPreferencesPath,
             Notifier(ManagerPage::Icons),
@@ -531,6 +545,7 @@ struct DesktopApplication::State {
                 return wallpaper.SetPerformanceSettings(settings);
             }),
         wallpaper(instance,WallpaperOptions(this->options,applicationSettings.PerformanceSettings(),
+            [this](unsigned rgb){pendingWallpaperColor.store(rgb);Wake();},
             [this](std::string id,std::string source){if(!exiting)account.RecordWallpaperDownload(std::move(id),std::move(source));},
             [this](std::string id,std::string source,std::function<void(std::string)> completed){
                 if(exiting){completed("WALLPAPER_CANCELLED");return;}
@@ -601,6 +616,7 @@ struct DesktopApplication::State {
         window.ConfigureThreadWake(lume::window_ids::ShellWakeMessage,[this]{DrainPendingWork();});
         window.ConfigureApplicationCommands([this](std::wstring_view message){
             if(exiting)return;
+            const bool wasFollowing=glassSettings.FollowsWallpaper();
             if(const auto report=ParseDiagnosticReportCommand(message)) {
                 if(report->action=="open-logs")OpenLogFolder();
                 else if(report->action=="open-help")
@@ -630,7 +646,13 @@ struct DesktopApplication::State {
             }
             else if(const auto toolsReply=dynamicIsland.HandleTools(message))Post(*toolsReply);
             else if(const auto appearanceReply=dynamicIsland.HandleAppearance(message)){Post(*appearanceReply);Wake();}
-            else if(const auto glassReply=glassSettings.Handle(message))Post(*glassReply);
+            else if(const auto glassReply=glassSettings.Handle(message)){
+                if(glassReply->find(L"\"wallpaper-accent-state\"")!=std::wstring::npos){
+                    ApplyWallpaperAccent();
+                    if(!wasFollowing&&glassSettings.FollowsWallpaper())wallpaper.RefreshAccent();
+                }
+                Post(*glassReply);
+            }
             else if(const auto boardReply=todoBoard.Handle(message))Post(*boardReply);
             else if(const auto replies=NotesReply(message)) {
                 for(const auto& reply:*replies)Post(reply);
@@ -818,9 +840,30 @@ struct DesktopApplication::State {
     // Once a second: another player's track, position and state are only
     // learnt by asking. Lume's own playback arrives through DrainPendingWork.
     inline static State* externalMusicOwner=nullptr;
+    void RefreshSpectrumCover(){
+        bool wanted=false;
+        spectrum.ForEach([&](SpectrumSession& session){
+            const auto& prefs=session.Snapshot();
+            if(prefs.window.enabled&&prefs.followCover)wanted=true;
+        });
+        if(wanted){
+            const auto media=systemMedia.Snapshot();
+            if(media&&media->available)CacheArtwork(media->artwork);
+            else CacheArtwork({});
+            if(!coverSampled){
+                coverAccent=dockCover?platform::windows::MediaArtworkAccent(dockCover):std::nullopt;
+                coverSampled=true;
+            }
+        }
+        spectrum.ForEach([&](SpectrumSession& session){
+            session.SetCoverAccent(wanted?coverAccent:std::nullopt);
+        });
+    }
     static void CALLBACK ExternalMusicTick(HWND,UINT,UINT_PTR,DWORD){
         auto* self=externalMusicOwner;
-        if(!self||self->exiting||self->appliedGameIdle||!self->MusicWidgetOnDesktop())return;
+        if(!self||self->exiting||self->appliedGameIdle)return;
+        self->RefreshSpectrumCover();
+        if(!self->MusicWidgetOnDesktop())return;
         const auto own=self->BuiltInMusicEnabled()?self->music.Snapshot():music::MusicSnapshot{};
         if(!own.current)self->FeedMusicWidgets(own);
     }
@@ -1255,7 +1298,18 @@ struct DesktopApplication::State {
         }
         return idle;
     }
+    void ApplyWallpaperAccent(){
+        dynamicIsland.SetWallpaperAccent(glassSettings.AccentFor("dynamicIsland"),glassSettings.AccentStrength());
+        const auto rgb=glassSettings.AccentFor("spectrum");
+        spectrum.ForEach([&](SpectrumSession& session){session.SetWallpaperAccent(rgb);});
+    }
     void DrainPendingWork(){
+        // Only the UI thread may touch widget instances or their material settings.
+        const auto rgb=pendingWallpaperColor.exchange(NoWallpaperColor);
+        if(!exiting&&rgb!=NoWallpaperColor&&glassSettings.SetWallpaperColor(rgb)){
+            ApplyWallpaperAccent();
+            if(ready&&visible)Post(glassSettings.AccentState());
+        }
         if (!exiting && appliedGameIdle!=desiredGameIdle) {
             appliedGameIdle=desiredGameIdle;
             dock.SetGameIdle(appliedGameIdle);
@@ -1303,6 +1357,7 @@ struct DesktopApplication::State {
         Post(dynamicIsland.State());
         Post(dynamicIsland.NotificationsState());
         Post(glassSettings.State());
+        Post(glassSettings.AccentState());
         Post(desktopIcons.State());
         Post(taskbar.State());
         if(options.minimizeVisible)Post(minimize.State());
@@ -1508,6 +1563,8 @@ struct DesktopApplication::State {
     ExternalLyrics externalLyrics;
     std::string dockCoverKey;
     std::shared_ptr<const platform::windows::WidgetBitmap> dockCover;
+    bool coverSampled=false;
+    std::optional<unsigned> coverAccent;
     DynamicIslandSession dynamicIsland;
     lume::platform::windows::MusicCoverResolver islandCovers{[this]{Wake();}};
     IslandMediaAdapter islandMediaAdapter{
@@ -1521,6 +1578,8 @@ struct DesktopApplication::State {
     TaskbarSession taskbar;
     MinimizeAnimationSession minimize;
     ApplicationSettingsSession applicationSettings;
+    static constexpr unsigned NoWallpaperColor=0x1000000;
+    std::atomic<unsigned> pendingWallpaperColor{NoWallpaperColor};
     WallpaperSession wallpaper;
     MusicBackgroundSession musicBackground;
     AccountSession account;

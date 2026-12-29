@@ -281,6 +281,10 @@ void CheckCloudMusicProgress() {
     Check(clock.Update(false,true,{},51200)==0.,"new track clears old estimate");
     dynamic_island::Model model;
     dynamic_island::Media media{7,"progress",GreenArtwork,L"Forest",L"Lume",true,true,0,180};
+    const auto artworkAccent = MediaArtworkAccent(DecodeMediaArtwork(GreenArtwork));
+    Check(artworkAccent && ((*artworkAccent >> 8) & 255) > 220 &&
+        !MediaArtworkAccent({}) && !MediaArtworkAccent(std::make_shared<WidgetBitmap>()),
+        "spectrum shares the island cover accent and leaves missing artwork unset");
     media.app="cloudmusic.exe";
     media.estimatedPosition=65;
     model.Update(media);
@@ -547,6 +551,31 @@ void AppearanceScenario(bool exportSample=false) {
               "settled capsule buffer covers its surface without expanded-panel padding");
         Check(colorCount(GreenArtwork,0xff008000)>200,"late green cover updates background on same track");
         Check(colorCount("invalid",0xffff0000)>200,"bad cover clears last color and restores red tint");
+        // Use synthetic cue times far apart, so rendering never relies on
+        // sleeping to reach a particular word boundary.
+        view.media.artwork.clear();
+        view.media.spectrum.fill(.5f);
+        view.media.app="cloudmusic.exe";
+        view.media.localLyrics=true;
+        view.media.lyrics=std::make_shared<const std::vector<dynamic_island::LyricCue>>(
+            std::vector<dynamic_island::LyricCue>{{0,30,L"MMMMMMMM",{{10,20,4},{20,30,8}}}});
+        const auto litPixels=[&](double seconds,bool estimated=false){
+            view.media.positionKnown=!estimated;
+            view.media.position=estimated?0:seconds;
+            if(estimated)view.media.estimatedPosition=seconds;
+            else view.media.estimatedPosition.reset();
+            window.Update(view);window.Settle();
+            const auto frame=window.Frame();
+            return std::count_if(frame.pixels.begin(),frame.pixels.end(),[](auto pixel){
+                return (pixel&255)>150&&((pixel>>8)&255)>150&&((pixel>>16)&255)>150;
+            });
+        };
+        const auto beforeWords=litPixels(1),firstWord=litPixels(11),lastWord=litPixels(21);
+        Check(beforeWords<firstWord&&firstWord<lastWord&&litPixels(1)==beforeWords,
+            "native lyrics highlight both words at their timestamps and reset on backward seek");
+        const auto measuredLine=window.Frame().pixels;
+        litPixels(1,true);
+        Check(window.Frame().pixels!=measuredLine,"estimated local lyrics visibly mark approximate playback");
         window.Stop();
     }
     b=a;b.copyPopupEnabled=false;Check(a!=b,"clipboard popup participates in display comparison");

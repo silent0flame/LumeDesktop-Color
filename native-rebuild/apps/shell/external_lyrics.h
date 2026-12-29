@@ -1,6 +1,7 @@
 #pragma once
 #include "core/dynamic_island/island_model.h"
 #include "core/music/music_lyrics.h"
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <thread>
@@ -16,14 +17,12 @@ dynamic_island::LyricCues LyricCuesOf(const std::vector<music::LyricLine>& lines
 
 // Lyrics for music another program plays (QQ Music, NetEase Cloud Music, ...).
 // Windows hands over only title, artist and, from some players, the position:
-// the lyrics are looked up by title and artist in the online catalogues
-// (NetEase, KuGou, QQ; no account needed) on a background thread and cached.
-// QQ Music's position is read from its window (PlayerPosition). Players without
-// a measured position keep their track information and transport controls;
-// synchronized lyrics require a real timeline, including after a seek.
+// prefer the user's profile Lyrics folder. The existing catalogue fallback
+// runs only with a measured clock. Approximate NetEase playback can display
+// local cues, and never starts a catalogue request.
 class ExternalLyrics final {
 public:
-    ExternalLyrics();
+    explicit ExternalLyrics(std::filesystem::path folder = {});
     ~ExternalLyrics();
     ExternalLyrics(const ExternalLyrics&) = delete;
     ExternalLyrics& operator=(const ExternalLyrics&) = delete;

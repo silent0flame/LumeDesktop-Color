@@ -61,7 +61,7 @@ add_library(lume-music-online STATIC
 target_include_directories(lume-music-online PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(lume-music-online PUBLIC cxx_std_17)
 target_compile_definitions(lume-music-online PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_link_libraries(lume-music-online PUBLIC lume-music-accounts lume-core)
+target_link_libraries(lume-music-online PUBLIC lume-music-accounts lume-core PRIVATE lume-music-local)
 lume_enable_native_warnings(lume-music-online)
 
 add_library(lume-music-desktop-session STATIC apps/shell/music_desktop_session.cpp)

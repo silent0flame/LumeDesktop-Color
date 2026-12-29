@@ -327,6 +327,7 @@ void FolderLibrary::Scan(const FolderPreferences& prefs,const std::atomic<bool>&
                 item.modified=((static_cast<std::uint64_t>(time.dwHighDateTime)<<32)|time.dwLowDateTime)/10000;
             }
             item.rootId=id;
+            item.poster=poster;
             if(item.Playable())item.url=Lease(previews,item.file,item.id);
             item.thumbnail=item.kind=="image"?item.url:Lease(previews,poster,item.id+"-poster");
             const auto key=item.id;

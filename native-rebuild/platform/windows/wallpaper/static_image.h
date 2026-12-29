@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -41,5 +42,10 @@ StaticImageLoad LoadStaticImage(const std::wstring& localPath,
 void PaintStaticImage(HDC dc, const RECT& bounds, const StaticImage& image);
 // Writes the fitted bitmap as a JPEG (the still shown at sign-in before Lume starts).
 bool SaveStaticImageJpeg(const StaticImage& image, const std::wstring& path);
+
+// Local preview or still only. Uses frame zero of animated previews without
+// changing the single-frame requirement for native wallpaper playback.
+std::optional<unsigned> SampleWallpaperAccent(const std::wstring& path,
+    const std::atomic<bool>* cancellation);
 
 }  // namespace lume::platform::windows::wallpaper

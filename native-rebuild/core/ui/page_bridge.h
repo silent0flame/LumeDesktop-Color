@@ -239,6 +239,7 @@ enum class PageCommand {
     SpectrumWavesSensitivityFirst, SpectrumWavesSensitivityLast = SpectrumWavesSensitivityFirst + 150,
     SpectrumWavesAmplitudeFirst, SpectrumWavesAmplitudeLast = SpectrumWavesAmplitudeFirst + 150,
     SpectrumWavesFallSpeedFirst, SpectrumWavesFallSpeedLast = SpectrumWavesFallSpeedFirst + 150,
+    SpectrumFollowCoverOn, SpectrumFollowCoverOff,
 };
 
 // Only the exact, versioned page protocol is accepted; no normalization.

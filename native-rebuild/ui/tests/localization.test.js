@@ -62,7 +62,7 @@ function renderCases(state = initialState()) {
 const chineseBaseline = {
   "home": "a3a924acef2b8a2aed155fbfd6c603ffaf18fec929e3c451af29304b00b164d2",
   "toolbar": "7de8b1fd505e4b877578c45412b71e09d26dd2b2d290aa8b0a4b768394d3b8ac",
-  "catalog": "f699f0e7320c0bd8cf29fd15629663f45b7f6a18895aef7e214aeddf6584a748",
+  "catalog": "845e7e0ceb70aa2ec0b160b3d6b3e888d871238c33951096160d0e4a44e4b0f7",
   "widgets": "51402d550c8e0798e38d805ef83325920330f98df0cf1a32a0eb63f0cd1416c3",
   "labs": "398c37e5444ed1ebcaa0fcf8651b0ad62f2aae0af24cd494c7bd122a83c82cca",
   "library": "e95dd465b3ea429e1058c850a36df85452dfe2336e5e1f15dc1e3ba06fa0f349",

@@ -14,7 +14,7 @@ std::uint32_t Hue(float degrees,float saturation=.78f){
 }
 }
 void DrawSpectrumBlocks(WidgetCanvas& canvas,float width,float height,const std::vector<float>& levels,
-                        const spectrum::BarStyle& style){
+                        const spectrum::BarStyle& style,std::optional<unsigned> accent){
     if(levels.empty())return;
     // As in the reference: thin solid bars in the 组件颜色, rising from a
     // common baseline at 70%, over a reflection that reaches 40% as far
@@ -22,7 +22,7 @@ void DrawSpectrumBlocks(WidgetCanvas& canvas,float width,float height,const std:
     const float bar=static_cast<float>(style.barWidth),gap=static_cast<float>(style.barGap),pitch=bar+gap;
     const float baseline=std::floor(height*.7f),room=std::max(0.f,baseline-4),stub=2;
     const float total=static_cast<float>(levels.size())*pitch-gap,left=std::floor((width-total)/2);
-    const auto color=static_cast<std::uint32_t>(style.color);
+    const auto color=accent.value_or(static_cast<std::uint32_t>(style.color));
     const float alpha=static_cast<float>(style.alpha)/255.f;
     for(std::size_t i=0;i<levels.size();++i){
         const float x=left+static_cast<float>(i)*pitch;
@@ -40,7 +40,7 @@ void DrawSpectrumBlocks(WidgetCanvas& canvas,float width,float height,const std:
     }
 }
 void DrawSpectrumPulse(WidgetCanvas& canvas,float width,float height,const std::vector<float>& levels,
-                       const spectrum::BarStyle& style){
+                       const spectrum::BarStyle& style,std::optional<unsigned> accent){
     if(levels.empty())return;
     const float bar=static_cast<float>(style.barWidth),gap=static_cast<float>(style.barGap),pitch=bar+gap;
     // As in the reference: a 1 px line and square blocks on a fixed grid. The
@@ -62,7 +62,7 @@ void DrawSpectrumPulse(WidgetCanvas& canvas,float width,float height,const std::
     for(std::size_t i=0;i<levels.size();++i){
         const float t=levels.size()>1?static_cast<float>(i)/static_cast<float>(levels.size()-1):0;
         // Pink, violet, blue, cyan, green, yellow, then orange.
-        const auto color=Hue(330-t*300,.88f);
+        const auto color=accent?*accent:Hue(330-t*300,.88f);
         const float x=left+static_cast<float>(i)*pitch;
         canvas.Rounded({x,baseline-line,bar,line},0,color,.95f);
         const float lit=std::clamp(levels[i],0.f,1.f)*room;
@@ -85,7 +85,7 @@ WidgetRect SpectrumGrip(spectrum::Style style,float width,float height,const spe
     return {left,top,total,std::max(0.f,bottom-top)};
 }
 void DrawSpectrumWaves(WidgetCanvas& canvas,float width,float height,const std::vector<float>& levels,
-                       const spectrum::BarStyle& style){
+                       const spectrum::BarStyle& style,std::optional<unsigned> accent){
     if(levels.empty())return;
     // As in the reference: slim spindles mirrored about the middle line,
     // green through cyan, blue and violet to pink. A resting bar is a short
@@ -95,7 +95,7 @@ void DrawSpectrumWaves(WidgetCanvas& canvas,float width,float height,const std::
     const float total=static_cast<float>(levels.size())*pitch-gap,left=std::floor((width-total)/2);
     for(std::size_t i=0;i<levels.size();++i){
         const float t=levels.size()>1?static_cast<float>(i)/static_cast<float>(levels.size()-1):0;
-        const auto color=Hue(130+t*190,.82f);
+        const auto color=accent?*accent:Hue(130+t*190,.82f);
         const float span=std::max(rest,std::clamp(levels[i],0.f,1.f)*reach*2);
         canvas.Ellipse({left+static_cast<float>(i)*pitch,middle-span/2,bar,span},color,.95f);
     }

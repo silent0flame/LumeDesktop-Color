@@ -106,6 +106,9 @@ int main(){
     // Protocol: per-style settings live under the style name.
     Expect(lume::ui::ParsePageCommand(L"v1|spectrum|enabled|true")==PageCommand::SpectrumEnable,"enable command");
     Expect(lume::ui::ParsePageCommand(L"v1|spectrum|reset")==PageCommand::SpectrumReset,"reset command");
+    Expect(lume::ui::ParsePageCommand(L"v1|spectrum|followCover|true")==PageCommand::SpectrumFollowCoverOn&&
+        lume::ui::ParsePageCommand(L"v1|spectrum|followCover|false")==PageCommand::SpectrumFollowCoverOff&&
+        lume::ui::ParsePageCommand(L"v1|spectrum|followCover|1")==PageCommand::Invalid,"strict cover toggle");
     Expect(lume::ui::ParsePageCommand(L"v1|spectrum|blocks|barWidth|9")==
         static_cast<PageCommand>(static_cast<int>(PageCommand::SpectrumBarWidthFirst)+7),"bar width command");
     Expect(lume::ui::ParsePageCommand(L"v1|spectrum|blocks|barGap|12")==PageCommand::SpectrumBarGapLast,"bar gap command");
@@ -130,6 +133,19 @@ int main(){
     Expect(spectrum::EncodePreferences(prefs,text),"encode");
     spectrum::Preferences decoded;
     Expect(spectrum::DecodePreferences(text,decoded)&&decoded.blocks.barWidth==14&&decoded.blocks.barGap==3,"round trip");
+    {
+        auto autoColor=decoded;
+        Expect(!autoColor.followCover&&autoColor.Accent(0xff0000,0x112233)==0x112233u,
+            "legacy styles do not automatically use album art");
+        autoColor.followCover=true;
+        std::string saved;
+        spectrum::Preferences loaded;
+        Expect(spectrum::EncodePreferences(autoColor,saved)&&spectrum::DecodePreferences(saved,loaded)&&
+            loaded.followCover&&loaded.Accent(0xff0000,0x112233)==0xff0000u&&
+            loaded.Accent({},0x112233)==0x112233u&&!loaded.Accent({},{}),"cover, wallpaper, original color priority");
+        saved.replace(saved.find("\"followCover\":true"),18,"\"followCover\":1");
+        Expect(!spectrum::DecodePreferences(saved,loaded),"reject non-boolean cover preference");
+    }
     Expect(decoded.blocks.motion.sensitivity==100&&decoded.pulse.motion.amplitude==100&&
         decoded.waves.motion.fallSpeed==100&&text.find("sensitivity")==std::string::npos,
         "original preferences preserve the original response and format");
@@ -326,6 +342,14 @@ int main(){
         const auto green=[](std::uint32_t p){return (p>>8)&255;};
         Expect(green(pixel(waveX+2,150))>red(pixel(waveX+2,150)),"样式三 starts green");
         SavePreview(bitmap,L"waves");
+        for(const auto draw:{lume::platform::windows::DrawSpectrumPulse,lume::platform::windows::DrawSpectrumBlocks,
+                             lume::platform::windows::DrawSpectrumWaves}){
+            Expect(canvas.Begin(880,120,96),"accent canvas");
+            draw(canvas,880,120,levels,cyan,0xff0000u);
+            Expect(canvas.Finish(bitmap)&&std::any_of(bitmap.pixels.begin(),bitmap.pixels.end(),
+                [&](auto p){return red(p)>200;})&&std::none_of(bitmap.pixels.begin(),bitmap.pixels.end(),
+                [&](auto p){return blue(p)||green(p);}),"all classic styles follow an accent without changing geometry");
+        }
         // LUME_SPECTRUM_SONG names raw stereo (interleaved) 48 kHz float samples: played through
         // the real analysis at 60 frames a second, a few moments are written as
         // <prefix>-song-<second>.png on a dark backdrop for comparing by eye.
@@ -397,6 +421,12 @@ int main(){
     {
         lume::shell::SpectrumSession session(GetModuleHandleW(nullptr),"spectrum.json",{},[]{},&files);
         Expect(session.Restore()&&!session.Running(),"disabled restore opens nothing");
+        session.SetWallpaperAccent(0x112233);session.SetCoverAccent(0x332211);
+        const auto coverReply=session.HandlePage(PageCommand::SpectrumFollowCoverOn);
+        Expect(coverReply&&coverReply->find(L"\"followCover\":true")!=std::wstring::npos&&session.Snapshot().followCover&&
+            session.Snapshot().blocks.color==0xffffff&&!session.Running(),"cover setting leaves original color and visibility intact");
+        session.SetCoverAccent({});session.SetWallpaperAccent({});
+        session.HandlePage(PageCommand::SpectrumFollowCoverOff);
         auto reply=session.HandlePage(PageCommand::SpectrumEnable);
         Expect(reply&&session.Running()&&session.Handle(),"real spectrum window and capture start");
         Expect(reply->find(L"\"type\":\"spectrum-state\"")!=std::wstring::npos&&reply->find(L"\"material\":\"none\"")!=std::wstring::npos,"state message");

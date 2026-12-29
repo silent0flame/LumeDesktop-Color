@@ -2,6 +2,8 @@ import {t} from './localization.js';
 import {back,escapeHTML as h} from './dom.js';
 import {modules,widgets,localizedItem} from './catalog.js';
 import {createStyleCoordinator,styleIds,surfaceValues} from './desktop-style.js';
+import {mountWallpaperAccent,wallpaperAccentMarkup} from './wallpaper-accent.js';
+import {mountDesktopThemes,desktopThemesMarkup} from './desktop-themes.js';
 
 const symbols={
   taskbar:'M3 5h18v14H3z M3 14h18 M7 16.5h1m3 0h1m3 0h1',
@@ -93,7 +95,7 @@ export function beautyCatalog(view,toolbar,cards){
         </nav>
       </div>
       <div class="beauty-scroll">
-        ${home?studio():''}
+        ${home?studio()+wallpaperAccentMarkup()+desktopThemesMarkup():''}
         ${home?`<h2 class="beauty-section-title">${t('桌面模块','Desktop modules')}</h2>`:''}
         ${lab?`<p class="beauty-note">${t('实验功能默认关闭。可单独启用，也可随时在这里关闭。','Experimental features are off by default. Turn them on or off individually.')}</p>`:''}
         <div class="CardGrid beauty-cards ${home?'beauty-modules':''}" role="region" aria-label="${home?t('桌面美化模块','Desktop styles'):lab?title:t('组件列表','Widgets')}">${cards}</div>
@@ -125,9 +127,13 @@ export function mountBeautyCatalog(root,bridge,notice){
   const selected=new Set(remembered?.ids??styleIds);
   let status='',failed=false;
   const coordinator=createStyleCoordinator({bridge,refresh:sync});
+  const accent=mountWallpaperAccent(root,bridge,sync);
+  const themes=mountDesktopThemes(root,bridge,coordinator,notice,nameOf,sync,accent);
   function sync(){
     const panel=root.querySelector('[data-studio]');
     if(!panel)return;
+    themes.sync();
+    root.querySelector('[data-wallpaper-accent]').inert=themes.busy;
     const find=selector=>panel.querySelector(selector);
     const scope=[...selected].filter(coordinator.ready);
     panel.querySelectorAll('[data-style-id]').forEach(input=>{
@@ -149,8 +155,8 @@ export function mountBeautyCatalog(root,bridge,notice){
     find('[data-style-status]').textContent=coordinator.busy?t('正在应用…','Applying…'):status;
     find('[data-style-status]').classList.toggle('is-error',failed);
     panel.setAttribute('aria-busy',String(coordinator.busy));
-    panel.querySelector('.style-editor').inert=coordinator.busy;
-    root.querySelector('.beauty-cards').inert=coordinator.busy;
+    panel.querySelector('.style-editor').inert=coordinator.busy||themes.busy;
+    root.querySelector('.beauty-cards').inert=coordinator.busy||themes.busy;
     const scene=find('.style-scene');
     scene.style.setProperty('--scene-color',style.color);
     scene.style.setProperty('--scene-strength',style.strength+'%');
@@ -158,7 +164,7 @@ export function mountBeautyCatalog(root,bridge,notice){
     scene.classList.toggle('system-bar',!style.transparent);
   }
   async function apply(restore){
-    if(coordinator.busy)return;
+    if(coordinator.busy||themes.busy)return;
     failed=false;status='';
     try{
       const ids=[...selected].filter(coordinator.ready);
@@ -215,10 +221,13 @@ export function mountBeautyCatalog(root,bridge,notice){
     status='';sync();
   });
   function previewColor(color){
-    if(coordinator.busy||!/^#[0-9a-f]{6}$/i.test(color))return false;
+    if(coordinator.busy||themes.busy||!/^#[0-9a-f]{6}$/i.test(color))return false;
     style.color=color;failed=false;
     status=t('已从壁纸取色，点击“应用外观”后生效。','Color sampled from wallpaper. Select Apply style to save it.');
     sync();return true;
   }
-  return {sync,previewColor,receive:coordinator.receive,get busy(){return coordinator.busy;}};
+  function receive(m){
+    accent.receive(m);themes.receive(m);coordinator.receive(m);
+  }
+  return {sync(){accent.sync();sync();},previewColor,receive,get busy(){return coordinator.busy||themes.busy;}};
 }

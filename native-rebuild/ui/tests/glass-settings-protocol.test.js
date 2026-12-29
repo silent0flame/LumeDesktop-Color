@@ -6,6 +6,20 @@ import {validHostMessage} from '../bridge.js';
 const state=()=>({version:1,type:'glass-settings-state',saved:true,
   components:Object.fromEntries(glassComponents.map(component=>[component,glassDefaults()]))});
 
+test('wallpaper follow validates scopes and permits a real black accent',()=>{
+  const values={enabled:true,strength:45,targets:['dock','clock','spectrum','dynamicIsland']};
+  const snapshot={type:'wallpaper-accent-state',version:1,...values,saved:true,color:0};
+  assert.ok(validGlassSettingsCommand('wallpaperAccent',values));
+  assert.ok(validHostMessage(snapshot));
+  assert.ok(validHostMessage({...snapshot,color:null}));
+  assert.ok(!validHostMessage({...snapshot,color:16777216}));
+  for(const extra of [{strength:-1},{strength:1.5},{strength:101},{enabled:1},{targets:['clock','clock']},
+    {targets:[]},{targets:['notes']},{targets:['taskbar']},{path:'anything'}]){
+    assert.ok(!validGlassSettingsCommand('wallpaperAccent',{...values,...extra}));
+    assert.ok(!validHostMessage({...snapshot,...extra}));
+  }
+});
+
 test('every component has its own complete set of liquid glass defaults',()=>{
   assert.equal(validHostMessage(state()),true);
   const changed=state();changed.components.dock.refThickness=40;

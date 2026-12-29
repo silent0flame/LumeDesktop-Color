@@ -77,6 +77,7 @@ struct SpectrumSession::Impl{
         const std::string style=spectrum::StyleName(prefs.style);
         return json+L",\"style\":\""+std::wstring(style.begin(),style.end())+
             L"\",\"scale\":"+std::to_wstring(spectrum::ScalePercent(w))+
+            L",\"followCover\":"+(prefs.followCover?L"true":L"false")+
             L",\"pulse\":"+bar(prefs.pulse)+L",\"blocks\":"+bar(prefs.blocks)+L",\"waves\":"+bar(prefs.waves)+
             L",\"color\":\""+widget_session::ColorText(prefs.blocks.color)+L"\"}";
     }
@@ -92,13 +93,21 @@ struct SpectrumSession::Impl{
         const bool saved=Apply(next);return State(true,saved);
     }
     bool Running()const{return window.Handle()!=nullptr&&capture.Running();}
+    std::optional<unsigned> coverAccent,wallpaperAccent;
+    void SetAccent(std::optional<unsigned>& source,std::optional<unsigned> rgb){
+        const auto previous=prefs.Accent(coverAccent,wallpaperAccent);
+        source=rgb;
+        if(previous!=prefs.Accent(coverAccent,wallpaperAccent)&&!stopped&&window.Handle()&&window.ContentVisible())
+            window.Paint();
+    }
     void Draw(WidgetCanvas& canvas,float w,float h){
         const auto& bar=prefs.Current();
         const auto count=spectrum::BarCount(w,bar.barWidth,bar.barGap);
         if(shown.size()!=count)shown.assign(count,0.f);
-        if(prefs.style==spectrum::Style::Pulse)DrawSpectrumPulse(canvas,w,h,shown,bar);
-        else if(prefs.style==spectrum::Style::Waves)DrawSpectrumWaves(canvas,w,h,shown,bar);
-        else DrawSpectrumBlocks(canvas,w,h,shown,bar);
+        const auto accent=prefs.Accent(coverAccent,wallpaperAccent);
+        if(prefs.style==spectrum::Style::Pulse)DrawSpectrumPulse(canvas,w,h,shown,bar,accent);
+        else if(prefs.style==spectrum::Style::Waves)DrawSpectrumWaves(canvas,w,h,shown,bar,accent);
+        else DrawSpectrumBlocks(canvas,w,h,shown,bar,accent);
     }
     void StopRuntime(){
         target=nullptr;capture.Stop();pending=false;shown.clear();
@@ -190,6 +199,8 @@ struct SpectrumSession::Impl{
         else switch(command){
             case PageCommand::SpectrumEnable:next.window.enabled=true;break;
             case PageCommand::SpectrumDisable:next.window.enabled=false;break;
+            case PageCommand::SpectrumFollowCoverOn:next.followCover=true;break;
+            case PageCommand::SpectrumFollowCoverOff:next.followCover=false;break;
             case PageCommand::SpectrumStylePulse:next.style=spectrum::Style::Pulse;break;
             case PageCommand::SpectrumStyleBlocks:next.style=spectrum::Style::Blocks;break;
             case PageCommand::SpectrumStyleWaves:next.style=spectrum::Style::Waves;break;
@@ -262,6 +273,8 @@ struct SpectrumSession::Impl{
 SpectrumSession::SpectrumSession(HINSTANCE instance,std::string path,Notify notify,std::function<void()> settings,settings::IFileStore* files):
     impl_(std::make_unique<Impl>(instance,std::move(path),std::move(notify),std::move(settings),files)){}
 SpectrumSession::~SpectrumSession()=default;
+void SpectrumSession::SetWallpaperAccent(std::optional<unsigned> rgb){impl_->SetAccent(impl_->wallpaperAccent,rgb);}
+void SpectrumSession::SetCoverAccent(std::optional<unsigned> rgb){impl_->SetAccent(impl_->coverAccent,rgb);}
 bool SpectrumSession::Restore(){return impl_->Restore();}
 std::optional<std::wstring> SpectrumSession::HandlePage(ui::PageCommand command){return impl_->HandlePage(command);}
 std::wstring SpectrumSession::EditColor(HWND owner){return impl_->EditColor(owner);}

@@ -47,6 +47,7 @@ std::optional<WallpaperPageCommand> ParseWallpaperPageJson(std::wstring_view inp
         else if(name=="download"){command.action=WallpaperAction::Download;hasId=true;}
         else if(name=="remove"){command.action=WallpaperAction::Remove;hasId=true;}
         else if(name=="apply"){command.action=WallpaperAction::Apply;hasId=hasDisplay=true;}
+        else if(name=="applyLocal"){command.action=WallpaperAction::ApplyLocal;hasId=hasDisplay=hasValue=true;}
         else if(name=="applyAll"){command.action=WallpaperAction::ApplyAll;hasId=true;}
         else if(name=="like"){command.action=WallpaperAction::Like;hasId=hasValue=true;}
         else if(name=="stats"){command.action=WallpaperAction::Stats;hasId=true;}
@@ -85,7 +86,7 @@ std::optional<WallpaperPageCommand> ParseWallpaperPageJson(std::wstring_view inp
             } else if(command.action==WallpaperAction::Volume) {
                 if(!value["value"].is_number_integer()||value["value"]<0||value["value"]>100)return {};
                 command.volume=value["value"].get<int>();
-            } else if(command.action==WallpaperAction::Fit) {
+            } else if(command.action==WallpaperAction::Fit||command.action==WallpaperAction::ApplyLocal) {
                 if(!value["value"].is_string())return {};
                 const auto fit=value["value"].get<std::string>();
                 if(fit!="cover"&&fit!="contain")return {};

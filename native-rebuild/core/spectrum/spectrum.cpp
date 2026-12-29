@@ -86,9 +86,14 @@ bool DecodePreferences(const std::string& text,Preferences& out){
         // choice, so it opens on the new default 样式一 and keeps its blocks settings.
         // "waves" (样式三) came later still and is optional; a file without it
         // reads the default.
-        if(!value.is_object()||value.size()<3||value.size()>5||!value.contains("window")||
+        if(!value.is_object()||value.size()<3||value.size()>6||!value.contains("window")||
             !value.contains("style")||!value["style"].is_string()||!value.contains("blocks")||
-            value.size()!=3u+value.contains("pulse")+value.contains("waves")||(value.contains("waves")&&!value.contains("pulse")))return false;
+            value.size()!=3u+value.contains("pulse")+value.contains("waves")+value.contains("followCover")||
+            (value.contains("waves")&&!value.contains("pulse")))return false;
+        if(value.contains("followCover")){
+            if(!value["followCover"].is_boolean())return false;
+            p.followCover=value["followCover"].get<bool>();
+        }
         const auto style=value["style"].get<std::string>();
         if(style=="pulse")p.style=Style::Pulse;else if(style=="blocks")p.style=Style::Blocks;
         else if(style=="waves"&&value.contains("waves"))p.style=Style::Waves;else return false;
@@ -111,7 +116,8 @@ bool EncodePreferences(const Preferences& p,std::string& out){
     std::string window;
     if(!ValidBar(p.pulse)||!ValidBar(p.blocks)||!ValidBar(p.waves)||!widget::Encode(p.window,window,WindowLimits))return false;
     out=std::string("{\"style\":\"")+StyleName(p.style)+"\",\"pulse\":"+WriteBar(p.pulse,false)+
-        ",\"blocks\":"+WriteBar(p.blocks,true)+",\"waves\":"+WriteBar(p.waves,false)+",\"window\":"+window+"}";
+        ",\"blocks\":"+WriteBar(p.blocks,true)+",\"waves\":"+WriteBar(p.waves,false)+
+        (p.followCover?",\"followCover\":true":"")+",\"window\":"+window+"}";
     return true;
 }
 LoadedPreferences PreferencesStore::Load(const std::string& path)const{

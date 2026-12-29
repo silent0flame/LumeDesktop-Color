@@ -283,7 +283,14 @@ export function islandPage(state,tab='settings') {
       ${settingsReset('dynamicIsland-reset',disabled,{currentStyle:true})}
     </div>`;
   const details=
-    `<div class="settings-details"><h3>${t('功能说明','About the island')}</h3><p>${t('胶囊固定在顶部中央，点击展开或收起；展开后鼠标离开几秒会自动收起。','The capsule stays centered at the top and expands or collapses when clicked; it collapses a few seconds after the pointer leaves.')}</p><p>${t('展开后点击其他任意位置即收起；右键胶囊可切换材质。','When expanded, clicking anywhere else collapses it; right-click the capsule to change the material.')}</p><p>${t('播放音乐时显示封面、歌曲、歌手、进度和节奏频谱，并提供切歌与播放控制。','When music is playing, it shows the cover, track, artist, progress and beat spectrum with playback controls.')}</p></div>`;
+    `<div class="settings-details"><h3>${t('功能说明','About the island')}</h3>
+      <p>${t('胶囊固定在顶部中央，点击即可展开或收起。展开后，点击其他位置或移开鼠标几秒即可收起。右键点击胶囊可切换材质。','Click the capsule at the top center to expand or collapse it. Click elsewhere or move the pointer away for a few seconds to collapse it. Right-click to change the material.')}</p>
+      <p>${t('播放音乐时显示封面、歌曲、歌手、进度和节奏频谱，并提供切歌与播放控制。','When music is playing, it shows the cover, track, artist, progress and beat spectrum with playback controls.')}</p>
+      <h3 id="island-local-lyrics">${t('本地歌词','Local lyrics')}</h3>
+      <p>${t('在「设置 → 通用 → 用户数据目录」查看当前路径。在该目录下新建 Lyrics 文件夹，放入带时间戳的 LRC 文件。增强型 LRC 支持逐字高亮。','Find your current folder under Settings → General → User data folder. Create a Lyrics subfolder there and add timed LRC files. Enhanced LRC supports word highlighting.')}</p>
+      <p>${t('灵动岛依次查找「歌手 - 曲名.lrc」「曲名 - 歌手.lrc」「曲名.lrc」。文件名中的斜杠等非法字符请替换为下划线。','The island checks Artist - Title.lrc, Title - Artist.lrc, then Title.lrc. Replace invalid filename characters such as slashes with underscores.')}</p>
+      <p>${t('网易云音乐未提供播放进度时，灵动岛用估算进度显示本地歌词并标注 ≈。中途打开或拖动进度条后，歌词可能不同步。','If NetEase Cloud Music omits the playback position, ≈ marks an estimate used for local lyrics. Starting mid-track or seeking can put lyrics out of sync.')}</p>
+    </div>`;
   const labels={home:t('首页','Home'),music:t('音乐','Music'),todo:t('待办','To-do'),'quick-launch':t('快捷启动','Quick launch'),clock:t('时钟','Clock'),notifications:t('通知','Notifications'),settings:t('设置','Settings'),details:t('详情','Details')};
   const body=tab==='home'?islandHome(state):tab==='settings'?preferences:tab==='details'?details:tab==='todo'?todoBoardMarkup('island'):tab==='notifications'?islandNotificationsPage(state):tab==='tools'?islandToolsPage(state):
     `<div class="island-editor"><h2>${labels[tab]||labels.home}</h2><p class="island-editor__empty">${t('此模块的灵动岛参数将在后续接入。','Island options for this module will be added later.')}</p></div>`;

@@ -133,6 +133,8 @@ export const settingIndex=[
   ['dynamicIsland','home','灵动岛外观预览','Island preview','[data-island-sample] summary','收起 展开 preview'],
   ['dynamicIsland','home','灵动岛渐变色','Island gradient','[data-tint-mode="gradient"]','双色 方向 gradient'],
   ['dynamicIsland','home','灵动岛封面取色','Island cover colors','[data-tint-mode="cover"]','音乐 专辑 随歌曲变化 artwork'],
+  ['dynamicIsland','details','本地歌词','Local lyrics','#island-local-lyrics','LRC 逐字歌词 灵动岛 歌词目录'],
+  ['spectrum','settings','频谱跟随封面','Spectrum cover colors','[data-action="spectrum-followCover"]','专辑封面取色 音乐律动 artwork'],
   ['dynamicIsland','home','灵动岛外观方案','Saved island looks','[data-island-looks] summary','保存 配色 预设 preset'],
   ['dynamicIsland','home','灵动岛显示屏','Island monitor','#island-screen-label','多屏 副屏 显示器 screen display'],
   ['dynamicIsland','home','悬停展开','Expand on hover','.island-expansion','悬停延迟 鼠标 hover delay'],
@@ -158,6 +160,8 @@ export const settingIndex=[
   ['applicationSettings','support','诊断报告','Diagnostic report','[data-settings-text="support"]','日志 反馈 自检 log support'],
   ['labs','','实验室','Labs','.beauty-heading','实验性功能 experimental'],
   ['desktopBeauty','','统一外观','Unified appearance','[data-studio]','统一桌面美化 统一配色 批量应用 主题色 全局材质 桌面风格 desktop style palette'],
+  ['desktopBeauty','','跟随壁纸取色','Match wallpaper','[data-wallpaper-accent]','壁纸联动 自动联动 壁纸颜色 wallpaper color sync'],
+  ['desktopBeauty','','桌面主题','Desktop themes','[data-themes]','保存主题 切换主题 导入主题 导出主题 JSON'],
 ].map(([view,tab,zh,en,selector,aliases])=>({view,tab,zh,en,selector,aliases}));
 
 const normalize=value=>value.normalize('NFKC').toLowerCase().replace(/[\s_-]+/g,'');

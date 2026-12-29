@@ -9,7 +9,13 @@
 namespace lume::dynamic_island {
 // One timed lyric line: seconds into the track; end is the next line's start
 // when the line has no own end.
-struct LyricCue { double start = 0, end = 0; std::wstring text; };
+struct LyricCue {
+    struct Word { double start = 0, end = 0; std::size_t textEnd = 0; };
+    double start = 0, end = 0;
+    std::wstring text;
+    std::vector<Word> words{};
+    std::size_t HighlightedEnd(double position) const;
+};
 using LyricCues = std::shared_ptr<const std::vector<LyricCue>>;
 // Public projection only: no file paths, credentials, playback host or Dock types.
 struct Media {
@@ -22,16 +28,15 @@ struct Media {
     float energy = 0;
     std::array<float, 16> spectrum{};
     std::string app;  // UTF-8 AppUserModelID of the playing program; empty for Lume's own player.
-    // Timed lines of the track, shared and immutable; null without lyrics or
-    // when position is not the true playback position. The island picks the
-    // line itself from position, carried forward while playing.
+    // Timed lines are shared and immutable. The island carries the current
+    // reading forward between snapshots while the player is running.
     LyricCues lyrics;
     // An external player's position is measured, even if its total is unknown.
-    // Only a measured position may drive synchronized lyrics.
     bool positionKnown = false;
-    // Display-only fallback for NetEase when Windows omits its timeline.
-    // Never reported as a measured position or used to synchronize lyrics.
+    // NetEase's approximate display clock stays separate from measured time.
+    // Only local cues may use this clock, marked as approximate in the UI.
     std::optional<double> estimatedPosition;
+    bool localLyrics = false;
 };
 enum class Action { Toggle, Previous, Next, Focus, CancelFocus, Settings, Close, Tick, ExpansionChanged,
                     MaterialNone, MaterialLiquid, MaterialFrosted, Reset, WeatherSettings, PerformanceSettings, MaterialAcrylic };

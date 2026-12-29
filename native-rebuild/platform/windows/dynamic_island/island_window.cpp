@@ -908,8 +908,9 @@ struct IslandWindow::Impl {
     bool fastBars = false;
     double Position() const {
         const auto& media = view.media;
-        double position = media.position;
-        if (media.playing && (media.positionKnown || (media.app.empty() && media.duration > 0)))
+        const bool measured = media.positionKnown || (media.app.empty() && media.duration > 0);
+        double position = measured ? media.position : media.estimatedPosition.value_or(0.);
+        if (media.playing && (measured || media.estimatedPosition))
             position += static_cast<double>(GetTickCount64() - mediaAt) / 1000;
         return media.duration > 0 ? std::min(position, media.duration) : position;
     }
@@ -917,8 +918,9 @@ struct IslandWindow::Impl {
     // more than three seconds past a line end.
     int CueAt(double position) const {
         const auto& cues = *view.media.lyrics;
-        int index = -1;
-        for (int i = 0; i < static_cast<int>(cues.size()); ++i) { if (cues[i].start > position + .05) break; index = i; }
+        const auto next = std::upper_bound(cues.begin(), cues.end(), position,
+            [](double time, const dynamic_island::LyricCue& cue) { return time < cue.start; });
+        const int index = static_cast<int>(next - cues.begin()) - 1;
         if (index < 0 || cues[index].text.empty() || position > cues[index].end + 3) return -1;
         return index;
     }
@@ -945,7 +947,31 @@ struct IslandWindow::Impl {
         const auto& cues = *view.media.lyrics;
         if (index >= static_cast<int>(cues.size())) return;
         const auto& cue = cues[index];
+        if (current && view.media.localLyrics && !view.media.positionKnown && view.media.estimatedPosition) {
+            canvas->Text(L"≈", {area.x, area.y, size, area.height}, size, rgb, alpha * .8f);
+            area.x += size;
+            area.width -= size;
+            if (area.width <= 0) return;
+        }
         const float textWidth = canvas->MeasureText(cue.text, size, WidgetTextWeight::Medium);
+        if (current && !cue.words.empty()) {
+            // Only supplied syllable boundaries advance the highlight. Draw
+            // the complete line twice so the text never shifts as it lights.
+            const auto end = cue.HighlightedEnd(Position());
+            const float lit = end >= cue.text.size() ? textWidth :
+                canvas->MeasureText(cue.text.substr(0, end), size, WidgetTextWeight::Medium);
+            const float offset = std::clamp(lit - area.width * .65f, 0.f, std::max(0.f, textWidth - area.width));
+            const WidgetRect line{area.x - offset, area.y, std::max(area.width, textWidth + 1), area.height};
+            if (canvas->PushClip(area)) {
+                canvas->Text(cue.text, line, size, rgb, alpha * .48f, WidgetTextWeight::Medium);
+                if (lit > 0 && canvas->PushClip({line.x, line.y, lit, line.height})) {
+                    canvas->Text(cue.text, line, size, 0xffffff, alpha, WidgetTextWeight::Medium);
+                    canvas->PopClip();
+                }
+                canvas->PopClip();
+            }
+            return;
+        }
         if (textWidth <= area.width) {
             canvas->Text(cue.text, area, size, rgb, alpha, WidgetTextWeight::Medium);
             return;
@@ -1038,12 +1064,7 @@ struct IslandWindow::Impl {
         const bool estimated = !measured && media.estimatedPosition.has_value();
         const bool hasTime = measured || estimated;
         const bool hasLength = media.duration > 0;
-        double seconds = Position();
-        if (estimated) {
-            seconds = *media.estimatedPosition;
-            if (media.playing) seconds += static_cast<double>(GetTickCount64() - mediaAt) / 1000;
-        }
-        seconds = std::clamp(seconds, 0., hasLength ? media.duration : 604800.);
+        const auto seconds = std::clamp(Position(), 0., hasLength ? media.duration : 604800.);
         const auto elapsed = hasTime ? (estimated ? L"≈" : L"") + Duration(static_cast<unsigned>(seconds)) : L"--:--";
         const auto right = !hasLength ? L"--:--" : measured ?
             L"-" + Duration(static_cast<unsigned>(std::ceil(media.duration - seconds))) :
@@ -3842,4 +3863,9 @@ void IslandWindow::Settle() { impl_->Settle(); }
 }
 namespace lume::platform::windows {
 std::shared_ptr<const WidgetBitmap> DecodeMediaArtwork(const std::string& value) { return DecodeArtwork(value); }
+std::optional<unsigned> MediaArtworkAccent(const std::shared_ptr<const WidgetBitmap>& cover) {
+    std::optional<std::uint32_t> background;
+    const auto color = Accent(cover, background);
+    return background ? std::optional<unsigned>{color} : std::nullopt;
+}
 }

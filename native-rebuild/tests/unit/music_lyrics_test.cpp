@@ -114,6 +114,17 @@ void TestParsingRejectsMalformedAndUnboundedInput() {
     Check(bounded.lines.size() == 1 && bounded.lines[0].endTime == 5,
         "timestamps outside a known track duration are omitted");
     const auto unknown = ParseLrc("[00:01]last\n", 0);
+    const auto enhanced = ParseLrc("[00:01][00:11]<00:01.10>甲<00:01.70>乙<00:02>\n[00:15]plain\n[offset:-100]", 20);
+    Check(ValidateLyrics(enhanced.lines) && enhanced.lines.size() == 3 && enhanced.lines[0].fullText == "甲乙" &&
+          enhanced.lines[0].words.size() == 2 && enhanced.lines[0].words[0].startTime == 1 &&
+          enhanced.lines[0].words[0].endTime == 1.6 && enhanced.lines[1].words.size() == 2 &&
+          enhanced.lines[1].words[1].endTime == 11.9 && enhanced.lines[2].words.empty(),
+          "enhanced LRC retains text, applies offsets and shifts repeated lines");
+    const auto unclosed = ParseLrc("[00:01]A <00:02> B\n[00:03]C<00:10>D<00:04>E\n[00:05]F<00:08>G", 7);
+    Check(unclosed.lines.size() == 3 && unclosed.lines[0].words.size() == 2 && unclosed.lines[0].words[1].endTime == 3 &&
+          unclosed.lines[0].fullText == "A  B" && unclosed.lines[1].fullText == "CDE" &&
+          unclosed.lines[1].words.empty() && unclosed.lines[2].words.empty(),
+          "enhanced LRC preserves spacing and falls back to lines on malformed timings");
     Check(unknown.lines.size() == 1 && unknown.lines[0].endTime == 6,
         "unknown duration uses a bounded five second last line");
     Check(LoadLocalLyrics(TrackFor(FixturePath(".mp3")), [] { return true; }).lines.empty(),

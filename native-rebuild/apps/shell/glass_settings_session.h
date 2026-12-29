@@ -5,6 +5,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 
@@ -23,6 +24,12 @@ public:
     // or needs no answer (a value still being dragged).
     std::optional<std::wstring> Handle(std::wstring_view raw);
     std::wstring State(unsigned paletteId=0,bool paletteSaved=false) const;
+    // The wallpaper color is a runtime overlay, never the user's stored tint.
+    bool SetWallpaperColor(unsigned rgb);
+    bool FollowsWallpaper() const {return follow_;}
+    std::wstring AccentState(bool saved=true) const;
+    std::optional<unsigned> AccentFor(std::string_view target) const;
+    unsigned AccentStrength() const {return strength_;}
     // Back to the defaults; false for a key that names no component.
     bool Reset(std::string_view component);
     // The page names a component; with several widgets of that kind it means
@@ -42,6 +49,7 @@ private:
     void ResetScope(uint32_t scope, ResetTarget target);
     void Apply(uint32_t scope) const;
     void ApplyAcrylic(uint32_t scope) const;
+    void PublishAccent(const std::set<std::string>& previous);
     LumeStudioSettings Current(uint32_t scope) const;
     platform::windows::AcrylicSettings Acrylic(uint32_t scope) const;
     // The corner radius chosen for a component's widget, or the default.
@@ -54,6 +62,10 @@ private:
     uint32_t Shown(uint32_t kind) const { return resolve_&&kind?resolve_(kind):kind; }
     bool dirty_=false;
     bool saveFailed_=false;
+    bool follow_=false;
+    unsigned strength_=45;
+    std::set<std::string> targets_{"clock","dock","dynamicIsland","spectrum"};
+    std::optional<unsigned> wallpaperColor_;
 };
 
 }  // namespace lume::shell

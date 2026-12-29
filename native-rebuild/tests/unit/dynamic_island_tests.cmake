@@ -1,6 +1,6 @@
 add_executable(lume-external-lyrics-test external_lyrics_test.cpp ../../core/dynamic_island/island_model.cpp)
 target_compile_definitions(lume-external-lyrics-test PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_link_libraries(lume-external-lyrics-test PRIVATE lume-core lume-music-accounts)
+target_link_libraries(lume-external-lyrics-test PRIVATE lume-core lume-music-accounts lume-music-local)
 set_target_properties(lume-external-lyrics-test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 lume_enable_native_warnings(lume-external-lyrics-test)
 add_test(NAME lume-external-lyrics-test COMMAND lume-external-lyrics-test)

@@ -3,6 +3,7 @@
 #include "core/widget/widget_preferences_store.h"
 #include <complex>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -38,6 +39,10 @@ struct Preferences {
     BarStyle pulse{9,1};   // flat blocks on a hairline, the line alone when silent
     BarStyle blocks{4,1};  // thin solid bars in one colour over a reflection
     BarStyle waves{5,1};   // rainbow spindles mirrored about a centre line
+    bool followCover=false;
+    std::optional<unsigned> Accent(std::optional<unsigned> cover,std::optional<unsigned> wallpaper)const{
+        return followCover&&cover?cover:wallpaper;
+    }
     BarStyle& Current(){return style==Style::Pulse?pulse:style==Style::Blocks?blocks:waves;}
     const BarStyle& Current()const{return style==Style::Pulse?pulse:style==Style::Blocks?blocks:waves;}
 };

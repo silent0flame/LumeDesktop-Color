@@ -7,9 +7,8 @@ import {homedir} from "node:os";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
 
-test("folder tabs, preview, per-display controls and external handoff",{
-  skip:process.env.LUME_UI_BROWSER_TESTS!=="1",timeout:45000
-},async()=>{
+const options={skip:process.env.LUME_UI_BROWSER_TESTS!=="1",timeout:45000};
+async function folderBrowser(run){
   const root=path.resolve(process.env.LUME_UI_PAYLOAD_ROOT||fileURLToPath(new URL("../",import.meta.url)));
   const server=createServer(async(req,res)=>{
     try {
@@ -82,6 +81,13 @@ test("folder tabs, preview, per-display controls and external handoff",{
     };
     await page.goto("http://127.0.0.1:"+server.address().port+"/");
     await page.locator('[data-view="wallpaperLocal"]').first().click();
+    await run({page,click,last,reveal,screenshot,movie});
+    assert.deepEqual(errors,[]);
+  }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
+}
+
+test("folder tabs, preview, per-display controls and external handoff",options,()=>
+  folderBrowser(async({page,click,last,reveal,screenshot,movie})=>{
     await click("engine");
     await page.waitForFunction(()=>document.querySelector(".folder-cover img")?.naturalWidth>0);
     assert.equal(await page.locator(".folder-tile").count(),36);
@@ -157,6 +163,117 @@ test("folder tabs, preview, per-display controls and external handoff",{
     await page.locator("[data-folder=color]").click();
     await page.waitForSelector("[data-studio]");
     assert.notEqual(await page.locator("[data-style-custom]").inputValue(),"#4865bd");
-    assert.deepEqual(errors,[]);
-  }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
-});
+  }));
+
+test("local and WE tags survive reload, filter previews, and never trigger playback",options,()=>
+  folderBrowser(async({page,click,screenshot})=>{
+    const name='海 & "夏" <img> 🌊';
+    const action=key=>page.locator('[data-folder="'+key+'"]');
+    const input=page.locator("dialog [data-tag-input]").first();
+    const filter=page.locator("[data-folder-select=tag]");
+    const chips=action("toggleTag");
+    const ids=()=>action("detail").evaluateAll(nodes=>nodes.map(el=>el.dataset.key));
+    const stored=()=>page.evaluate(()=>JSON.parse(localStorage.getItem("lume.wallpaper.tags.v1")));
+    const search=async text=>{
+      await page.locator(".SearchInput").fill(text);
+      await page.locator(".SearchInput").press("Enter");
+    };
+    const noChanges=async()=>assert.deepEqual(await page.evaluate(()=>window.sent.filter(cmd=>
+      cmd!=="v1|ready"&&!["scanFolders","refresh","refreshVideos"].includes(cmd.action))),[]);
+
+    await click("disk");
+    await action("random").click();
+    assert.equal(await page.locator("dialog [data-folder=random]").count(),0);
+    assert.equal(await action("apply").getAttribute("data-key"),"mount-0");
+    await input.fill(name);
+    await input.press("Enter");
+    assert.equal(await chips.textContent(),name);
+    assert.equal(await chips.getAttribute("aria-pressed"),"true");
+    assert.equal(await chips.locator("img").count(),0);
+    await action("close").click();
+    assert.equal(await page.locator(".folder-tag").textContent(),name);
+    await filter.selectOption(name);
+    assert.deepEqual(await ids(),["mount-0"]);
+    await click("engine");
+    assert.equal(await filter.inputValue(),"");
+    for(const id of ["mount-42","mount-40"]){
+      await page.locator('.folder-cover[data-key="'+id+'"]').click();
+      await chips.click();
+      assert.equal(await chips.getAttribute("aria-pressed"),"true");
+      await page.keyboard.press("Escape");
+    }
+    assert.deepEqual(await stored(),[{name,ids:["mount-0","mount-42","mount-40"]}]);
+    await noChanges();
+    await page.reload();
+    await page.locator('[data-view="wallpaperLocal"]').first().click();
+    await click("engine");
+    await filter.selectOption(name);
+    assert.deepEqual(await ids(),["mount-42","mount-40"]);
+    await page.setViewportSize({width:960,height:640});
+    await screenshot("folders-tag-filter");
+    await page.locator(".folder-tools [data-folder=random]").click();
+    const first=await action("openEngine").getAttribute("data-key");
+    await page.locator("dialog [data-folder=random]").click();
+    const second=await action("openEngine").getAttribute("data-key");
+    assert.deepEqual([first,second].sort(),["mount-40","mount-42"]);
+    await chips.click();
+    assert.equal(await chips.getAttribute("aria-pressed"),"false");
+    await action("close").click();
+    assert.deepEqual(await ids(),[first]);
+    await action("tags").click();
+    await input.fill("  "+name+"  ");
+    await action("newTag").click();
+    assert.match(await page.locator(".folder-feedback").textContent(),/不重复|unique/);
+    assert.equal((await stored()).length,1);
+    const rename=page.locator("dialog li [data-tag-input]");
+    assert.equal(await rename.inputValue(),name);
+    await rename.fill("Café");
+    await rename.press("Enter");
+    await screenshot("folders-tag-manager");
+    await action("close").click();
+    assert.equal(await filter.inputValue(),"Café");
+    await filter.selectOption("");
+    await search("galleRY CAFE\u0301");
+    assert.deepEqual(await ids(),[first]);
+    await search("absent");
+    assert.ok(await action("random").isDisabled());
+    await search("");
+    await filter.selectOption("Café");
+    await action("tags").click();
+    await action("confirmTag").click();
+    await action("confirmTag").click();
+    assert.equal((await stored()).length,1);
+    await action("confirmTag").click();
+    await action("deleteTag").click();
+    assert.deepEqual(await stored(),[]);
+    await action("close").click();
+    assert.equal(await filter.count(),0);
+    assert.equal((await ids()).length,36);
+    await noChanges();
+  }));
+
+test("long tag lists preserve the edited row and show session-only storage failures",options,()=>
+  folderBrowser(async({page,click})=>{
+    await page.evaluate(()=>{
+      const tags=Array.from({length:60},(_,i)=>({name:"很长的标签名称".repeat(4)+i,ids:[]}));
+      localStorage.setItem("lume.wallpaper.tags.v1",JSON.stringify(tags));
+    });
+    await page.reload();
+    await page.locator('[data-view="wallpaperLocal"]').first().click();
+    await click("disk");
+    await page.locator("[data-folder=tags]").click();
+    await page.locator("[data-folder=confirmTag]").last().click();
+    assert.ok(await page.locator("dialog ul").evaluate(ul=>ul.scrollTop>0));
+    await page.locator("[data-folder=close]").click();
+    await page.locator(".folder-cover").click();
+    await page.evaluate(()=>{
+      Object.defineProperty(window,"localStorage",{get:()=>{throw new Error("Storage disabled");}});
+    });
+    const tag=page.locator("[data-folder=toggleTag]").last();
+    await tag.click();
+    assert.equal(await tag.getAttribute("aria-pressed"),"true");
+    assert.match(await page.locator(".folder-feedback").textContent(),/仅在本次会话|this session/);
+    assert.ok(await tag.evaluate(el=>el.parentElement.scrollTop>0));
+    await page.locator("[data-folder=close]").click();
+    assert.ok(await page.locator(".folder-tag").evaluate(el=>el.clientWidth>0&&el.scrollWidth>el.clientWidth));
+  }));

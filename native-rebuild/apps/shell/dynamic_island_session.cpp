@@ -157,6 +157,8 @@ struct DynamicIslandSession::Impl {
     ULONGLONG screensChecked=0;
     std::string error;
     IslandDisplay display;
+    std::optional<unsigned> wallpaperAccent;
+    unsigned wallpaperStrength=0;
     nlohmann::json looks=nlohmann::json::array();
     static constexpr std::size_t MaxLooks=8,MaxDisplayBytes=32768;
     int lastCountdownNoticeDay=0;
@@ -421,6 +423,15 @@ struct DynamicIslandSession::Impl {
             value==dynamic_island::ExpandedWidget::System||value==dynamic_island::ExpandedWidget::Countdown;
     }
     void StopWindows() {analysisVisible=false;mirrors.clear();window.Stop();}
+    IslandDisplay ProjectedLook(const IslandDisplay& saved) const {
+        auto live=ReleasedDisplay(saved);
+        if(wallpaperAccent){
+            live.paint.mode=IslandTintMode::Solid;
+            live.tint=static_cast<int>(*wallpaperAccent)+1;
+            live.tintStrength=static_cast<int>(wallpaperStrength);
+        }
+        return live;
+    }
     bool ProjectDisplay(const widget::Preferences& next,const IslandDisplay& value) {
         if(!next.enabled){StopWindows();return true;}
         if(screens.empty())return false;
@@ -440,7 +451,7 @@ struct DynamicIslandSession::Impl {
             AttachHistory(*mirror);
             mirror->SetTodoSource(options.todos);mirrors.push_back(std::move(mirror));
         }
-        const auto released=ReleasedDisplay(value);
+        const auto released=ProjectedLook(value);
         for(std::size_t index=0;index<targets.size();++index){
             auto& target=index==0?window:*mirrors[index-1];
             target.SetMonitor(targets[index]);
@@ -1516,6 +1527,15 @@ void DynamicIslandSession::Update(dynamic_island::Media media){
     if(impl_->model.Update(std::move(media)))impl_->Paint();
 }
 void DynamicIslandSession::UpdateExternal(dynamic_island::Media media){impl_->UpdateExternalMedia(std::move(media));}
+void DynamicIslandSession::SetWallpaperAccent(std::optional<unsigned> color,unsigned strength){
+    if(impl_->stopped||(impl_->wallpaperAccent==color&&(!color||impl_->wallpaperStrength==strength)))return;
+    impl_->wallpaperAccent=color;
+    impl_->wallpaperStrength=strength;
+    if(!impl_->prefs.enabled)return;
+    const auto live=impl_->ProjectedLook(impl_->display);
+    impl_->EachWindow([&](auto& target){target.SetDisplay(live);});
+    impl_->Paint();
+}
 void DynamicIslandSession::SetEnglish(bool english){
     const bool changed=impl_->english!=english;
     impl_->english=english;

@@ -171,6 +171,7 @@ struct IslandPreviewFrame {
 // front on its monitor, and tucks against the screen top over maximized windows.
 // Square cover from a Media::artwork data URL, as the island draws it.
 std::shared_ptr<const WidgetBitmap> DecodeMediaArtwork(const std::string&);
+std::optional<unsigned> MediaArtworkAccent(const std::shared_ptr<const WidgetBitmap>&);
 class IslandWindow final {
 public:
     using Act = std::function<void(dynamic_island::Action)>;

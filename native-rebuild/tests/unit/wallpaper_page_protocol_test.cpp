@@ -30,6 +30,11 @@ int main() {
     Expect(volume&&volume->volume==0,"muted default is a valid explicit setting");
     const auto fit=ParseWallpaperPageJson(LR"({"version":1,"scope":"wallpaper","action":"fit","display":"1","value":"cover"})");
     Expect(fit&&fit->flag,"original cover crop");
+    const auto local=ParseWallpaperPageJson(LR"({"version":1,"scope":"wallpaper","action":"applyLocal","id":"mount-12","display":"1","value":"contain"})");
+    Expect(local&&local->action==WallpaperAction::ApplyLocal&&!local->flag&&local->display==1&&local->id=="mount-12",
+        "theme requests a local wallpaper and its fit together");
+    Expect(!ParseWallpaperPageJson(LR"({"version":1,"scope":"wallpaper","action":"applyLocal","id":"mount-12","display":"1","value":"url"})"),
+        "invalid theme fit rejected");
     Expect(ParseWallpaperPageJson(LR"({"version":1,"scope":"wallpaper","action":"preview","id":"local-a"})").has_value(),
         "preview leases require a library or catalog id, not a path");
     Expect(ParseWallpaperPageJson(LR"({"version":1,"scope":"wallpaper","action":"endPreview"})").has_value(),

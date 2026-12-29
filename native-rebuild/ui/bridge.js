@@ -2,7 +2,7 @@ import {islandStyleWidgets} from './island-styles.js';
 import {isGeoWeatherCity} from './weather-location.js';
 import {validIslandToolsCommand,validIslandToolsState} from './island-tools-protocol.js';
 import {validAppearanceCommand} from './island-appearance.js';
-import {validGlassSettingsCommand,validGlassSettingsState} from './glass-settings-protocol.js';
+import {validGlassSettingsCommand,validGlassSettingsState,validWallpaperAccentState} from './glass-settings-protocol.js';
 import {validTodoBoardCommand,validTodoBoardState} from "./todo-board.js";
 import {
   validAccountCommand, validAccountState,
@@ -53,7 +53,7 @@ const organizerCollectionId = value => typeof value === "string" &&
 const validInstances = (m,max=16) => integerIn(m.instances,1,max) && integerIn(m.instance,1,m.instances);
 const exactKeys = (value, required, optional = []) => value && typeof value === "object" && !Array.isArray(value) &&
   required.every(key => Object.hasOwn(value,key)) && Object.keys(value).every(key => required.includes(key) || optional.includes(key));
-const wallpaperId = value => {
+export const wallpaperId = value => {
   if (typeof value !== "string" || value.length < 1 || value.length > 96 ||
     value === "." || value === ".." || value.endsWith(".") ||
     !/^[A-Za-z0-9_.-]+$/.test(value)) return false;
@@ -166,6 +166,8 @@ function validWallpaperCommand(action, fields) {
   if (["download","cancelDownload","remove","preview","applyAll","stats"].includes(action)) return exactKeys(fields,["id"]) && wallpaperId(fields.id);
   if (action === "like") return exactKeys(fields,["id","value"]) && wallpaperId(fields.id) && typeof fields.value==="boolean";
   if (action === "apply") return exactKeys(fields,["id","display"]) && wallpaperId(fields.id) && wallpaperDisplay(fields.display);
+  if (action === "applyLocal") return exactKeys(fields,["id","display","value"]) && wallpaperId(fields.id) &&
+    wallpaperDisplay(fields.display) && ["contain","cover"].includes(fields.value);
   if (["pause","resume","stop"].includes(action)) return exactKeys(fields,["display"]) && wallpaperDisplay(fields.display);
   if (action === "fit") return exactKeys(fields,["display","value"]) && wallpaperDisplay(fields.display) && ["cover","contain"].includes(fields.value);
   if (action === "volume") return exactKeys(fields,["display","value"]) && wallpaperDisplay(fields.display) && integerIn(fields.value,0,100);
@@ -395,6 +397,7 @@ function validResourceSnapshot(m) {
 export function validHostMessage(m) {
   if(m?.type==='island-tools-state')return validIslandToolsState(m);
   if(m?.type==='glass-settings-state')return validGlassSettingsState(m);
+  if(m?.type==='wallpaper-accent-state')return validWallpaperAccentState(m);
   if(m?.type==='island-notifications-state')return validIslandNotificationState(m);
   if (!m || m.version !== 1) return false;
   if (m.type === "todo-board-state") return validTodoBoardState(m);
@@ -574,7 +577,8 @@ export function validHostMessage(m) {
     const bar=value=>exactKeys(value,["barWidth","barGap"],motion) &&
       integerIn(value.barWidth,2,24) && integerIn(value.barGap,0,12) &&
       (motion.every(key=>!Object.hasOwn(value,key))||motion.every(key=>integerIn(value[key],50,200)));
-    return exactKeys(m,[...widgetKeys,"style","scale","pulse","blocks","waves","color","instance","instances"]) && validInstances(m) && hexColor(m.color) && m.material==="none" &&
+    return exactKeys(m,[...widgetKeys,"style","scale","pulse","blocks","waves","color","instance","instances"],["followCover"]) &&
+      (!Object.hasOwn(m,"followCover")||typeof m.followCover==="boolean") && validInstances(m) && hexColor(m.color) && m.material==="none" &&
       ["pulse","blocks","waves"].includes(m.style) && integerIn(m.scale,50,300) && bar(m.pulse) && bar(m.blocks) && bar(m.waves) &&
       validWidgetState(window,60,200,undefined,2640,600);
   }
@@ -815,7 +819,7 @@ export function createBridge(webview = globalThis.window?.chrome?.webview) {
         (["weather","almanac","performance","todayTodo","calendar","moments","pomodoro","countdown"].includes(kind) &&
           action === "scale" && parts.length === 3 && integerIn(value,50,300)) ||
         (kind === "spectrum" && ((parts.length===2 && action==="reset") ||
-          (parts.length===3 && ((action==="enabled" && typeof value==="boolean") ||
+          (parts.length===3 && ((["enabled","followCover"].includes(action) && typeof value==="boolean") ||
             (action==="style" && ["pulse","blocks","waves"].includes(value)) || (action==="size" && integerIn(value,50,300)))) ||
           (parts.length===4 && ["pulse","blocks","waves"].includes(action) && ((value==="barWidth" && integerIn(parts[3],2,24)) ||
             (value==="barGap" && integerIn(parts[3],0,12)) ||

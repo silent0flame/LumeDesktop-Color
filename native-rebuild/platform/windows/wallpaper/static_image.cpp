@@ -254,7 +254,7 @@ bool CopyOriented(IWICBitmapSource* source, unsigned orientation, unsigned width
 
 StaticImageLoad Decode(const std::wstring& localPath, const StaticImageSource* source,
     int width, int height, bool cover, const std::atomic<bool>* cancellation,
-    StaticImage& output, std::string& error) {
+    StaticImage& output, std::string& error, bool preview = false) {
     const auto fail = [&](const char* message) {
         error = Cancelled(cancellation) ? "Static image loading was cancelled" : message;
         return StaticImageLoad::Failed;
@@ -272,11 +272,22 @@ StaticImageLoad Decode(const std::wstring& localPath, const StaticImageSource* s
         if (localPath.empty() || localPath.find(L'\0') != std::wstring::npos)
             return fail("Invalid static image file path");
         auto file = std::make_shared<File>();
-        file->handle = CreateFileW(localPath.c_str(), GENERIC_READ, FILE_SHARE_READ,
-                                  nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        const DWORD share = preview ? FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE : FILE_SHARE_READ;
+        file->handle = CreateFileW(localPath.c_str(), GENERIC_READ, share,
+                                  nullptr, OPEN_EXISTING, preview ?
+                                      FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL :
+                                      FILE_ATTRIBUTE_NORMAL, nullptr);
         LARGE_INTEGER size{};
         if (file->handle == INVALID_HANDLE_VALUE || !GetFileSizeEx(file->handle, &size) ||
             size.QuadPart <= 0) return fail("Cannot open static image file");
+        if (preview) {
+            std::wstring resolved(localPath.size() + 8, L'\0');
+            const auto length = GetFinalPathNameByHandleW(file->handle, resolved.data(),
+                static_cast<DWORD>(resolved.size()), 0);
+            if (!length || length >= resolved.size() ||
+                _wcsicmp(resolved.c_str(), (L"\\\\?\\" + localPath).c_str()))
+                return fail("Wallpaper preview source changed");
+        }
         state->source.bytes = static_cast<std::uint64_t>(size.QuadPart);
         state->source.read = [file](std::uint64_t offset, char* destination,
                                    std::size_t length, std::size_t& count) {
@@ -331,7 +342,7 @@ StaticImageLoad Decode(const std::wstring& localPath, const StaticImageSource* s
         return fail("Cannot read static image frame count");
     if (Cancelled(cancellation) || state->failed.load(std::memory_order_relaxed))
         return fail("Cannot read static image source");
-    if (frames != 1) {
+    if (frames != 1 && !preview) {
         error = "Animated or multiframe images require the compatibility player";
         return StaticImageLoad::Unsupported;
     }
@@ -417,8 +428,8 @@ StaticImageLoad Decode(const std::wstring& localPath, const StaticImageSource* s
     for (std::size_t index = 0; index < image.pixels.size(); ++index) {
         if ((index % 65536 == 0) && Cancelled(cancellation))
             return fail("Static image loading was cancelled");
-        // Premultiplied RGB already is the source composited over black.
-        image.pixels[index] |= 0xff000000u;
+        // Previews keep their alpha so transparent margins do not vote for black.
+        if (!preview) image.pixels[index] |= 0xff000000u;
     }
     if (Cancelled(cancellation)) return fail("Static image loading was cancelled");
     output = std::move(image);
@@ -436,6 +447,47 @@ StaticImageLoad LoadStaticImage(const std::wstring& localPath, const StaticImage
                                         "Static image decoder failed or exhausted memory";
         return StaticImageLoad::Failed;
     }
+}
+
+std::optional<unsigned> SampleWallpaperAccent(const std::wstring& source,
+    const std::atomic<bool>* cancellation) {
+    try {
+        if (Cancelled(cancellation) || source.size() < 4 || source.size() > 32767 ||
+            source.find(L'\0') != std::wstring::npos) return {};
+        // The library accepts either Windows separator. Compare like for like
+        // when checking the final opened handle against this local path.
+        auto path = source;
+        std::replace(path.begin(), path.end(), L'/', L'\\');
+        if (path[1] != L':' || path[2] != L'\\' ||
+            GetDriveTypeW(path.substr(0, 3).c_str()) == DRIVE_REMOTE) return {};
+        const auto attributes = GetFileAttributesW(path.c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & (FILE_ATTRIBUTE_DIRECTORY |
+            FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS))) return {};
+        StaticImage image;
+        std::string error;
+        if (Decode(path, nullptr, 64, 64, false, cancellation, image, error, true) !=
+            StaticImageLoad::Loaded) return {};
+        // Same 3-bit RGB histogram and chroma weighting as the folder preview.
+        // Only average the winning bin, keeping contrasting hues distinct.
+        struct Bin { unsigned r, g, b, count, score; };
+        std::array<Bin, 512> bins{};
+        for (const auto pixel : image.pixels) {
+            const auto alpha = pixel >> 24;
+            if (alpha < 128) continue;
+            const auto channel = [=](unsigned shift) {
+                return (std::min)(255u, (((pixel >> shift) & 255u) * 255u + alpha / 2) / alpha);
+            };
+            const auto r = channel(16), g = channel(8), b = channel(0);
+            auto& bin = bins[(r >> 5) * 64 + (g >> 5) * 8 + (b >> 5)];
+            bin.r += r; bin.g += g; bin.b += b; ++bin.count;
+            bin.score += 20 + (std::max)({r,g,b}) - (std::min)({r,g,b});
+        }
+        const auto& best = *std::max_element(bins.begin(), bins.end(),
+            [](const auto& a, const auto& b) { return a.score < b.score; });
+        if (!best.count || Cancelled(cancellation)) return {};
+        const auto average = [&](unsigned sum) { return (sum + best.count / 2) / best.count; };
+        return (average(best.r) << 16) | (average(best.g) << 8) | average(best.b);
+    } catch (...) { return {}; }
 }
 
 void PaintStaticImage(HDC dc, const RECT& bounds, const StaticImage& image) {

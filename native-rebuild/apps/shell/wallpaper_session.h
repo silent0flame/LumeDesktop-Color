@@ -75,6 +75,8 @@ struct WallpaperSessionOptions {
     std::function<std::optional<std::vector<std::wstring>>()> verificationSystemWallpaperPaths;
     // Only an isolated actor with an owned parent can simulate an engine acknowledgement.
     std::function<std::optional<bool>(std::uint64_t,unsigned)> verificationEngineCompletion;
+    // Actor thread, 0xRRGGBB. No notification on failure. Post to the UI asynchronously.
+    std::function<void(unsigned)> wallpaperAccent;
 };
 class WallpaperSession final {
 public:
@@ -84,6 +86,8 @@ public:
     WallpaperSession(const WallpaperSession&)=delete;
     WallpaperSession& operator=(const WallpaperSession&)=delete;
     bool Restore();
+    // Request a fresh sample, even when the active wallpaper has not changed.
+    void RefreshAccent();
     // Call from a background settings worker, not the UI/actor thread.
     // An actor-confirmed unchanged policy need not wait for restored players.
     // Actual changes stay ordered: queued work expires after 2s, started work

@@ -27,12 +27,29 @@ test('spectrum state carries the blocks style settings',()=>{
     {width:199},{height:59},{width:2641},{extra:true},{error:'other'}])
     assert.equal(validHostMessage(message(fields)),false,JSON.stringify(fields));
   const state=reduce(initialState(),{type:'host',message:message({enabled:true,running:true,style:'blocks',scale:150,blocks:{barWidth:12,barGap:3},result:'applied',saved:true,loadStatus:'loaded'})});
-  assert.deepEqual(state.spectrum,{enabled:true,running:true,locked:false,width:880,height:120,style:'blocks',scale:150,color:'#ffffff',instance:1,instances:1,
+  assert.deepEqual(state.spectrum,{enabled:true,running:true,locked:false,width:880,height:120,style:'blocks',scale:150,color:'#ffffff',followCover:false,instance:1,instances:1,
     pulse:{barWidth:8,barGap:2},blocks:{barWidth:12,barGap:3},waves:{barWidth:5,barGap:1}});
   assert.equal(state.spectrumStatus,'saved');
   const failed=reduce(initialState(),{type:'host',message:message({error:'runtime'})});
   assert.equal(failed.spectrumStatus,'error');
   assert.match(spectrumStatus(failed),/声音输出设备/);
+});
+
+test('cover color is optional per instance and accepted only as a boolean',()=>{
+  const sent=[],bridge=createBridge({postMessage:value=>sent.push(value)});
+  for(const followCover of [true,false]){
+    const snapshot=message({followCover,instance:2,instances:2});
+    assert.ok(validHostMessage(snapshot));
+    const state=reduce(initialState(),{type:'host',message:snapshot});
+    assert.equal(state.spectrum.followCover,followCover);
+    assert.match(spectrumPage(state),/data-action="spectrum-followCover"/);
+    assert.ok(bridge.send('spectrum','followCover',followCover));
+    assert.equal(sent.at(-1),'v1|spectrum|followCover|'+followCover);
+  }
+  for(const followCover of [0,'false',null]){
+    assert.equal(validHostMessage(message({followCover})),false);
+    assert.equal(bridge.send('spectrum','followCover',followCover),false);
+  }
 });
 
 test('the settings page offers style, size, bar width and spacing sliders',()=>{
@@ -83,21 +100,31 @@ test('spectrum responds to a slider, a numeric input, style changes and a failed
     for(const viewport of [{width:1280,height:720},{width:680,height:864}]){
       const {page,context,report}=await createFixturePage(harness,viewport);
       try {
-        const host=fields=>page.evaluate(m=>componentFixture.receive(m),message(fields));
+        const host=fields=>{
+          const snapshot=message(fields);
+          assert.ok(validHostMessage(snapshot),'fixture must match spectrum state protocol');
+          return page.evaluate(m=>componentFixture.receive(m),snapshot);
+        };
         const last=()=>page.evaluate(()=>componentFixture.commands.filter(s=>typeof s==='string'&&s.startsWith('v1|spectrum|')).at(-1));
         await host({});
         await page.evaluate(()=>componentFixture.navigate('spectrum'));
+        const cover=page.locator('[data-action="spectrum-followCover"]');
+        await cover.click();
+        assert.equal(await last(),'v1|spectrum|followCover|true');
+        const applied={result:'applied',saved:true,loadStatus:'loaded',followCover:true};
+        await host(applied);
+        assert.equal(await cover.getAttribute('aria-checked'),'true');
         const slider=page.locator('#spectrum-sensitivity');
         await slider.press('ArrowRight');
         assert.equal(await last(),'v1|spectrum|pulse|sensitivity|101');
         const values={sensitivity:101,amplitude:100,fallSpeed:100};
-        const applied={result:'applied',saved:true,loadStatus:'loaded'};
         await host({...applied,pulse:{...message().pulse,...values}});
         const number=page.locator('#spectrum-amplitude-number');
         await number.fill('135');await number.press('Enter');
         assert.equal(await last(),'v1|spectrum|pulse|amplitude|135');
         await host({...applied,pulse:{...message().pulse,...values,amplitude:135}});
-        await host({style:'waves',waves:{...message().waves,...values,sensitivity:125,amplitude:94,fallSpeed:80}});
+        await host({style:'waves',followCover:true,waves:{...message().waves,...values,sensitivity:125,amplitude:94,fallSpeed:80}});
+        assert.equal(await cover.getAttribute('aria-checked'),'true');
         assert.equal(await slider.inputValue(),'125');
         assert.equal(await number.inputValue(),'94');
         const fall=page.locator('#spectrum-fall-speed');

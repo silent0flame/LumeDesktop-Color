@@ -32,7 +32,7 @@ struct FolderPreferences {
 struct FolderEntry {
     std::string id,rootId,title,kind,thumbnail,url;
     std::uint64_t bytes=0,modified=0;
-    std::filesystem::path file,project;
+    std::filesystem::path file,project,poster;
     bool Playable() const {return kind=="image"||kind=="video";}
 };
 

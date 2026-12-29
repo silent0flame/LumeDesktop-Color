@@ -1,5 +1,6 @@
 #include "apps/shell/external_lyrics.h"
 #include "platform/windows/music_online_provider.h"
+#include "platform/windows/music_local_lyrics.h"
 #include "platform/windows/text_util.h"
 #include "core/music/music_online_lyrics.h"
 #include <windows.h>
@@ -33,6 +34,14 @@ dynamic_island::LyricCues LyricCuesOf(const std::vector<music::LyricLine>& lines
         const auto& line = lines[i];
         const double next = i + 1 < lines.size() ? lines[i + 1].startTime : line.startTime + 8;
         cues->push_back({line.startTime, line.endTime > line.startTime ? line.endTime : next, text::Wide(line.fullText)});
+        auto& cue = cues->back();
+        cue.words.reserve(line.words.size());
+        std::size_t end = 0;
+        for (const auto& word : line.words) {
+            end += text::Wide(word.text).size();
+            cue.words.push_back({word.startTime, word.endTime, end});
+        }
+        if (end != cue.text.size()) cue.words.clear();
     }
     return cues;
 }
@@ -66,7 +75,60 @@ std::vector<std::wstring> Artists(std::wstring_view value) {
     return result;
 }
 
-struct Request { std::string key; std::wstring title, artist; double duration = 0; std::uint64_t generation = 0; };
+struct Request {
+    std::string key;
+    std::wstring title, artist;
+    double duration = 0;
+    std::uint64_t generation = 0;
+    bool measured = true;
+};
+
+// Metadata from another player supplies a file name only, never a path.
+std::wstring FilePart(std::wstring value) {
+    for (auto& c : value)
+        if (c < 32 || std::wstring_view(L"<>:\"/\\|?*").find(c) != std::wstring_view::npos) c = L'_';
+    return value;
+}
+
+struct LocalFile {
+    std::filesystem::path path;
+    FILETIME modified{};
+    double duration = 0;
+    dynamic_island::LyricCues cues;
+};
+
+LocalFile LocalLyrics(const std::filesystem::path& folder, const Request& request, const LocalFile& previous,
+                      const std::function<bool()>& cancelled) {
+    if (folder.empty() || request.title.empty() || request.title.size() > 251) return {};
+    const auto root = folder.root_path().wstring();
+    if (!folder.is_absolute() || root.size() != 3 || root[1] != L':' || GetDriveTypeW(root.c_str()) == DRIVE_REMOTE) return {};
+    const auto attrs = GetFileAttributesW(folder.c_str());
+    if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) return {};
+    const auto title = FilePart(request.title);
+    std::vector<std::wstring> names;
+    if (!request.artist.empty() && request.artist.size() + title.size() + 3 <= 251) {
+        const auto artist = FilePart(request.artist);
+        names.push_back(artist + L" - " + title);
+        names.push_back(title + L" - " + artist);
+    }
+    names.push_back(title);
+    for (const auto& name : names) {
+        if (cancelled()) break;
+        const auto path = folder / (name + L".lrc");
+        WIN32_FILE_ATTRIBUTE_DATA info{};
+        if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &info) ||
+            (info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))) continue;
+        if (previous.path == path && previous.duration == request.duration &&
+            CompareFileTime(&previous.modified, &info.ftLastWriteTime) == 0) return previous;
+        auto local = music::LoadLyricsFile(path, request.duration, cancelled);
+        // Empty cues mark instrumental gaps. A file made entirely of gaps
+        // should not mask a usable alternative file or the catalogue.
+        if (std::any_of(local.lines.begin(), local.lines.end(), [](const auto& line) {
+                return line.fullText.find_first_not_of(" \t\r\n") != std::string::npos;
+            })) return {path, info.ftLastWriteTime, request.duration, LyricCuesOf(local.lines)};
+    }
+    return {};
+}
 
 // Require the recording's title and a named artist. Do not fall back to a
 // different singer when the requested recording is absent from a catalogue.
@@ -103,6 +165,7 @@ std::optional<Candidate> Match(const Json& page, const Request& request) {
 }  // namespace
 
 struct ExternalLyrics::Impl {
+    std::filesystem::path folder;
     std::mutex mutex;
     std::condition_variable wake;
     std::atomic<bool> stop{false};
@@ -110,11 +173,16 @@ struct ExternalLyrics::Impl {
     std::optional<Request> pending;
     std::atomic<std::uint64_t> generation{0};
     // Results by track, oldest first out. A network failure retries after a minute.
-    struct Entry { dynamic_island::LyricCues cues; bool failed = false; ULONGLONG at = 0; };
+    struct Entry {
+        LocalFile local;
+        dynamic_island::LyricCues catalog;
+        std::optional<ULONGLONG> checked;
+        ULONGLONG nextLookup = 0;
+    };
     std::map<std::string, Entry> cache;
     std::deque<std::string> order;
 
-    // UI-thread state: the current track. Position always belongs to the player.
+    // Key belongs to the UI thread. The mutex guards requests and the cache.
     std::string key;
     bool requested = false;
 
@@ -152,22 +220,30 @@ struct ExternalLyrics::Impl {
     void Run() {
         for (;;) {
             Request request;
+            Entry entry;
             {
                 std::unique_lock lock(mutex);
                 wake.wait(lock, [this] { return stop || pending; });
                 if (stop) return;
                 request = std::move(*pending);
                 pending.reset();
+                if (const auto found = cache.find(request.key); found != cache.end()) entry = found->second;
             }
-            Entry entry;
-            try { entry.cues = LyricCuesOf(Find(request)); }
-            catch (...) { entry.failed = true; }
+            try {
+                const auto cancelled = [this, g = request.generation] { return stop || generation.load() != g; };
+                entry.local = LocalLyrics(folder, request, entry.local, cancelled);
+                if (!entry.local.cues && !entry.catalog && request.measured && !cancelled() &&
+                    GetTickCount64() >= entry.nextLookup) {
+                    entry.nextLookup = GetTickCount64() + 60000;
+                    entry.catalog = LyricCuesOf(Find(request));
+                }
+            } catch (...) {}
             // A lookup cut short by a newer track is not a result.
-            if (generation.load() != request.generation) { std::lock_guard lock(mutex); if (stop) return; continue; }
-            entry.failed = entry.failed || !entry.cues;
-            entry.at = GetTickCount64();
+            entry.checked = GetTickCount64();
             std::lock_guard lock(mutex);
             if (stop) return;
+            if (generation.load() != request.generation) continue;
+            requested = false;
             if (!cache.count(request.key)) {
                 order.push_back(request.key);
                 while (order.size() > 32) { cache.erase(order.front()); order.pop_front(); }
@@ -177,7 +253,8 @@ struct ExternalLyrics::Impl {
     }
 };
 
-ExternalLyrics::ExternalLyrics() : impl_(std::make_shared<Impl>()) {
+ExternalLyrics::ExternalLyrics(std::filesystem::path folder) : impl_(std::make_shared<Impl>()) {
+    impl_->folder = std::move(folder);
     worker_ = std::thread([state = impl_] {
         state->Run();
         std::lock_guard lock(state->mutex);
@@ -201,8 +278,8 @@ void ExternalLyrics::Clear() {
     auto& s = *impl_;
     if (!s.key.empty()) ++s.generation;
     s.key.clear();
-    s.requested = false;
     std::lock_guard lock(s.mutex);
+    s.requested = false;
     s.pending.reset();
 }
 
@@ -210,28 +287,41 @@ void ExternalLyrics::Apply(dynamic_island::Media& media) {
     auto& s = *impl_;
     const auto now = GetTickCount64();
     media.lyrics.reset();
-    if (!media.available || media.title.empty() || !media.positionKnown) { Clear(); return; }
-    const auto key = media.app + "\n" + text::Utf8(media.title) + "\n" + text::Utf8(media.artist);
-    if (key != s.key) {
+    media.localLyrics = false;
+    const bool approximate = !media.positionKnown && !s.folder.empty() &&
+        _stricmp(media.app.c_str(), "cloudmusic.exe") == 0 && media.estimatedPosition &&
+        std::isfinite(*media.estimatedPosition) && *media.estimatedPosition >= 0;
+    if (!media.available || media.title.empty() || (!media.positionKnown && !approximate)) { Clear(); return; }
+    const auto key = media.app + "\n" + text::Utf8(media.title) + "\n" + text::Utf8(media.artist) +
+        (approximate ? "\nestimated" : "\nmeasured");
+    std::lock_guard lock(s.mutex);
+    const bool changed = key != s.key;
+    if (changed) {
+        ++s.generation;
         s.key = key;
         s.requested = false;
+        s.pending.reset();
     }
-
-    dynamic_island::LyricCues cues;
-    {
-        std::lock_guard lock(s.mutex);
-        const auto found = s.cache.find(key);
-        const bool retry = found != s.cache.end() && found->second.failed && now - found->second.at > 60000;
-        if (found != s.cache.end() && !retry) cues = found->second.cues;
-        else if (!s.requested || retry) {
-            s.requested = true;
-            if (retry) found->second.at = now;
-            s.pending = Request{key, media.title, media.artist, media.duration, ++s.generation};
-            s.wake.notify_all();
+    const auto found = s.cache.find(key);
+    bool refresh = found == s.cache.end();
+    if (!refresh) {
+        auto& entry = found->second;
+        // On returning to a recording, recheck the local file before
+        // displaying a cached result. It may have been added or deleted.
+        if (!s.folder.empty() && changed) entry.checked.reset();
+        if (entry.checked) {
+            media.localLyrics = !!entry.local.cues;
+            media.lyrics = media.localLyrics ? entry.local.cues : entry.catalog;
         }
+        refresh = !entry.checked || (!s.folder.empty() && now >= *entry.checked + 10000) ||
+                  (media.localLyrics && entry.local.duration != media.duration) ||
+                  (!media.lyrics && media.positionKnown && now >= entry.nextLookup);
     }
-    if (!cues) return;
-    media.lyrics = std::move(cues);
+    if (!s.requested && refresh) {
+        s.requested = true;
+        s.pending = Request{key, media.title, media.artist, media.duration, ++s.generation, media.positionKnown};
+        s.wake.notify_all();
+    }
 }
 
 }  // namespace lume::shell

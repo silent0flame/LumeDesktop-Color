@@ -319,6 +319,8 @@ PageCommand ParsePageCommand(std::wstring_view message) noexcept {
         {L"v1|performance|reset", PageCommand::PerformanceReset},
         {L"v1|spectrum|enabled|true", PageCommand::SpectrumEnable},
         {L"v1|spectrum|enabled|false", PageCommand::SpectrumDisable},
+        {L"v1|spectrum|followCover|true", PageCommand::SpectrumFollowCoverOn},
+        {L"v1|spectrum|followCover|false", PageCommand::SpectrumFollowCoverOff},
         {L"v1|spectrum|reset", PageCommand::SpectrumReset},
         {L"v1|spectrum|style|pulse", PageCommand::SpectrumStylePulse},
         {L"v1|spectrum|style|blocks", PageCommand::SpectrumStyleBlocks},

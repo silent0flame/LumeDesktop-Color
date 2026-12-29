@@ -296,6 +296,22 @@ struct WallpaperSession::Impl {
         net::EngineCompletion completion;
     };
     std::map<std::uint64_t,EngineTransfer> transfers;
+    // Only acknowledged transfers count. WE can switch independently of Lume,
+    // so these project IDs are scoped to the running session.
+    std::map<std::uint64_t,std::string> engineWallpapers;
+    struct AccentSource {
+        std::string id;
+        fs::path image,still;
+        RECT screen{};
+        bool operator==(const AccentSource& other) const {
+            return id==other.id&&image==other.image&&still==other.still&&EqualRect(&screen,&other.screen);
+        }
+    };
+    std::optional<AccentSource> accentSource;
+    std::optional<unsigned> accentResult;
+    std::thread accentWorker;
+    std::atomic<bool> refreshAccent{false},systemWallpaperChanged{false};
+    bool accentDirty=true,accentPending=false;
     bool scanning=false,folderWritable=true,folderDirty=true,itemsDirty=true;
     std::map<std::uint64_t,ULONGLONG> rotateAt;
     std::mt19937 shuffle{static_cast<unsigned>(GetTickCount64())};
@@ -602,6 +618,10 @@ struct WallpaperSession::Impl {
             }
             SetEvent(self->wake);return TRUE;
         }
+        if(message==WM_SETTINGCHANGE&&w==SPI_SETDESKWALLPAPER&&self->options.wallpaperAccent) {
+            self->systemWallpaperChanged=true;
+            SetEvent(self->wake);
+        }
         if(message==WM_DISPLAYCHANGE){++self->gpuRefreshGeneration;++self->resumeGeneration;SetEvent(self->wake);return 0;}
         return DefWindowProcW(window,message,w,l);
     }
@@ -775,6 +795,7 @@ struct WallpaperSession::Impl {
         }
     }
     void Publish(bool complete=false) {
+        accentDirty=true;
         UpdateResourceMonitor();
         if(complete){catalogDirty=true;libraryDirty=true;}
         Json items=Json::array(),local=Json::array(),screens=Json::array();
@@ -1017,7 +1038,11 @@ struct WallpaperSession::Impl {
                     [display](const auto& pref){return pref.display==display;})) {
                     Control({Action::Stop,"",display});
                 }
-                if(error.empty())RememberFolderItem(id);
+                if(error.empty()) {
+                    engineWallpapers[display]=id;
+                    if(accentSource&&accentSource->id==id)refreshAccent=true;
+                    RememberFolderItem(id);
+                }
             }
             Publish();
         }
@@ -1092,7 +1117,7 @@ struct WallpaperSession::Impl {
             pendingApplyTargets.clear();
             for(auto& request:downloadQueue)request.applyTargets.clear();
             auto next=preferences;next.displays.clear();
-            if(Save(next)){for(auto id:controller->ActiveDisplays())controller->Stop(id);errors.clear();automaticPause.clear();lockSuppressed.clear();healthySince.clear();ReleaseMedia();RestoreSystemWallpaper();}
+            if(Save(next)){engineWallpapers.clear();for(auto id:controller->ActiveDisplays())controller->Stop(id);errors.clear();automaticPause.clear();lockSuppressed.clear();healthySince.clear();ReleaseMedia();RestoreSystemWallpaper();}
             Publish();return;
         }
         const auto display=std::find_if(displays.begin(),displays.end(),[&](const auto& d){return d.id==command.display;});
@@ -1102,13 +1127,14 @@ struct WallpaperSession::Impl {
         }
         auto next=preferences;
         auto pref=std::find_if(next.displays.begin(),next.displays.end(),[&](const auto& p){return p.display==command.display;});
-        if(command.action==Action::Apply) {
+        if(command.action==Action::Apply||command.action==Action::ApplyLocal) {
             if(!FindPlayable(command.id)){error="WALLPAPER_LIBRARY_NOT_FOUND";Publish();return;}
             const bool hadPrevious=pref!=next.displays.end();
             const bool wasLockSuppressed=lockSuppressed.erase(command.display)!=0;
             const auto previousFailure=errors[command.display];
             if(pref==next.displays.end()){next.displays.push_back({command.display,command.id,false,0,true});pref=next.displays.end()-1;}
             else {pref->wallpaperId=command.id;pref->paused=false;}
+            if(command.action==Action::ApplyLocal)pref->cover=command.flag;
             if(!StartPlayback(*pref,false)){
                 if(wasLockSuppressed)lockSuppressed.insert(command.display);
                 error=errors[command.display];
@@ -1122,7 +1148,14 @@ struct WallpaperSession::Impl {
                 if(wasLockSuppressed)lockSuppressed.insert(command.display);
                 controller->Stop(command.display);
                 for(const auto& previous:preferences.displays)if(previous.display==command.display)StartPlayback(previous);
-            }else {ApplySignInStill(*pref);if(IsMounted(command.id))RememberFolderItem(command.id);}
+            }else {
+                engineWallpapers.erase(command.display);
+                // A file can be replaced in place. Re-applying the same ID
+                // should retry a failed preview or pick up its updated pixels.
+                if(accentSource&&accentSource->id==command.id)refreshAccent=true;
+                ApplySignInStill(*pref);
+                if(IsMounted(command.id))RememberFolderItem(command.id);
+            }
         } else if(pref==next.displays.end()){error="WALLPAPER_NOT_PLAYING";}
         else if(command.action==Action::Stop) {
             next.displays.erase(pref);
@@ -1180,6 +1213,21 @@ struct WallpaperSession::Impl {
             if(command.action==Action::ApplyAll||display.id==command.display)targets.push_back(display.id);
         }
         if(targets.empty()){error="WALLPAPER_DISPLAY_MISSING";Publish();return;}
+        // A saved theme is a local reference. The file or the display's owner
+        // may have changed since the manager received its last snapshot.
+        if(command.action==Action::ApplyLocal) {
+            if(networkBusy||transfers.count(command.display)||folderPrefs.rotations.count(command.display)){
+                error="WALLPAPER_BUSY";Publish();return;
+            }
+            if(!IsDownloaded(command.id)){error="WALLPAPER_FILE_MISSING";Publish();return;}
+            auto local=command;
+            for(const auto& pref:preferences.displays)
+                if(pref.display==command.display&&pref.wallpaperId==command.id&&controller->IsRunning(pref.display))
+                    local.action=Action::Fit; // Keep the current playback position and pause state.
+            SupersedePendingApply(targets);
+            Control(local);
+            return;
+        }
         if(IsDownloaded(command.id)) {
             SupersedePendingApply(targets);
             ApplyOnDisplays(command.id,targets);
@@ -1448,7 +1496,7 @@ struct WallpaperSession::Impl {
         case Action::Refresh:Refresh();break;
         case Action::RefreshVideos:Refresh(true);break;
         case Action::Download:RequestDownload(command.id,{},requestCancellation);break;
-        case Action::Apply:case Action::ApplyAll:RequestApply(command,requestCancellation);break;
+        case Action::Apply:case Action::ApplyAll:case Action::ApplyLocal:RequestApply(command,requestCancellation);break;
         case Action::Like: {
             const auto stored=library.Find(command.id);
             const bool known=(stored&&!stored->imported)||
@@ -1493,7 +1541,8 @@ struct WallpaperSession::Impl {
         observedResumeGeneration=generation;
         auto current=EnumerateMpvDisplays();bool changed=current.size()!=displays.size();
         if(!changed)for(std::size_t i=0;i<current.size();++i)
-            if(current[i].id!=displays[i].id||!EqualRect(&current[i].bounds,&displays[i].bounds)){changed=true;break;}
+            if(current[i].id!=displays[i].id||current[i].primary!=displays[i].primary||
+                !EqualRect(&current[i].bounds,&displays[i].bounds)){changed=true;break;}
         displays=std::move(current);
         if(changed)MigrateLegacyDisplayPreferences();
         if(changed)++gpuRefreshGeneration;
@@ -1844,11 +1893,92 @@ struct WallpaperSession::Impl {
         if(!line.empty())diag::Log("wallpaper","heartbeat"+line+(locked?" locked":"")+
             (suspended?" suspended":"")+(displayOff?" display-off":""));
     }
+    AccentSource SelectAccentSource() const {
+        AccentSource source;
+        // Prefer an assigned primary display, then the first assigned display
+        // in stable ID order. Only fall back to Windows when none is active.
+        for(const bool primary:{true,false})for(const auto& display:displays) {
+            if(display.primary!=primary)continue;
+            if(IsRectEmpty(&source.screen))source.screen=display.bounds;
+            const auto pref=std::find_if(preferences.displays.begin(),preferences.displays.end(),
+                [&](const auto& p){return p.display==display.id;});
+            if(pref!=preferences.displays.end()&&controller->IsRunning(display.id)) {
+                source.id=pref->wallpaperId;
+                // Reuse the existing local capture for videos and protected
+                // images. Never download a remote thumbnail or start a player.
+                const auto key=std::to_string(display.id);
+                if(frames.contains(key)) {
+                    const auto& frame=frames.at(key);
+                    if(frame.value("key","")==source.id+(pref->cover?"|cover":"|fit")) {
+                        const auto path=fs::u8path(frame.value("image",""));
+                        if(path.parent_path()==FramesDirectory()&&IsSignInFrameName(path.filename().native()))
+                            source.still=path;
+                    }
+                }
+                if(const auto item=FindPlayable(source.id);item&&!item->protectedMedia&&
+                    item->item.kind==lume::wallpaper::MediaKind::Image)source.image=fs::u8path(item->localPath);
+            }else if(const auto engine=engineWallpapers.find(display.id);engine!=engineWallpapers.end()) {
+                source.id=engine->second;
+            }else continue;
+            if(source.image.empty()&&folders) {
+                const auto item=folders->entries.find(source.id);
+                if(item!=folders->entries.end())source.image=item->second.poster;
+            }
+            return source;
+        }
+        return source;
+    }
+    std::optional<unsigned> SampleAccent(const AccentSource& source) const {
+        if(source.id.empty()) {
+            if(options.verification) {
+                if(!options.verificationParent||!options.verificationSystemWallpaperPaths)return {};
+                const auto paths=options.verificationSystemWallpaperPaths();
+                return paths&&!paths->empty()?net::SampleWallpaperAccent(paths->front(),&stopping):std::nullopt;
+            }
+            const auto path=net::SystemWallpaper(source.screen);
+            return path&&!path->empty()?net::SampleWallpaperAccent(*path,&stopping):std::nullopt;
+        }
+        if(!source.image.empty()) {
+            if(const auto color=net::SampleWallpaperAccent(source.image.native(),&stopping))return color;
+        }
+        return source.still.empty()?std::nullopt:net::SampleWallpaperAccent(source.still.native(),&stopping);
+    }
+    // Called once after each batch, including startup without a manager page.
+    // At most one decoder runs. A newer selection discards a late result.
+    void UpdateAccent() noexcept {
+        if(!options.wallpaperAccent||stopping)return;
+        try {
+            const bool refresh=refreshAccent.exchange(false);
+            const bool system=systemWallpaperChanged.exchange(false);
+            if(accentDirty||refresh||system) {
+                accentDirty=false;
+                auto source=SelectAccentSource();
+                if(refresh||(system&&source.id.empty())||!accentSource||!(*accentSource==source)) {
+                    accentSource=std::move(source);
+                    accentPending=true;
+                }
+            }
+            if(accentWorker.joinable())return;
+            const auto result=accentResult;
+            accentResult.reset();
+            if(!accentPending) {
+                if(result)options.wallpaperAccent(*result);
+                return;
+            }
+            accentPending=false;
+            accentWorker=std::thread([this,source=*accentSource] {
+                std::optional<unsigned> color;
+                try{color=SampleAccent(source);}catch(...){}
+                Complete([this,color]{accentWorker.join();accentResult=color;});
+            });
+        }catch(...){} // Optional color sampling must not interrupt playback.
+    }
     void StopWorkers() {
         cancel=true;cancelCatalog=true;
         if(network.joinable())network.join();
         if(catalogWorker.joinable())catalogWorker.join();
         if(folderWorker.joinable())folderWorker.join();
+        if(accentWorker.joinable())accentWorker.join();
     }
     void RunActor() {
         const auto historyDirectory=!options.verification?diag::Directory():
@@ -1895,6 +2025,7 @@ struct WallpaperSession::Impl {
         initializing=false;
         if(!work&&!NotificationPending())Publish();
         if(!stopping&&writable&&config.status=="loaded")RestoreSystemWallpaper();
+        UpdateAccent();
         while(!stopping) {
             auto wait=preferences.displays.empty()?INFINITE:WaitingForDesktop()?static_cast<DWORD>(DesktopRetryMs):500;
             if(!transfers.empty())wait=std::min(wait,100UL);
@@ -1922,6 +2053,7 @@ struct WallpaperSession::Impl {
                 Poll();
                 FinishEngineTransfers();
                 RotateFolders();
+                UpdateAccent();
                 if(frameSweepAt&&GetTickCount64()>=frameSweepAt)SweepFrames();
             }
             // A page can close while a command is queued. Notify again after
@@ -2012,6 +2144,12 @@ WallpaperSession::WallpaperSession(HINSTANCE instance,WallpaperSessionOptions op
     :impl_(std::make_unique<Impl>(instance,std::move(options),std::move(notify))){}
 WallpaperSession::~WallpaperSession(){Shutdown();}
 bool WallpaperSession::Restore(){return impl_->Restore();}
+void WallpaperSession::RefreshAccent() {
+    std::lock_guard<std::mutex> lock(impl_->queueMutex);
+    if(impl_->stopping||!impl_->wake||!impl_->options.wallpaperAccent)return;
+    impl_->refreshAccent=true;
+    SetEvent(impl_->wake);
+}
 void WallpaperSession::SetGameIdle(bool){}
 bool WallpaperSession::SetPerformanceSettings(
     const application_settings::Preferences::PerformanceSettings& settings) {

@@ -71,6 +71,8 @@
 }
 .folder-caption strong { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; font-size:15px; font-weight:550; }
 .folder-caption small, [data-folder-tools] small, [data-folder-dialog] small { font-size:12px; opacity:.78; }
+.folder-caption small { display:flex; min-width:0; align-items:center; gap:8px; white-space:nowrap; }
+.folder-tag { margin-left:auto; padding:2px 7px; border-radius:8px; background:#ffffff26; overflow:hidden; text-overflow:ellipsis; }
 .folder-tile .folder-star, .folder-active {
   position:absolute; top:10px; border-radius:18px;
   background:#0a0e1e9e; border:1px solid #fff3; color:white; backdrop-filter:blur(12px);
@@ -103,6 +105,23 @@
 .folder-controls ul { padding:0; margin:0; max-height:38vh; overflow:auto; }
 .folder-controls li { padding:12px 0; border-bottom:1px solid var(--folder-line); }
 .folder-controls li span { display:grid; gap:4px; overflow-wrap:anywhere; }
+.folder-tags {
+  display:grid; gap:10px; padding-top:14px;
+  border-top:1px solid var(--folder-line);
+}
+.folder-tags .folder-row:not(.folder-tag-editor) { max-height:118px; overflow:auto; }
+.folder-tags [data-folder="toggleTag"] {
+  max-width:100%; border-radius:18px; height:30px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.folder-tags [aria-pressed="true"] { background:#6356c6; border-color:#aaa0ff; color:white; }
+.folder-tags [aria-pressed="true"]::before { content:"✓ "; }
+.folder-tag-editor [data-tag-input] {
+  flex:1 1 140px; min-width:0; height:34px; box-sizing:border-box;
+  border-radius:10px; border:1px solid var(--folder-line); padding:0 12px;
+  color:inherit; background:var(--folder-fill); font:inherit;
+}
+.folder-tag-editor strong { flex:1; min-width:0; overflow-wrap:anywhere; }
+.folder-tag-editor [data-folder="deleteTag"] { background:#b83246; color:#fff; }
 @media (max-width:1080px) {
   .folder-layout .wallpaper-grid { --card-columns:3; }
   [data-folder-tools] button { padding:0 8px; }

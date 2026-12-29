@@ -104,6 +104,36 @@ std::optional<int> TimestampMillis(std::string_view text) {
     return millis;
 }
 
+// Enhanced LRC marks the start of each syllable with <mm:ss.xx>. Work in
+// milliseconds until all offset tags and the next line's time are known.
+LyricLine TimedText(std::string_view text, int start) {
+    LyricLine line;
+    line.startTime = start;
+    std::size_t begin = 0;
+    int previous = start;
+    bool ordered = true;
+    for (auto pos = text.find('<'); pos != text.npos; pos = text.find('<', pos + 1)) {
+        const auto end = text.find('>', pos + 1);
+        if (end == text.npos) break;
+        const auto stamp = TimestampMillis(text.substr(pos + 1, end - pos - 1));
+        if (!stamp) continue;
+        if (*stamp < previous) ordered = false;
+        if (pos > begin) {
+            const auto token = text.substr(begin, pos - begin);
+            line.fullText.append(token);
+            line.words.push_back({double(previous), double(*stamp), std::string(token)});
+        }
+        previous = *stamp;
+        pos = end;
+        begin = end + 1;
+    }
+    const auto rest = text.substr(begin);
+    line.fullText.append(rest);
+    if (begin && !rest.empty()) line.words.push_back({double(previous), -1, std::string(rest)});
+    if (!ordered) line.words.clear();
+    return line;
+}
+
 }  // namespace
 
 LocalLyricsResult ParseLrc(std::string_view input, double duration) noexcept {
@@ -112,7 +142,7 @@ LocalLyricsResult ParseLrc(std::string_view input, double duration) noexcept {
         if (!ValidLyricText(input)) return {{}, "encoding"};
         if (input.substr(0, 3) == "\xEF\xBB\xBF") input.remove_prefix(3);
         LocalLyricsResult result;
-        std::size_t physicalLines = 0, textBytes = 0;
+        std::size_t physicalLines = 0, textBytes = 0, wordCount = 0;
         int offset = 0;
         while (!input.empty()) {
             const auto newline = input.find('\n');
@@ -140,8 +170,17 @@ LocalLyricsResult ParseLrc(std::string_view input, double duration) noexcept {
             line = Trim(line);
             if (result.lines.size() + timestamps.size() > kLyricsMaxLines ||
                 textBytes + line.size() * timestamps.size() > kLyricsMaxFileBytes) return {{}, "line-limit"};
+            const auto parsed = TimedText(line, timestamps.front());
+            if (parsed.words.size() > kLyricsMaxWordsPerLine ||
+                wordCount + parsed.words.size() * timestamps.size() > kLyricsMaxWords) return {{}, "word-limit"};
             for (const auto millis : timestamps) {
-                result.lines.push_back({static_cast<double>(millis), 0, std::string(line), {}, {}});
+                auto& copy = result.lines.emplace_back(parsed);
+                copy.startTime = millis;
+                for (auto& word : copy.words) {
+                    word.startTime += millis - timestamps.front();
+                    if (word.endTime >= 0) word.endTime += millis - timestamps.front();
+                }
+                wordCount += copy.words.size();
                 textBytes += line.size();
             }
         }
@@ -158,7 +197,19 @@ LocalLyricsResult ParseLrc(std::string_view input, double duration) noexcept {
             auto& line = result.lines[index];
             line.endTime = index + 1 < result.lines.size() ? result.lines[index + 1].startTime :
                 (std::isfinite(duration) && duration > 0 ? end : std::min(end, line.startTime + 5.0));
+            if (line.words.empty()) continue;
+            for (auto& word : line.words) {
+                word.startTime = std::max(0.0, word.startTime + offset) / 1000.0;
+                if (word.endTime >= 0) word.endTime = std::max(0.0, word.endTime + offset) / 1000.0;
+            }
+            auto& last = line.words.back();
+            if (index + 1 == result.lines.size() && (!std::isfinite(duration) || duration <= 0))
+                line.endTime = std::min(end, std::max(line.endTime, last.endTime < 0 ? last.startTime + 5 : last.endTime));
+            if (last.endTime < 0) last.endTime = line.endTime;
+            // A broken word clock should not hide an otherwise usable line.
+            if (last.startTime > line.endTime || last.endTime > line.endTime) line.words.clear();
         }
+        if (!ValidateLyrics(result.lines)) return {{}, "invalid"};
         return result;
     } catch (...) {
         return {{}, "invalid"};

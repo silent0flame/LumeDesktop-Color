@@ -35,7 +35,7 @@ export const initialState = () => ({
   performanceError:"",
   performanceLoadStatus:"fresh",
   performanceMaterialStatus:"inactive",
-  spectrum: {enabled:false,running:false,locked:false,width:880,height:120,style:"pulse",scale:100,
+  spectrum: {enabled:false,running:false,locked:false,width:880,height:120,style:"pulse",scale:100,followCover:false,
     pulse:{barWidth:9,barGap:1},blocks:{barWidth:4,barGap:1},waves:{barWidth:5,barGap:1}},
   spectrumStatus:"loading",
   spectrumError:"",
@@ -325,7 +325,7 @@ export function reduce(state, event) {
       if (m.type === "spectrum-state") {
         const pending=state.spectrumStatus==="saving" && m.result==="snapshot";
         const {enabled,running,locked,width,height,style,scale,pulse,blocks,waves,color}=m;
-        return {...state,spectrum:{enabled,running,locked,width,height,style,scale,color,instance:m.instance,instances:m.instances,pulse:{...pulse},blocks:{...blocks},waves:{...waves}},
+        return {...state,spectrum:{enabled,running,locked,width,height,style,scale,color,followCover:m.followCover??false,instance:m.instance,instances:m.instances,pulse:{...pulse},blocks:{...blocks},waves:{...waves}},
           spectrumError:m.error,spectrumLoadStatus:m.loadStatus,
           spectrumStatus:pending?"saving":m.error||m.loadStatus==="failed"?"error":m.saved?"saved":m.loadStatus==="recovered"?"recovered":"idle"};
       }

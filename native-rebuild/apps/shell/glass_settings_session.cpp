@@ -156,6 +156,23 @@ uint32_t ScopeOfKey(const std::string& key) {
     }
     return dot+1<key.size()&&slot>0&&slot<limit?glass_scope::ForInstance(kind,slot):glass_scope::None;
 }
+bool ReadFollow(const Json& message,bool& enabled,unsigned& strength,std::set<std::string>& targets) {
+    if(!message.is_object()||!message.contains("enabled")||!message["enabled"].is_boolean()||
+       !message.contains("targets")||!message["targets"].is_array()||message["targets"].size()>14||
+       !message.contains("strength"))return false;
+    const auto amount=BoundedInteger(message["strength"],100);
+    if(!amount)return false;
+    std::set<std::string> keys;
+    for(const auto& item:message["targets"]){
+        if(!item.is_string())return false;
+        const auto& key=item.get_ref<const std::string&>();
+        if((!glass_scope::FromKey(key)&&key!="spectrum")||key=="notes"||key=="radial"||!keys.insert(key).second)return false;
+    }
+    const bool active=message["enabled"].get<bool>();
+    if(active&&keys.empty())return false;
+    enabled=active;strength=*amount;targets=std::move(keys);
+    return true;
+}
 }  // namespace
 
 GlassSettingsSession::GlassSettingsSession(std::string path):path_(std::move(path)) {Restore();}
@@ -175,18 +192,68 @@ float GlassSettingsSession::Corner(uint32_t scope) const {
 }
 
 void GlassSettingsSession::Apply(uint32_t scope) const {
-    const auto found=settings_.find(scope);
-    platform::windows::WidgetMaterialRuntime::SetStudioSettings(scope,found==settings_.end()?nullptr:&found->second);
+    auto settings=Current(scope);
+    const auto color=scope==glass_scope::DynamicIsland?std::nullopt:AccentFor(KeyOf(glass_scope::KindOf(scope)));
+    if(color) {
+        settings.tintRed=static_cast<float>(*color>>16);
+        settings.tintGreen=static_cast<float>((*color>>8)&255);
+        settings.tintBlue=static_cast<float>(*color&255);
+        settings.tintAlpha=static_cast<float>(strength_)/100.f;
+    }
+    platform::windows::WidgetMaterialRuntime::SetStudioSettings(scope,color||settings_.count(scope)?&settings:nullptr);
     const auto corner=corners_.find(scope);
     widget_corner::Set(scope,corner==corners_.end()?nullptr:&corner->second);
 }
 
 void GlassSettingsSession::ApplyAcrylic(uint32_t scope) const {
-    const auto found=acrylic_.find(scope);
-    SetAcrylicSettings(scope,found==acrylic_.end()?nullptr:&found->second);
+    // Untuned extra instances inherit their kind's live acrylic settings.
+    // A synthetic entry here would also override inherited blur and grain.
+    if(glass_scope::SlotOf(scope)&&!acrylic_.count(scope)){
+        SetAcrylicSettings(scope,nullptr);
+        return;
+    }
+    auto settings=Acrylic(scope);
+    const auto color=scope==glass_scope::DynamicIsland?std::nullopt:AccentFor(KeyOf(glass_scope::KindOf(scope)));
+    if(color){settings.color=*color;settings.opacity=strength_;}
+    SetAcrylicSettings(scope,color||acrylic_.count(scope)?&settings:nullptr);
+}
+
+std::optional<unsigned> GlassSettingsSession::AccentFor(std::string_view target) const {
+    // Spectrum uses a hue, not the opacity of the material overlay.
+    if(!follow_||(!strength_&&target!="spectrum")||!wallpaperColor_||!targets_.count(std::string(target)))return {};
+    return wallpaperColor_;
+}
+void GlassSettingsSession::PublishAccent(const std::set<std::string>& previous) {
+    auto changed=previous;
+    if(follow_)changed.insert(targets_.begin(),targets_.end());
+    for(const auto& key:changed){
+        const auto kind=glass_scope::FromKey(key);
+        // Island and spectrum paint their own foreground overlay.
+        if(!kind||kind==glass_scope::DynamicIsland)continue;
+        const auto limit=kind==glass_scope::Dock?1u:glass_scope::LimitOf(kind);
+        for(unsigned slot=0;slot<limit;++slot){
+            const auto scope=glass_scope::ForInstance(kind,slot);
+            Apply(scope);ApplyAcrylic(scope);
+        }
+    }
+}
+bool GlassSettingsSession::SetWallpaperColor(unsigned rgb) {
+    if(rgb>0xffffff||wallpaperColor_==rgb)return false;
+    wallpaperColor_=rgb;
+    if(follow_)PublishAccent({});
+    return true;
+}
+std::wstring GlassSettingsSession::AccentState(bool saved) const {
+    Json state{{"version",1},{"type","wallpaper-accent-state"},{"enabled",follow_},
+        {"targets",targets_},{"strength",strength_},{"saved",saved},
+        {"color",wallpaperColor_?Json(*wallpaperColor_):Json(nullptr)}};
+    const auto encoded=state.dump();
+    return {encoded.begin(),encoded.end()};
 }
 
 void GlassSettingsSession::Restore() {
+    const auto previous=follow_?targets_:std::set<std::string>{};
+    follow_=false;strength_=45;targets_={"clock","dock","dynamicIsland","spectrum"};
     auto previousAcrylic=std::move(acrylic_);
     acrylic_.clear();
     settings_.clear();corners_.clear();dirty_=false;
@@ -194,6 +261,8 @@ void GlassSettingsSession::Restore() {
     platform::windows::LocalSettingsFileStore files;
     if(!path_.empty()&&files.ReadBounded(path_,FileLimit,text)) {
         const auto document=Json::parse(text,nullptr,false);
+        if(document.is_object()&&document.contains("wallpaperAccent"))
+            ReadFollow(document["wallpaperAccent"],follow_,strength_,targets_);
         const auto components=document.is_object()?document.find("components"):document.end();
         if(document.is_object()&&components!=document.end()&&components->is_object())
             for(const auto& entry:components->items()) {
@@ -209,6 +278,7 @@ void GlassSettingsSession::Restore() {
     for(const auto& entry:corners_)Apply(entry.first);
     for(const auto& entry:previousAcrylic)if(!acrylic_.count(entry.first))ApplyAcrylic(entry.first);
     for(const auto& entry:acrylic_)ApplyAcrylic(entry.first);
+    if(wallpaperColor_)PublishAccent(previous);
 }
 
 void GlassSettingsSession::ResetScope(uint32_t scope) {
@@ -267,7 +337,8 @@ bool GlassSettingsSession::Flush() {
         if(const auto acrylic=acrylic_.find(scope);acrylic!=acrylic_.end())EncodeAcrylic(entry,acrylic->second);
         components[key]=std::move(entry);
     }
-    const Json document{{"version",1},{"components",std::move(components)}};
+    const Json document{{"version",1},{"components",std::move(components)},
+        {"wallpaperAccent",{{"enabled",follow_},{"strength",strength_},{"targets",targets_}}}};
     // Written beside the target and renamed over it: a failed write leaves the
     // old settings intact.
     platform::windows::LocalSettingsFileStore files;
@@ -306,6 +377,20 @@ std::optional<std::wstring> GlassSettingsSession::Handle(std::wstring_view raw) 
     const auto version=message.find("version");
     if(version==message.end()||!version->is_number_integer()||*version!=1)return State();
     const auto action=text("action");
+    if(action=="wallpaperAccent"){
+        bool enable=false;unsigned amount=0;std::set<std::string> targets;
+        if(message.size()!=6||!ReadFollow(message,enable,amount,targets))return AccentState(false);
+        const bool wasDirty=dirty_,wasFailed=saveFailed_;
+        const auto previous=follow_?targets_:std::set<std::string>{};
+        std::swap(enable,follow_);std::swap(amount,strength_);targets.swap(targets_);dirty_=true;
+        if(!Flush()){
+            std::swap(enable,follow_);std::swap(amount,strength_);targets.swap(targets_);
+            dirty_=wasDirty;saveFailed_=wasFailed;
+            return AccentState(false);
+        }
+        if(wallpaperColor_)PublishAccent(previous);
+        return AccentState();
+    }
     if(action=="palette"){
         const auto id=message.contains("paletteId")?BoundedInteger(message["paletteId"],2147483647):std::nullopt;
         if(!id||!*id)return State();

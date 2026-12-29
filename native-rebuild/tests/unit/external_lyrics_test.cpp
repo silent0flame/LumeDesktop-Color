@@ -2,6 +2,7 @@
 #include "apps/shell/external_lyrics.cpp"
 #include "platform/windows/dynamic_island/media_timeline.h"
 #include <iostream>
+#include <fstream>
 #include <limits>
 
 namespace {
@@ -93,6 +94,56 @@ int main() {
     Check(!media.lyrics && media.position == 30, "loss of timeline clears stale synchronized lyrics without inventing progress");
     media.title = L"Next song"; lyrics.Apply(media);
     Check(!media.lyrics && lookups == 2, "track changes with no timeline do not start an approximate lyric clock");
+    const auto folder = std::filesystem::temp_directory_path() /
+        (L"lume-cues-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()));
+    if (!std::filesystem::create_directory(folder)) return 1;
+    const auto specific = folder / L"Singer - Song.lrc", generic = folder / L"Song.lrc";
+    const auto blank = folder / L"Other - Song.lrc", reverse = folder / L"Song - Other.lrc";
+    std::ofstream(specific) << "[00:01]<00:01.2>甲<00:02>乙<00:03>\n[00:04]plain\n";
+    std::ofstream(blank) << "[00:02]\n[00:03] \n";
+    std::ofstream(reverse) << "[00:02]reverse\n";
+    std::ofstream(generic) << "[00:01]generic\n";
+    {
+        shell::ExternalLyrics local(folder);
+        media.title = L"Song"; media.position = 0; media.playing = true; media.estimatedPosition = 1.25;
+        const auto load = [&] {
+            const auto deadline = GetTickCount64() + 2000;
+            do { local.Apply(media); if (media.lyrics) break; Sleep(5); } while (GetTickCount64() < deadline);
+            model.Update(media);
+        };
+        load();
+        Check(model.Playback().localLyrics && !model.Playback().positionKnown && model.Playback().position == 0 &&
+            model.Playback().estimatedPosition == 1.25 && lookups == 2, "NetEase estimate only drives local files");
+        if (media.lyrics && media.lyrics->size() == 2) {
+            const auto& cue = media.lyrics->front();
+            Check(cue.text == L"甲乙" && cue.HighlightedEnd(1.1) == 0 && cue.HighlightedEnd(1.2) == 1 &&
+                cue.HighlightedEnd(2.5) == 2 && cue.HighlightedEnd(1.5) == 1 && media.lyrics->back().words.empty(),
+                "artist-specific file, syllable boundaries, reverse seek and plain line fallback");
+        } else Check(false, "local enhanced cues were read");
+        media.positionKnown = true; media.position = 2.5;
+        load();
+        Check(model.Playback().localLyrics && !model.Playback().estimatedPosition && lookups == 2,
+            "measured clock overrides estimate and local file precedes catalogue");
+        media.position = 2.25;
+        Check(model.Update(media), "a backward seek within one second reanchors timed words immediately");
+        media.artist = L"Other"; load();
+        Check(media.lyrics && media.lyrics->front().text == L"reverse" && lookups == 2,
+            "empty cues do not block the reverse artist filename");
+        std::filesystem::remove(reverse);
+        media.artist = L"Singer"; load();
+        media.artist = L"Other"; load();
+        Check(media.lyrics && media.lyrics->front().text == L"generic" && lookups == 2,
+            "returning to a track rechecks files before showing stale cached cues");
+        media.positionKnown = false; media.estimatedPosition.reset(); local.Apply(media);
+        Check(!media.lyrics && !media.localLyrics, "losing both clocks clears local lyrics");
+        Check(shell::FilePart(L"../x:y\\z") == L".._x_y_z" &&
+            music::LoadLyricsFile(folder / L".." / L"Song.lrc", 0).error == "not-local",
+            "track metadata cannot select a directory or stream");
+    }
+    std::filesystem::remove(blank);
+    std::filesystem::remove(specific);
+    std::filesystem::remove(generic);
+    std::filesystem::remove(folder);
     std::cout << (failures ? "FAIL" : "PASS") << " external lyric recording, measured timeline and seek/pause regression\n";
     return failures ? 1 : 0;
 }

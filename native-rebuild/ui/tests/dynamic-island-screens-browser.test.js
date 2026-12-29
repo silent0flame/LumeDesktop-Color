@@ -336,6 +336,11 @@ test('real settings entry: display, expansion and animation settings follow nati
           assert.ok(animationLayout.afterMode&&!animationLayout.overflow&&animationLayout.labelsFit&&animationLayout.rangeFits);
           await animation.screenshot({path:path.join(harness.output,`${width}-${language}-animation-settings.png`)});
           report.animation={...animationLayout,passed:true};
+          await page.locator('[data-tab="details"]').click();
+          assert.equal(await page.locator('#island-local-lyrics').innerText(),language==='en'?'Local lyrics':'本地歌词');
+          const details=page.locator('.settings-details');
+          assert.match(await details.innerText(),/Lyrics[\s\S]*\.lrc[\s\S]*≈/);
+          assert.ok(await details.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
           assert.deepEqual(errors,[]);assert.deepEqual(remoteRequests,[]);
           report.commands=commands;report.passed=true;
         } finally {await page.close();}

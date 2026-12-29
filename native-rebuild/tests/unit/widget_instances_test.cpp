@@ -165,6 +165,63 @@ int main() {
         };
         const auto almanacPart = [](const std::wstring& state) { return state.substr(state.find(L"\"almanac\":")); };
         {
+            const auto accentPath=(root/"accent.json").u8string();
+            constexpr auto follow=LR"({"version":1,"scope":"glass-settings","action":"wallpaperAccent","enabled":true,"strength":38,"targets":["dock","spectrum"]})";
+            constexpr auto off=LR"({"version":1,"scope":"glass-settings","action":"wallpaperAccent","enabled":false,"strength":38,"targets":["dock","spectrum"]})";
+            lume::shell::GlassSettingsSession colors(accentPath);
+            colors.Handle(LR"({"version":1,"scope":"glass-settings","action":"set","component":"dock","key":"acrylicColor","value":1234,"final":true})");
+            const auto manual=colors.State();
+            Expect(colors.SetWallpaperColor(0)&&!colors.AccentFor("dock"),"wallpaper sync starts disabled");
+            const auto on=colors.Handle(follow);
+            Expect(on&&Has(*on,L"\"saved\":true")&&colors.AccentFor("spectrum")==0u&&!colors.AccentFor("clock"),
+                "only selected components receive black wallpaper");
+            Expect(colors.SetWallpaperColor(0x123456)&&!colors.SetWallpaperColor(0x123456)&&!colors.SetWallpaperColor(0x1000000),
+                "ignore repeated and invalid wallpaper colors");
+            const auto active=lume::platform::windows::AcrylicSettingsFor(scope::Dock);
+            Expect(active.color==0x123456&&active.opacity==38&&colors.State()==manual,"wallpaper applies without changing manual tint");
+            const auto bad=colors.Handle(LR"({"version":1,"scope":"glass-settings","action":"wallpaperAccent","enabled":true,"strength":1,"targets":["clock","clock"]})");
+            Expect(bad&&Has(*bad,L"\"saved\":false")&&colors.AccentFor("dock")==0x123456u,"invalid list preserves the selected scopes");
+            lume::shell::GlassSettingsSession restored(accentPath);
+            Expect(!restored.AccentFor("dock")&&restored.SetWallpaperColor(0x654321)&&restored.AccentFor("dock")==0x654321u,
+                "restart stores follow choices without caching stale wallpaper pixels");
+            restored.Handle(off);
+            Expect(lume::platform::windows::AcrylicSettingsFor(scope::Dock).color==1234&&restored.State()==manual,
+                "disabling wallpaper sync restores the previous custom color");
+            lume::shell::GlassSettingsSession failed((root/"accent.json"/"blocked.json").u8string());
+            failed.SetWallpaperColor(0xabcdef);
+            const auto failure=failed.Handle(follow);
+            Expect(failure&&Has(*failure,L"\"saved\":false")&&!failed.AccentFor("dock"),"failed writes roll back the live switch");
+        }
+        {
+            using lume::platform::windows::AcrylicSettingsFor;
+            lume::shell::GlassSettingsSession colors("");
+            uint32_t shown=scope::Almanac;
+            colors.SetResolver([&](uint32_t kind){return kind==scope::Almanac?shown:kind;});
+            colors.Handle(set("acrylicColor",0x420044));
+            colors.Handle(set("acrylicBlur",17));
+            colors.Handle(set("acrylicGrain",23));
+            colors.SetWallpaperColor(0x118822);
+            colors.Handle(LR"({"version":1,"scope":"glass-settings","action":"wallpaperAccent","enabled":true,"strength":60,"targets":["almanac","spectrum","dynamicIsland"]})");
+            const auto inherited=AcrylicSettingsFor(added);
+            Expect(colors.FollowsWallpaper()&&inherited.color==0x118822&&inherited.opacity==60&&
+                inherited.blur==17&&inherited.grain==23,"wallpaper changes only the inherited tint and opacity");
+            shown=added;
+            colors.Handle(set("acrylicColor",0x112233));
+            colors.Handle(set("acrylicBlur",45));
+            Expect(AcrylicSettingsFor(added).color==0x118822&&AcrylicSettingsFor(added).blur==45,
+                "edits while following stay manual except for the live overlay");
+            colors.Handle(LR"({"version":1,"scope":"glass-settings","action":"wallpaperAccent","enabled":true,"strength":60,"targets":["spectrum","dynamicIsland"]})");
+            colors.SetWallpaperColor(0x66aa00);
+            Expect(!colors.AccentFor("almanac")&&AcrylicSettingsFor(added).color==0x112233&&
+                AcrylicSettingsFor(scope::Almanac).color==0x420044&&colors.AccentFor("dynamicIsland")==0x66aa00u,
+                "unchecking a kind locks its instances to their own manual colors across wallpaper changes");
+            colors.Handle(LR"({"version":1,"scope":"glass-settings","action":"wallpaperAccent","enabled":true,"strength":0,"targets":["almanac","spectrum","dynamicIsland"]})");
+            Expect(colors.AccentFor("spectrum")==0x66aa00u&&!colors.AccentFor("dynamicIsland")&&
+                AcrylicSettingsFor(added).color==0x112233,"zero material strength preserves the independent spectrum hue");
+            colors.ResetScope(added);
+            colors.ResetScope(scope::Almanac);
+        }
+        {
             const auto palettePath=(root/"palette.json").u8string();
             constexpr auto apply=LR"({"version":1,"scope":"glass-settings","action":"palette","paletteId":17,"values":{"dock":{"acrylicColor":1234,"acrylicOpacity":75},"almanac":{"tintRed":80,"tintGreen":100,"tintBlue":160,"tintAlpha":0.35}}})";
             lume::shell::GlassSettingsSession palette(palettePath);

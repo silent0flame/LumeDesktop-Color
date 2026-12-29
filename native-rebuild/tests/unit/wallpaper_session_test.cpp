@@ -5,6 +5,7 @@
 #include "platform/windows/mpv_process_controller.h"
 #include "platform/windows/wallpaper/download.h"
 #include "platform/windows/wallpaper/folder_library.h"
+#include "platform/windows/wallpaper/static_image.h"
 #include "vendor/nlohmann/json.hpp"
 #include <windows.h>
 #include <winioctl.h>
@@ -821,7 +822,7 @@ void FailedStaticSwitchKeepsSessionPlaying(const fs::path& base) {
     }),
         "production session leaves the recovered player alive with all previous options");
 }
-void WriteNativeBitmap(const fs::path& source) {
+void WriteNativeBitmap(const fs::path& source,DWORD rgb=0x0000ff00) {
     BITMAPFILEHEADER file{};
     BITMAPINFOHEADER info{};
     info.biSize=sizeof(info);info.biWidth=2;info.biHeight=2;
@@ -829,7 +830,7 @@ void WriteNativeBitmap(const fs::path& source) {
     file.bfType=0x4d42;file.bfOffBits=sizeof(file)+sizeof(info);file.bfSize=file.bfOffBits+16;
     {
         std::ofstream image(source,std::ios::binary);
-        const std::array<DWORD,4> pixels={0x0000ff00,0x0000ff00,0x0000ff00,0x0000ff00};
+        const std::array<DWORD,4> pixels={rgb,rgb,rgb,rgb};
         image.write(reinterpret_cast<const char*>(&file),sizeof(file));
         image.write(reinterpret_cast<const char*>(&info),sizeof(info));
         image.write(reinterpret_cast<const char*>(pixels.data()),sizeof(pixels));
@@ -954,22 +955,62 @@ void NativeStaticWithoutPlayer(const fs::path& base,bool official,bool mounted=f
     } catch(...) {DestroyWindow(parent);throw;}
     DestroyWindow(parent);
 }
+void WallpaperAccent(const fs::path& base) {
+    using namespace lume::platform::windows::wallpaper;
+    fs::create_directories(base);
+    const auto file=base/"poster.gif";
+    // Two 1x1 frames using palette entries #13689a and #f28718.
+    const unsigned char gif[]={
+        'G','I','F','8','9','a',1,0,1,0,128,0,0,0x13,0x68,0x9a,0xf2,0x87,0x18,
+        44,0,0,0,0,1,0,1,0,0,2,2,68,1,0,
+        44,0,0,0,0,1,0,1,0,0,2,2,76,1,0,59
+    };
+    Write(file,{reinterpret_cast<const char*>(gif),sizeof(gif)});
+    Expect(SampleWallpaperAccent(file.native(),nullptr)==0x13689au,"use frame zero of an animated poster");
+    Expect(SampleWallpaperAccent(file.generic_wstring(),nullptr)==0x13689au,
+        "library paths using forward slashes still resolve to a local file");
+    StaticImage image;std::string error;
+    Expect(LoadStaticImage(file.native(),nullptr,64,64,false,nullptr,image,error)==StaticImageLoad::Unsupported,
+        "native playback still rejects animations");
+    std::atomic<bool> cancelled{true};
+    Expect(!SampleWallpaperAccent(file.native(),&cancelled),"cancel obsolete decode");
+    Write(file,"broken");
+    Expect(!SampleWallpaperAccent(file.native(),nullptr),"corrupt preview returns no replacement color");
+}
 void EngineTransfer(const fs::path& base) {
     const auto root=base/"library",folder=base/"projects";
     fs::create_directories(root);fs::create_directories(folder/"1234");
     WriteNativeBitmap(folder/"still.bmp");
-    Write(folder/"1234"/"project.json",R"({"title":"Video","file":"sample.webm","type":"video"})");
+    WriteNativeBitmap(base/"windows.bmp",0x13689a);
+    WriteNativeBitmap(folder/"1234"/"poster.bmp",0xb03091);
+    Write(folder/"1234"/"project.json",R"({"title":"Video","file":"sample.webm","type":"video","preview":"poster.bmp"})");
     Write(folder/"1234"/"sample.webm","sample");
     lume::platform::windows::wallpaper::FolderPreferences settings;
     settings.discover=false;settings.roots={folder.u8string()};
     Expect(settings.Save(root.u8string()),"prepare handoff fixtures");
     const auto displays=lume::platform::windows::EnumerateMpvDisplays();
     Expect(!displays.empty(),"handoff fixture has display");
-    const auto display=displays.front().id;
+    const auto primary=std::find_if(displays.begin(),displays.end(),[](const auto& d){return d.primary;});
+    const auto display=(primary!=displays.end()?*primary:displays.front()).id;
     const auto parent=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,L"STATIC",L"Transfer fixture",
         WS_POPUP,-30000,-30000,320,180,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
     Expect(parent!=nullptr,"create offscreen transfer fixture");
     auto options=ImportOptions(root);options.verificationParent=parent;
+    std::atomic<unsigned> accent{0},samples{0};
+    std::atomic<bool> badSample{false},delaySample{false},sampleStarted{false};
+    const auto owner=GetCurrentThreadId();
+    options.verificationSystemWallpaperPaths=[&]{
+        if(badSample.exchange(false))return std::vector<std::wstring>{(base/"bad.bmp").wstring()};
+        if(delaySample) {
+            sampleStarted=true;
+            const auto until=GetTickCount64()+7000;
+            while(delaySample&&GetTickCount64()<until)Sleep(5);
+        }
+        return std::vector<std::wstring>{(base/"windows.bmp").wstring()};
+    };
+    options.wallpaperAccent=[&](unsigned color){
+        if(GetCurrentThreadId()!=owner){accent=color;++samples;}
+    };
     std::atomic<int> outcome{0};
     options.verificationEngineCompletion=[&](std::uint64_t screen,unsigned monitor)->std::optional<bool>{
         if(screen!=display||monitor!=0)return false;
@@ -980,6 +1021,15 @@ void EngineTransfer(const fs::path& base) {
     try {
         Session session(GetModuleHandleW(nullptr),options,[](const auto&){});
         Expect(session.Restore()&&Wait([&]{return !session.State().empty()&&!session.HasWork();}),"transfer ready");
+        Expect(Wait([&]{return accent==0x13689a;}),"sample Windows wallpaper on background startup without a page");
+        session.RefreshAccent();
+        Expect(Wait([&]{return samples==2;}),"explicit refresh re-emits the current color");
+        Write(base/"bad.bmp","corrupt");
+        badSample=true;
+        session.RefreshAccent();
+        Expect(Wait([&]{return !badSample.load();}),"attempt to decode the broken preview");
+        Expect(samples==2&&accent==0x13689a,"unreadable wallpaper retains the previous color");
+        WriteNativeBitmap(base/"windows.bmp",0x2080ab);
         session.HandlePage({Action::ScanFolders});
         Expect(Wait([&]{return State(session)["folderItems"].size()==2&&!session.HasWork();}),"image and WE project");
         const auto snapshot=State(session);
@@ -987,14 +1037,23 @@ void EngineTransfer(const fs::path& base) {
         for(const auto& item:snapshot.at("folderItems"))
             (item.value("engine",false)?video:still)=item.at("id").get<std::string>();
         Expect(!video.empty()&&!still.empty(),"identify local files");
+        delaySample=true;
+        session.RefreshAccent();
+        Expect(Wait([&]{return sampleStarted.load();}),"hold the previous Windows sample in flight");
         session.HandlePage({Action::ApplyAll,still});
         Expect(Wait([&]{
             const auto state=State(session);
             for(const auto& d:displays)if(Screen(state,d.id).value("state","")!="playing")return false;
             return true;
         },5000),"apply still before transfer");
+        delaySample=false;
+        Expect(Wait([&]{return accent==0x00ff00&&samples==3;}),
+            "a slow old sample is discarded without delaying the new wallpaper");
         session.HandlePage({Action::FolderRotation,"",display,0,false,5});
         Expect(Wait([&]{return State(session)["folders"]["rotations"].size()==1;}),"enable shuffle");
+        session.HandlePage({Action::ApplyLocal,video,display});
+        Expect(Wait([&]{return State(session).value("error","")=="WALLPAPER_BUSY";})&&
+            Screen(State(session),display).value("wallpaperId","")==still,"theme respects active rotation");
         const auto open=[&]{
             session.HandlePage({Action::OpenEngine,video,display});
             Expect(Wait([&]{return Screen(State(session),display).value("openingEngine","")==video;}),"await delivery");
@@ -1005,10 +1064,13 @@ void EngineTransfer(const fs::path& base) {
         Expect(Wait([&]{return State(session).value("error","")=="WALLPAPER_ENGINE_FAILED";}),"failed delivery reported");
         Expect(Screen(State(session),display).value("state","")=="playing"&&
             State(session)["folders"]["rotations"].size()==1,"failure preserves image and timer");
+        Expect(accent==0x00ff00&&samples==3,"failed transfer and state-only updates do not resample");
         outcome=0;
         open();
+        WriteNativeBitmap(folder/"still.bmp",0x556688);
         session.HandlePage({Action::Apply,still,display});
         Expect(Wait([&]{return !Screen(State(session),display).contains("openingEngine");}),"new apply cancels release");
+        Expect(Wait([&]{return accent==0x556688;}),"re-applying a replaced file refreshes its color");
         outcome=1;Pump(200);
         Expect(Screen(State(session),display).value("state","")=="playing","late success cannot undo newer apply");
         session.HandlePage({Action::OpenEngine,video,display});
@@ -1016,6 +1078,7 @@ void EngineTransfer(const fs::path& base) {
             const auto state=State(session);
             return Screen(state,display).value("state","")=="stopped"&&state.at("folders").at("recent").at(0)==video;
         }),"successful transfer releases only the requested display");
+        Expect(Wait([&]{return accent==0xb03091;}),"primary WE poster wins over other displays after acknowledgement");
         Expect(State(session)["folders"]["rotations"].empty(),"no shuffle can reclaim the display");
         for(const auto& d:displays)if(d.id!=display)
             Expect(Screen(State(session),d.id).value("wallpaperId","")==still,"preserve other display");
@@ -1027,15 +1090,19 @@ void EngineTransfer(const fs::path& base) {
                 (d.id==display?"stopped":"playing"))return false;
             return true;
         },5000),"restart does not restore the released wallpaper or stop other screens");
+        Expect(Wait([&]{return accent==(displays.size()>1?0x556688u:0x2080abu);}),
+            "on restart prefer another assigned screen over Windows, forget previous WE handoff");
         reopened.HandlePage({Action::StopAll});
         Expect(Wait([&]{return !reopened.HasWork();}),"transfer fixture idle");
+        Expect(Wait([&]{return accent==0x2080ab;}),"stop returns to Windows wallpaper");
     }catch(...){DestroyWindow(parent);throw;}
     DestroyWindow(parent);
 }
 void MountedVideo(const fs::path& base,const fs::path& player={},const fs::path& movie={}) {
     const auto root=base/"library",folder=base/"projects"/"1234";
     fs::create_directories(root);fs::create_directories(folder);
-    Write(folder/"project.json",R"({"title":"Video","file":"sample.webm","type":"video"})");
+    WriteNativeBitmap(folder/"poster.bmp",0xf28718);
+    Write(folder/"project.json",R"({"title":"Video","file":"sample.webm","type":"video","preview":"poster.bmp"})");
     if(movie.empty())Write(folder/"sample.webm","Controlled session media");
     else fs::copy_file(movie,folder/"sample.webm");
     lume::platform::windows::wallpaper::FolderPreferences settings;
@@ -1052,6 +1119,8 @@ void MountedVideo(const fs::path& base,const fs::path& player={},const fs::path&
         WS_POPUP,-30000,-30000,320,180,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
     Expect(parent!=nullptr,"create verification surface");
     options.verificationParent=parent;
+    std::atomic<unsigned> accent{0};
+    options.wallpaperAccent=[&](unsigned color){accent=color;};
     try {
         Session session(GetModuleHandleW(nullptr),options,[](const auto&){});
         Expect(session.Restore()&&Wait([&]{return !session.State().empty()&&!session.HasWork();}),"ready for folder scan");
@@ -1061,11 +1130,20 @@ void MountedVideo(const fs::path& base,const fs::path& player={},const fs::path&
         session.HandlePage({Action::OpenEngine,id,display});
         Expect(Wait([&]{return State(session).value("error","")=="WALLPAPER_SYSTEM_EFFECTS_DISABLED";}),
             "verification blocks external engine launches");
-        session.HandlePage({Action::Apply,id,display});
+        session.HandlePage({Action::ApplyLocal,"absent-id",display});
+        Expect(Wait([&]{return State(session).value("error","")=="WALLPAPER_FILE_MISSING";})&&
+            State(session)["download"]["status"]=="idle","missing theme media never starts a download");
+        session.HandlePage({Action::ApplyLocal,id,display,0,false});
         const bool started=Wait([&]{return Screen(State(session),display).value("state","")=="playing";},8000);
         if(!started)throw std::runtime_error("play project video: "+State(session).value("error",""));
+        Expect(Wait([&]{return accent==0xf28718;}),"sample the local project poster for a playing video");
         session.HandlePage({Action::Pause,"",display});
         Expect(Wait([&]{return Screen(State(session),display).value("state","")=="paused";}),"pause project video");
+        Expect(Screen(State(session),display).value("fit","")=="contain","theme restores display fit");
+        session.HandlePage({Action::ApplyLocal,id,display,0,true});
+        Expect(Wait([&]{const auto screen=Screen(State(session),display);
+            return screen.value("fit","")=="cover"&&screen.value("state","")=="paused";}),
+            "changing theme fit keeps a paused video paused");
         session.HandlePage({Action::Resume,"",display});
         Expect(Wait([&]{return Screen(State(session),display).value("state","")=="playing";}),"resume project video");
         session.HandlePage({Action::Stop,"",display});
@@ -1407,6 +1485,7 @@ int main(int argc,char** argv) {
     };
     if(argc==2&&std::string_view(argv[1])=="--folders-only") {
         run("desktop-coverage",DesktopCoverage);
+        run("wallpaper-accent",WallpaperAccent);
         run("native-mounted-folder",[](const auto& root){NativeStaticWithoutPlayer(root,false,true);});
         run("mounted-project-video",[](const auto& root){MountedVideo(root);});
         run("engine-transfer",EngineTransfer);

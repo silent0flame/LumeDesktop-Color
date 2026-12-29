@@ -1,4 +1,4 @@
-import {escapeHTML as h} from './dom.js';
+import {escapeHTML as h,toggle} from './dom.js';
 import {settingsFrame,settingsGroup,settingsSelect,syncSettingsControlBusy,syncSettingsSelect,settingsReset,settingsColor,syncSettingsColor} from './settings-frame.js';
 import {settingsRange,syncSettingsRange} from './settings-range.js';
 import {t} from './localization.js';
@@ -39,16 +39,19 @@ export function spectrumNotice(state,{previousStatus,hasInlineStatus=false}={}) 
 export function spectrumPage(state,tab='settings') {
   const description=t('跟随电脑正在播放的声音，在桌面显示彩色音频频谱。','Show a colourful audio spectrum of whatever your computer is playing.');
   const disabled=state.spectrumStatus==='saving',s=state.spectrum;
+  const followLabel=t('跟随专辑封面颜色','Match album cover color');
   const sliders=rows=>rows.map(([id,label,value,min,max,unit,key])=>
     `<div class="setting-row">${settingsRange(id,label,value,min,max,unit,disabled,'spectrum',key)}</div>`).join('');
   const body=tab==='settings'?
     `<div class="setting-row"><label for="spectrum-style">${t('音频样式','Spectrum style')}</label>${settingsSelect('spectrum-style',t('音频样式','Spectrum style'),s.style,styles(),disabled)}</div>`+
+    `<div class="setting-row"><label>${followLabel}</label>${toggle(s.followCover,followLabel,'spectrum-followCover',disabled)}</div>`+
     settingsGroup(sliders(motionRanges(s)),t('音乐律动','Motion'))+
     settingsGroup(sliders(shapeRanges(s)),t('大小与间距','Size and spacing'))+
     // Only 样式二 is drawn in one colour.
     `<div data-spectrum-color${s.style==='blocks'?'':' hidden'}>${settingsColor('spectrum-color',t('组件颜色','Component color'),s.color,disabled)}</div>`+
     settingsReset('spectrum-reset',disabled,{currentStyle:true}):
     `<div class="settings-details"><h3>${t('功能说明','About this widget')}</h3><p>${h(description)}</p>
+    <p>${t('三种样式都可以跟随当前专辑封面。没有封面时，优先使用已开启的壁纸配色，否则恢复原来的彩虹色或组件颜色。','All three styles can match the current album cover. Without a cover, the spectrum uses your wallpaper color if enabled, then falls back to its rainbow or custom color.')}</p>
     <p>${t('调高灵敏度能看清较轻的声音。跳动幅度控制整体高度，回落速度越高，节拍过后落得越快。三项设为 100% 即可还原原有律动。每种样式分别保存律动、线条宽度和间隔。','Higher sensitivity brings out quieter sounds. Amplitude controls overall height. Faster fall speeds make bars drop sooner after each beat. Set all three to 100% for the original response. Each style saves its own motion, bar width and spacing.')}</p>
     <p>${t('没有声音时，样式一只剩一条线，样式二留一排短条，样式三留一排小圆点。解锁后可从频谱内部的空白处拖动，拖动边缘或用「组件大小」调整大小。锁定后，右键频谱横线即可打开菜单。','At rest, the three styles show a line, short bars or dots. When unlocked, drag from anywhere inside the spectrum. Drag an edge or use Widget size to resize. When locked, right-click the line of bars to open the menu.')}</p></div>`;
   return settingsFrame({title:t('音频频谱','Audio spectrum'),description,tab,body,status:spectrumStatus(state),
@@ -61,6 +64,10 @@ export function syncSpectrumControls(root,state) {
     button.setAttribute('aria-checked',String(state.spectrum.enabled));button.disabled=disabled;
   });
   syncSettingsSelect(root,'spectrum-style',state.spectrum.style,styles(),disabled);
+  root.querySelectorAll('[data-action="spectrum-followCover"]').forEach(button=>{
+    button.classList.toggle('checked',state.spectrum.followCover);
+    button.setAttribute('aria-checked',String(state.spectrum.followCover));button.disabled=disabled;
+  });
   const color=root.querySelector('[data-spectrum-color]');if(color)color.hidden=state.spectrum.style!=='blocks';
   syncSettingsColor(root,'spectrum-color',state.spectrum.color,disabled);
   for(const [id,,value,min,max,unit,key] of [...motionRanges(state.spectrum),...shapeRanges(state.spectrum)]) {

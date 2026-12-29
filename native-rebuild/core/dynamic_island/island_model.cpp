@@ -3,6 +3,11 @@
 #include <cmath>
 #include <utility>
 namespace lume::dynamic_island {
+std::size_t LyricCue::HighlightedEnd(double position) const {
+    const auto next = std::upper_bound(words.begin(), words.end(), position,
+        [](double time, const Word& word) { return time < word.start; });
+    return next == words.begin() ? 0 : (next - 1)->textEnd;
+}
 bool Model::Update(Media media) {
     media.title.resize(std::min<std::size_t>(media.title.size(), 512));
     media.artist.resize(std::min<std::size_t>(media.artist.size(), 512));
@@ -16,7 +21,8 @@ bool Model::Update(Media media) {
         media.estimatedPosition.reset();
     else
         media.estimatedPosition = std::clamp(*media.estimatedPosition, 0.0, media.duration > 0 ? media.duration : 604800.0);
-    if (!measured) media.lyrics.reset();
+    if (!measured && !(media.localLyrics && media.estimatedPosition)) media.lyrics.reset();
+    if (!media.lyrics) media.localLyrics = false;
     media.energy = std::isfinite(media.energy) ? std::clamp(media.energy, 0.0f, 1.0f) : 0.0f;
     for (auto& value : media.spectrum)
         value = std::isfinite(value) ? std::clamp(value, 0.0f, 1.0f) : 0.0f;
@@ -26,10 +32,11 @@ bool Model::Update(Media media) {
         media_.playing!=media.playing||media_.available!=media.available||
         media_.energy!=media.energy||media_.spectrum!=media.spectrum||
         static_cast<std::uint64_t>(media_.position)!=static_cast<std::uint64_t>(media.position)||
+        (media.lyrics && media.position < media_.position)||
         media_.estimatedPosition.has_value()!=media.estimatedPosition.has_value()||
         static_cast<unsigned>(media_.estimatedPosition.value_or(0))!=static_cast<unsigned>(media.estimatedPosition.value_or(0))||
         media_.duration!=media.duration||media_.positionKnown!=media.positionKnown||
-        media_.lyrics!=media.lyrics||media_.title!=media.title||media_.artist!=media.artist||
+        media_.lyrics!=media.lyrics||media_.localLyrics!=media.localLyrics||media_.title!=media.title||media_.artist!=media.artist||
         media_.app!=media.app||media_.artwork!=media.artwork;
     media_ = std::move(media);
     return changed;

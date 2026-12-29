@@ -1,0 +1,19 @@
+.wall-accent{margin:16px 0;padding:18px 22px;border:1px solid var(--stroke);border-radius:18px;background:var(--surface);color:var(--ink);font-size:13px}
+.wall-accent__head,.wall-accent__range,.wall-accent label{display:flex;align-items:center;gap:10px}
+.wall-accent__head{flex-wrap:wrap;gap:12px}
+.wall-accent__head h2{margin-bottom:3px}
+.wall-accent__head [data-accent-color],.wall-accent p,.wall-accent summary span{color:var(--muted);font-size:12px;line-height:1.65}
+.wall-accent__swatch{background:var(--wall-color,var(--raised));width:38px;height:38px;border-radius:12px;box-shadow:inset 0 0 0 1px var(--stroke)}
+.wall-accent__toggle{margin-left:auto;background:var(--raised);padding:9px 14px;border-radius:12px}
+.wall-accent details{margin-top:12px}
+.wall-accent summary span{margin-left:8px}
+.wall-accent fieldset{min-width:0;margin:12px 0 0;padding:0;border:0}
+.wall-accent__items{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:12px;margin-top:15px}
+.wall-accent input{accent-color:var(--accent);margin:0}
+.wall-accent input[type=checkbox]{width:16px;height:16px}
+.wall-accent label{cursor:pointer}
+.wall-accent__range{flex-wrap:wrap}
+.wall-accent__range input{max-width:260px;min-width:70px;flex:1}
+.wall-accent output{font-variant-numeric:tabular-nums}
+.wall-accent p{margin:14px 0 0}
+.wall-accent [role=status]:not(:empty){display:block;margin-top:8px;color:var(--focus)}

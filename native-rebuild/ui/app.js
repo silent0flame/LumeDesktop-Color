@@ -958,6 +958,7 @@ document.addEventListener("visibilitychange", updateVisibility);
 window.addEventListener("focus", dailyUpdateReminder.tryShow);
 const unsubscribe = bridge.subscribe((message) => {
   beauty.receive(message);
+  if(message.type==='wallpaper-accent-state')return;
   interactionMotion.capture();
   if(message.type==='island-tools-state') {
     state={...state,islandTools:message,islandToolsStatus:message.error?'error':'ready'};

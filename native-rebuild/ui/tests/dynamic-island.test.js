@@ -194,8 +194,14 @@ test('island shows expanded widgets and an initially collapsed appearance previe
     assert.doesNotMatch(settings,/dynamicIsland-(?:toggle|hover|expand|collapse)|island-preview|正在播放|Now playing/);
     assert.doesNotMatch(settings,/dynamicIsland-focus|25-minute|专注/);
     assert.doesNotMatch(settings,/dynamicIsland-(?:customIcons|overview|leftStyle|rightStyle|card)|data-island-card|多组件工作台/);
-    assert.doesNotMatch(islandPage(state,'details'),/workspace|customiz|自选左右|组件排序/i);
-    assert.match(islandPage(state,'details'),/音乐|music/i);
+    const details=islandPage(state,'details');
+    assert.doesNotMatch(details,/workspace|customiz|自选左右|组件排序/i);
+    assert.match(details,/音乐|music/i);
+    assert.match(details,/id="island-local-lyrics"/);
+    assert.match(details,language==='zh-CN' ? /用户数据目录.*Lyrics.*逐字/ : /User data folder.*Lyrics.*word highlighting/);
+    assert.match(details,language==='zh-CN' ? /歌手 - 曲名\.lrc.*曲名 - 歌手\.lrc.*曲名\.lrc/ :
+      /Artist - Title\.lrc.*Title - Artist\.lrc.*Title\.lrc/);
+    assert.match(details,/≈/);
   }
   setLanguage('zh-CN');
   assert.equal(reduce(state,{type:'navigate',view:'dynamicIsland'}).view,'dynamicIsland');

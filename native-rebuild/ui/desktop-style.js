@@ -1,4 +1,6 @@
 import {glassComponents,validGlassSettingsCommand} from './glass-settings-protocol.js';
+import {validPaint} from './island-appearance.js';
+import {validExpandedLayout} from './expanded-widgets.js';
 
 export const surfaceIds=glassComponents.filter(id=>id!=='notes'&&id!=='radial');
 export const styleIds=['taskbar',...surfaceIds];
@@ -10,6 +12,49 @@ const scopeOf=m=>({settings:'clock','calendar-settings':'calendar','music-deskto
   (m.type.endsWith('-state')&&m.type!=='music-state'?m.type.slice(0,-6):'');
 const instance=m=>m.selectedCollectionId??m.instance??1;
 const subset=(obj,keys)=>Object.fromEntries(keys.map(k=>[k,obj[k]]));
+
+// Only fields that can be read back and set without a picker or a dialog.
+// Never copy a host snapshot into a theme (it can contain private content).
+const integer=(min,max)=>v=>Number.isInteger(v)&&v>=min&&v<=max;
+const oneOf=(...options)=>v=>options.includes(v);
+const bool=v=>typeof v==='boolean';
+const compactWidget=v=>integer(0,30)(v)&&v!==18;
+const fields={
+  taskbar:{transparentTaskbar:bool},
+  dock:{edge:oneOf('bottom','top','left','right'),positionMode:oneOf('center','left','right'),
+    positionOffset:integer(0,50),bottomOffset:integer(0,160),iconScale:integer(50,120),iconSpacing:integer(4,24),
+    reflection:bool,reflectionRatio:integer(0,100),reflectionTransparency:integer(0,100)},
+  dynamicIsland:{shape:oneOf('standard','capsule'),size:oneOf('small','standard','large'),
+    leftWidget:compactWidget,rightWidget:compactWidget,
+    expandedLayout:validExpandedLayout,clockStyle:oneOf('simple','progress','digital','date','flip','pixel'),
+    calendarStyle:oneOf('default','chinese-almanac'),countdownStyle:oneOf('standard','violet'),
+    tint:integer(0,0x1000000),paint:validPaint,tintStrength:integer(0,100)},
+  calendar:{theme:oneOf('spacious','split','todo','island','tile','grid','countdown','remaining')},
+  clock:{style:oneOf('welfare','mond','insideDream','simple','largeDate','analogClassic','digitalCard','analogMinimal','analogSquare','cityCard'),
+    scale:v=>integer(40,300)(v)&&v%10===0},
+  organizer:{iconScale:integer(50,120),iconSpacing:integer(0,24),showNames:bool},
+  weather:{style:oneOf('1','2','3','4')},performance:{style:oneOf('1','2','3')},
+  pomodoro:{style:oneOf('1','2')},countdown:{style:oneOf('1','2','3')},moments:{style:oneOf('1','2')},
+  spectrum:{style:oneOf('pulse','blocks','waves'),scale:integer(50,300),followCover:bool},
+};
+export const themeIds=[...styleIds,'spectrum'];
+const paletteKeys=material=>material==='acrylic'?['acrylicColor','acrylicOpacity']:
+  material==='liquid-glass'?['tintRed','tintGreen','tintBlue','tintAlpha']:[];
+const record=value=>value&&typeof value==='object'&&!Array.isArray(value);
+export function validThemeComponents(components){
+  return !!record(components)&&Object.keys(components).length>0&&Object.entries(components).every(([id,p])=>{
+    if(!themeIds.includes(id)||!record(p)||!Object.keys(p).length)return false;
+    const surface=surfaceIds.includes(id),rules=fields[id]??{};
+    if(surface&&!isMaterial(id,p.material))return false;
+    return Object.entries(p).every(([key,value])=>{
+      if(key==='material')return surface;
+      if(key==='palette')return surface&&validGlassSettingsCommand('palette',{paletteId:1,values:{[id]:value}})&&
+        paletteKeys(p.material).length===Object.keys(value).length&&
+        Object.values(value).every(n=>Math.round(n*1000)/1000===n);
+      return Object.hasOwn(rules,key)&&rules[key](value);
+    });
+  });
+}
 
 export function surfaceValues({material,color,strength}){
   if(!['liquid-glass','acrylic'].includes(material)||typeof color!=='string'||!/^#[0-9a-f]{6}$/i.test(color)||
@@ -27,18 +72,19 @@ export function createStyleCoordinator({bridge,refresh=()=>{},timeout=8000}){
   function ready(id){
     const m=latest.get(id);
     if(!m||m.loadStatus==='failed'||m.loadStatus==='not-restored'||m.applying||m.pendingRecovery)return false;
+    if(id==='spectrum')return fields.spectrum.style(m.style);
     return id==='taskbar'?typeof m.transparentTaskbar==='boolean':!!surfaces&&isMaterial(id,m.material);
   }
   function receive(m){
     const glass=m.type==='glass-settings-state';
     const id=glass?'glass':scopeOf(m);
-    if(!glass&&!styleIds.includes(id))return;
+    if(!glass&&!themeIds.includes(id))return;
     if(glass)surfaces=m.components;
     else {
       if(id==='taskbar'&&latest.get(id)?.revision>m.revision)return;
       const prefs=id==='calendar'?m.calendar??m:id==='clock'?m.clock??m:m;
       const state={instance:instance(m),enabled:prefs.enabled,material:prefs.material,loadStatus:m.loadStatus};
-      if(id==='dynamicIsland')Object.assign(state,{paint:m.paint,tint:m.tint});
+      for(const [key,valid] of Object.entries(fields[id]??{}))if(valid(prefs[key]))state[key]=prefs[key];
       if(id==='taskbar')Object.assign(state,subset(m,['applying','pendingRecovery','revision','transparentTaskbar']));
       const previous=latest.get(id);
       latest.set(id,state);
@@ -47,7 +93,8 @@ export function createStyleCoordinator({bridge,refresh=()=>{},timeout=8000}){
     if(waiting?.id===id){
       const {step,finish}=waiting;
       if(glass){
-        if(m.paletteId===step.token)finish(m.paletteSaved&&m.saved);
+        if(m.paletteId===step.token)finish(m.paletteSaved&&m.saved&&Object.entries(step.value).every(([scope,values])=>
+          same(subset(surfaces[scope],Object.keys(values)),values)));
       }else if(id==='taskbar'){
         if(m.revision>step.revision&&!m.applying){
           const match=m.transparentTaskbar===step.value;
@@ -80,7 +127,7 @@ export function createStyleCoordinator({bridge,refresh=()=>{},timeout=8000}){
           if(id==='taskbar')step.revision=latest.get(id).revision;
           posted=id==='music'?bridge.musicDesktop('setMaterial',{value}):
             key==='paint'?bridge.islandAppearance('paint',{paint:value}):
-            bridge.send(id,key==='transparentTaskbar'?'transparent':key,value);
+            bridge.send(id,key==='transparentTaskbar'?'transparent':id==='spectrum'&&key==='scale'?'size':key,value);
         }
       }catch{posted=false;}
       if(!posted&&waiting?.step===step)finish(false);
@@ -110,6 +157,42 @@ export function createStyleCoordinator({bridge,refresh=()=>{},timeout=8000}){
     if(Object.keys(after).length)steps.push({id:'glass',prior:before,value:after});
     return {steps,slots,expected};
   }
+  function capture(){
+    const components={};
+    for(const id of themeIds){
+      if(!ready(id))continue;
+      const p=latest.get(id),keys=Object.keys(fields[id]??{}).filter(key=>Object.hasOwn(p,key));
+      if(surfaceIds.includes(id))keys.push('material');
+      const item=subset(p,keys),colors=paletteKeys(item.material);
+      if(colors.length)item.palette=subset(surfaces[id],colors);
+      components[id]=item;
+    }
+    return structuredClone(components);
+  }
+  async function applyTheme(components){
+    if(!validThemeComponents(components))throw new Error('Invalid theme components');
+    const steps=[],before={},after={},slots={},expected={},skipped=[];
+    for(const id of themeIds){
+      if(!Object.hasOwn(components,id))continue;
+      const p=latest.get(id),target=components[id];
+      const keys=['style','theme','material',...Object.keys(fields[id]??{}).filter(k=>k!=='style'&&k!=='theme')]
+        .filter(k=>Object.hasOwn(target,k));
+      if(!ready(id)||keys.some(k=>!Object.hasOwn(p,k))){skipped.push(id);continue;}
+      slots[id]=instance(p);
+      expected[id]=subset(p,keys);
+      // Changing the clock style selects a different profile. Re-read the
+      // effective values after each acknowledgement, including for rollback.
+      if(keys.some(k=>!same(p[k],target[k])))for(const key of keys)
+        steps.push({id,instance:slots[id],key,prior:p[key],value:target[key]});
+      if(target.palette){
+        const prior=subset(surfaces[id],Object.keys(target.palette));
+        if(!same(prior,target.palette)){before[id]=prior;after[id]=target.palette;}
+      }
+    }
+    if(Object.keys(after).length)steps.push({id:'glass',prior:before,value:after});
+    if(!Object.keys(slots).length)return {status:'missing',skipped};
+    return {...await execute({steps,slots,expected,theme:true},false),skipped};
+  }
   function eligible({slots,steps,expected}){
     return Object.entries(slots).every(([id,slot])=>ready(id)&&instance(latest.get(id))===slot&&
       Object.entries(expected[id]).every(([key,value])=>same(latest.get(id)[key],value)))&&
@@ -124,7 +207,9 @@ export function createStyleCoordinator({bridge,refresh=()=>{},timeout=8000}){
     const completed=[],expected=structuredClone(batch.expected);
     try{
       for(const step of batch.steps){
+        if(batch.theme&&step.id!=='glass')step.prior=latest.get(step.id)[step.key];
         if(!eligible({slots:batch.slots,steps:[step],expected}))throw new Error(step.id);
+        if(batch.theme&&same(step.prior,step.value))continue;
         try{await send(step);}
         catch(error){
           // A taskbar preference may already have been saved when its effect fails.
@@ -132,9 +217,12 @@ export function createStyleCoordinator({bridge,refresh=()=>{},timeout=8000}){
           throw error;
         }
         completed.push(step);
-        if(step.id!=='glass')expected[step.id][step.key]=step.value;
+        if(step.id!=='glass'){
+          if(batch.theme)expected[step.id]=subset(latest.get(step.id),Object.keys(expected[step.id]));
+          else expected[step.id][step.key]=step.value;
+        }
       }
-      undo=restoring?null:{slots:batch.slots,steps:completed.map(reverse),expected};
+      undo=restoring||batch.theme?null:{slots:batch.slots,steps:completed.map(reverse),expected};
       return {status:restoring?'restored':'applied',count:Object.keys(batch.slots).length};
     }catch(error){
       let partial=!!error.timedOut;
@@ -149,7 +237,7 @@ export function createStyleCoordinator({bridge,refresh=()=>{},timeout=8000}){
       return {status:partial?'partial':'failed',id:error.message};
     }finally{working=false;refresh();}
   }
-  return {receive,ready,enabled:id=>!!latest.get(id)?.enabled,
+  return {receive,ready,capture,applyTheme,enabled:id=>!!latest.get(id)?.enabled,
     apply:(ids,style)=>execute(plan(ids,style),false),restore:()=>execute(undo,true),
     get busy(){return working;},get canUndo(){return !!undo&&eligible(undo);}};
 }
