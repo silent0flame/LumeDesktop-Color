@@ -177,12 +177,19 @@ const dockSummonShortcut=mountDockSummonShortcut(content,{
   getState:()=>state,onShortcut:code=>request('dock','summonShortcut',code),
   onCaptureChange:active=>bridge.send('dock','summonCapture',active),
 });
+let galleryRefreshPending=false;
+function syncCurrentWallpaper(nextState=state){
+  // Keep reducing snapshots while hidden. Rebuild from the latest state on resume.
+  galleryRefreshPending=nextState.view==="wallpaperLocal" &&
+    (!nextState.visible || document.visibilityState!=="visible");
+  if(!galleryRefreshPending)syncWallpaperControls(content,nextState,wallpaperPreview.playing);
+}
 const componentSettings=createComponentSettingsController({
   root:content,showNotice,
   afterSync:(scope,nextState)=>{
     if(scope==='radial'||scope==='all')radialShortcut.sync();
     if(scope==='dock'||scope==='all')dockSummonShortcut.sync();
-    if(scope==='all')syncWallpaperControls(content,nextState,wallpaperPreview.playing);
+    if(scope==='all')syncCurrentWallpaper(nextState);
     unmountChoice.refresh();
   },
 });
@@ -317,7 +324,7 @@ function dispatch(event) {
   }
   if ((event.type==="host" && ["wallpaper-engagement-state","account-state"].includes(event.message.type)) ||
     event.type==="wallpaper-like-request") {
-    syncWallpaperControls(content,state,wallpaperPreview.playing);
+    syncCurrentWallpaper();
     return;
   }
   if(event.type==='host' && event.message.type==='music-desktop-state') {
@@ -338,7 +345,7 @@ function dispatch(event) {
         state.wallpaperSelection?.source===selection.source) {
         state=reduce(state,{type:"back"});
         render();
-      } else syncWallpaperControls(content,state,wallpaperPreview.playing);
+      } else syncCurrentWallpaper();
       showNotice(t("壁纸已从我的壁纸移除","Wallpaper removed from My wallpapers."));
       return;
     }
@@ -360,7 +367,7 @@ function dispatch(event) {
     if ((state.view==="search" || state.view==="home") &&
       (previousWallpaper.catalog!==state.wallpaper.catalog ||
        previousWallpaper.library!==state.wallpaper.library)) render();
-    else syncWallpaperControls(content,state,wallpaperPreview.playing);
+    else syncCurrentWallpaper();
     if(event.type==="folder-browse")syncDropZone();
     const feedback=wallpaperNotice(state);
     if (feedback && !["wallpaperLocal","wallpaperOfficial","wallpaperDetail"].includes(state.view)) showNotice(feedback);
@@ -387,6 +394,7 @@ function receiveNotes(message) {
   syncNotesControls();
 }
 function render() {
+  galleryRefreshPending=false;
   interactionMotion.capture();
   radialShortcut.cancel();
   dockSummonShortcut.cancel();
@@ -494,6 +502,7 @@ function updateVisibility() {
   islandSample.sync(state);
   islandTools.setVisible(state.view==='dynamicIsland'&&tab==='tools'&&state.visible&&!document.hidden);
   const visible = document.visibilityState === "visible" && state.visible;
+  if(visible && galleryRefreshPending)syncCurrentWallpaper();
   unmountWallpaperImages.setVisible(visible);
   folderBrowser.setVisible(visible&&state.view==="wallpaperLocal");
   wallpaperPreloader.setVisible(visible);

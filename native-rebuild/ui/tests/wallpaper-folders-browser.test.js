@@ -62,6 +62,11 @@ async function folderBrowser(run){
       const state={version:1,type:"wallpaper-state",revision:0,status:"idle",error:"",loadStatus:"fresh",playerAvailable:true,
         catalogStatus:"ready",catalogError:"",catalog:[],library:[],displays,pauseFullscreen:false,
         download:{id:"",status:"idle",received:0,total:0,error:""}};
+      window.refreshGallery=label=>{
+        for(const item of folderItems)item.title=label+" "+item.id;
+        state.revision++;
+        for(const fn of listeners)fn({data:structuredClone(state)});
+      };
       window.chrome={webview:{addEventListener:(_,fn)=>listeners.add(fn),removeEventListener:(_,fn)=>listeners.delete(fn),
         postMessage(cmd) {
           if(cmd!=="v1|ready"&&cmd.scope!=="wallpaper")return;
@@ -95,6 +100,30 @@ async function folderBrowser(run){
     assert.deepEqual(errors,[]);
   }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
 }
+
+test("hidden gallery applies only the latest scan when shown",options,()=>
+  folderBrowser(async({page,click})=>{
+    await click("engine");
+    await page.locator(".folder-cover").first().waitFor();
+    const counts=await page.evaluate(()=>{
+      window.setHostVisible(false);
+      const observer=new MutationObserver(()=>{});
+      observer.observe(document.querySelector(".wallpaper-grid"),{childList:true});
+      for(let i=1;i<=20;i++)window.refreshGallery("Refresh "+i);
+      const hidden=observer.takeRecords().length;
+      const sources=document.querySelectorAll(".folder-cover img[src]").length;
+      window.setHostVisible(true);
+      window.setHostVisible(true);
+      const restored=observer.takeRecords().length;
+      observer.disconnect();
+      return {hidden,sources,restored};
+    });
+    assert.deepEqual(counts,{hidden:0,sources:0,restored:1});
+    assert.match(await page.locator(".folder-caption strong").first().textContent(),/^Refresh 20 /);
+    await page.waitForFunction(()=>document.querySelector(".folder-cover img")?.naturalWidth>0);
+    await page.evaluate(()=>window.refreshGallery("Live"));
+    assert.match(await page.locator(".folder-caption strong").first().textContent(),/^Live /);
+  }));
 
 test("hidden gallery drops media sources and restores the paused detail in place",options,()=>
   folderBrowser(async({page,click,movie})=>{
