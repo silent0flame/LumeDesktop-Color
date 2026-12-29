@@ -33,6 +33,13 @@ async function folderBrowser(run){
     const movie=process.env.LUME_UI_TEST_VIDEO?await readFile(process.env.LUME_UI_TEST_VIDEO):null;
     await page.route("http://127.0.0.1:51515/**",route=>{
       const video=route.request().url().endsWith(".mp4");
+      const range=video&&movie&&/^bytes=(\d+)-$/.exec(route.request().headers().range);
+      if(range){
+        const start=Number(range[1]);
+        return route.fulfill({status:206,contentType:"video/mp4",body:movie.subarray(start),
+          headers:{"Access-Control-Allow-Origin":"http://127.0.0.1:"+server.address().port,
+            "Accept-Ranges":"bytes","Content-Range":`bytes ${start}-${movie.length-1}/${movie.length}`}});
+      }
       return route.fulfill({contentType:video?"video/mp4":"image/webp",body:video?movie:cover,
         headers:{"Access-Control-Allow-Origin":"http://127.0.0.1:"+server.address().port}});
     });
@@ -40,6 +47,9 @@ async function folderBrowser(run){
     await page.addInitScript(()=>{
       const url="http://127.0.0.1:51515/"+"a".repeat(64)+"/media.webp";
       const listeners=new Set(),commands=window.sent=[];
+      window.setHostVisible=visible=>{
+        for(const fn of listeners)fn({data:{version:1,type:"visibility",visible}});
+      };
       const roots=[{id:"folder-1",automatic:true,online:true,count:43,name:"Workshops"}];
       const folders={loaded:true,discover:true,roots,scanning:false,engineRunning:true,truncated:false,skipped:2,
         favorites:[],recent:[],rotations:[]};
@@ -85,6 +95,29 @@ async function folderBrowser(run){
     assert.deepEqual(errors,[]);
   }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
 }
+
+test("hidden gallery drops media sources and restores the paused detail in place",options,()=>
+  folderBrowser(async({page,click,movie})=>{
+    await click("engine");
+    await page.locator('.folder-cover[data-key="mount-41"]').click();
+    const video=page.locator(".folder-preview video");
+    if(movie)await page.waitForFunction(()=>document.querySelector(".folder-preview video")?.currentTime>0.1);
+    const time=await video.evaluate(v=>{v.pause();return v.currentTime;});
+    const sources=()=>page.locator(".folder-cover img[src], .folder-preview video[src]").count();
+    assert.equal(await sources(),37);
+    await page.evaluate(()=>{window.setHostVisible(false);window.setHostVisible(false);});
+    console.log("hidden gallery sources",await sources(),"video buffered ranges",await video.evaluate(v=>v.buffered.length));
+    assert.equal(await sources(),0);
+    assert.ok(await video.evaluate(v=>v.paused&&!v.hasAttribute("poster")&&!v.buffered.length));
+    await page.evaluate(()=>window.setHostVisible(true));
+    await page.waitForFunction(()=>document.querySelector(".folder-cover img")?.naturalWidth>0);
+    assert.equal(await sources(),37);
+    if(movie){
+      await page.waitForFunction(()=>document.querySelector(".folder-preview video")?.readyState>=2);
+      assert.ok(await video.evaluate((v,t)=>v.paused&&v.poster&&Math.abs(v.currentTime-t)<0.08,time));
+    }
+    assert.equal(await page.evaluate(()=>window.sent.some(c=>["apply","stop","openEngine"].includes(c.action))),false);
+  }));
 
 test("folder tabs, preview, per-display controls and external handoff",options,()=>
   folderBrowser(async({page,click,last,reveal,screenshot,movie})=>{

@@ -270,6 +270,7 @@ export function mountFolderBrowser(root,getState,dispatch,send,previewColor) {
     event.target.closest(".folder-tag-editor").querySelector("[data-folder]").click();
   });
   root.addEventListener("error",event=>{
+    if(suspended.has(event.target))return;
     const preview=event.target.closest?.(".folder-preview");
     if(preview){event.target.hidden=true;preview.querySelector("small").hidden=false;}
     if(event.target.matches?.(".folder-cover img"))event.target.hidden=true;
@@ -347,7 +348,35 @@ export function mountFolderBrowser(root,getState,dispatch,send,previewColor) {
       case "discover":send("discoverFolders",{value:checked});break;
     }
   });
+  // A hidden gallery can be rebuilt by a scan. Never retain detached tiles.
+  const suspended=new WeakMap();
+  let hasSuspendedMedia=false;
   return {setVisible(visible){
-    if(!visible){stopHover();root.querySelector(".folder-preview video")?.pause();}
+    if(visible&&!hasSuspendedMedia)return;
+    if(!visible){
+      stopHover();
+      if(getState().view!=="wallpaperLocal")return;
+    }
+    for(const media of root.querySelectorAll(".folder-cover img, .folder-preview img, .folder-preview video")){
+      const saved=suspended.get(media);
+      if(visible){
+        if(!saved)continue;
+        suspended.delete(media);
+        if(saved.poster)media.poster=saved.poster;
+        media.src=saved.src;
+        if(saved.time)media.currentTime=saved.time;
+      }else if(!saved&&media.hasAttribute("src")){
+        hasSuspendedMedia=true;
+        suspended.set(media,{src:media.getAttribute("src"),poster:media.getAttribute("poster"),time:media.currentTime});
+        media.removeAttribute("src");
+        if(media.tagName==="VIDEO"){
+          media.pause();
+          media.autoplay=false;
+          media.removeAttribute("poster");
+          media.load();
+        }
+      }
+    }
+    if(visible)hasSuspendedMedia=false;
   }};
 }
