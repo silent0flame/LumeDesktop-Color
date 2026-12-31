@@ -18,7 +18,7 @@ struct TaskbarSession::Impl {
         }, files, std::move(factory)) {
         requested = runtime.Snapshot().state.preferences;
         WNDCLASSEXW wc{}; wc.cbSize = sizeof(wc); wc.hInstance = instance;
-        wc.lpfnWndProc = WindowProc; wc.lpszClassName = L"LumeTaskbarSession";
+        wc.lpfnWndProc = WindowProc; wc.lpszClassName = L"silent0flame.verse.TaskbarSession";
         if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return;
         window = CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0,
                                  HWND_MESSAGE, nullptr, instance, this);

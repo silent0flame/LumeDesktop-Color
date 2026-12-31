@@ -30,6 +30,9 @@ struct StaticImage {
     std::vector<std::uint32_t> pixels;
     // Source dimensions after applying its rotation metadata.
     unsigned sourceWidth = 0, sourceHeight = 0;
+    // Host only. When present, replaces pixels with top-down 24-bit BGR
+    // scanlines padded to DWORD boundaries for GDI.
+    std::vector<std::uint8_t> bgr;
 };
 
 // With a callback source, localPath is a format hint only; it is never opened.
@@ -37,6 +40,10 @@ struct StaticImage {
 // anonymous source without recognizable bytes has no format identity, so WIC's
 // missing-codec result is Unsupported; WebP/AVIF hints retain that fallback.
 StaticImageLoad LoadStaticImage(const std::wstring& localPath,
+    const StaticImageSource* source, int width, int height, bool cover,
+    const std::atomic<bool>* cancellation, StaticImage& output, std::string& error);
+// For painting and saving only. Pixel consumers use LoadStaticImage above.
+StaticImageLoad LoadStaticHostImage(const std::wstring& localPath,
     const StaticImageSource* source, int width, int height, bool cover,
     const std::atomic<bool>* cancellation, StaticImage& output, std::string& error);
 void PaintStaticImage(HDC dc, const RECT& bounds, const StaticImage& image);

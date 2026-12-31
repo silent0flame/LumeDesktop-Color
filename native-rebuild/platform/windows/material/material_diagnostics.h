@@ -12,7 +12,7 @@ namespace lume::platform::windows::material_diagnostics {
 inline void Write(std::string_view stage,HRESULT result,std::string_view details={}) noexcept {
     try {
         wchar_t path[32768]{};
-        const auto length=GetEnvironmentVariableW(L"LUME_MATERIAL_DIAGNOSTIC_LOG",path,32768);
+        const auto length=GetEnvironmentVariableW(L"SILENT0FLAME_VERSE_MATERIAL_DIAGNOSTIC_LOG",path,32768);
         if(!length||length>=32768)return;
         static std::mutex mutex;
         static ULONGLONG interval=0;

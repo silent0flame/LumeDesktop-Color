@@ -133,7 +133,7 @@ int main(int argc,char** argv){
     Probe probe;probe.preferences=root/L"dock.json";
     probe.acrylicOnly=argc==2&&std::strcmp(argv[1],"--acrylic-only")==0;
     probe.summonOnly=argc==2&&std::strcmp(argv[1],"--summon-only")==0;
-    probe.pinned={"C:\\LumeDockSettingsFixture\\first.exe","C:\\LumeDockSettingsFixture\\second.exe"};
+    probe.pinned={"C:\\silent0flame.verse.DockSettingsFixture\\first.exe","C:\\silent0flame.verse.DockSettingsFixture\\second.exe"};
     dock::Preferences seed;seed.enabled=seed.transparent=true;seed.pinned=probe.pinned;
     seed.controlCenter=seed.lumeVisible=true;
     if(probe.summonOnly){seed.summonEnabled=true;seed.summonMode=dock::SummonMode::Edge;seed.summonShortcutCode=0;}

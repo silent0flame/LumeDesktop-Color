@@ -1,5 +1,6 @@
 #include "platform/windows/widget_ui/native_widget_window.h"
 #include <objbase.h>
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -26,6 +27,12 @@ void PumpSnapMessages(){
     MSG message{};
     while(PeekMessageW(&message,nullptr,widget_snap::Message,widget_snap::Message+16,PM_REMOVE))
         DispatchMessageW(&message);
+}
+// The gap is 8 DIP. Acquisition and release distances use physical pixels.
+LONG ExpectedSnapGap(HWND window){
+    const auto dpi=GetDpiForWindow(window);
+    Expect(dpi!=0,"read widget DPI for snap spacing");
+    return MulDiv(8,static_cast<int>(dpi),96);
 }
 struct CursorRestore {
     POINT saved{};
@@ -203,10 +210,11 @@ int SystemMoveReleaseRegression(bool horizontal){
     Expect(GetMonitorInfoW(MonitorFromWindow(target.Handle(),MONITOR_DEFAULTTOPRIMARY),&monitor)!=FALSE,
         "system drag work area");
     const auto width=neighbor.right-neighbor.left;
-    SetWindowPos(target.Handle(),nullptr,monitor.rcWork.left+128+width+8,neighbor.top,0,0,
+    const auto gap=ExpectedSnapGap(target.Handle());
+    SetWindowPos(target.Handle(),nullptr,monitor.rcWork.left+128+width+gap,neighbor.top,0,0,
         SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
     GetWindowRect(target.Handle(),&neighbor);
-    preferences.x=neighbor.left-MulDiv(preferences.width,static_cast<int>(GetDpiForWindow(target.Handle())),96)-8;
+    preferences.x=neighbor.left-MulDiv(preferences.width,static_cast<int>(GetDpiForWindow(target.Handle())),96)-gap;
     Expect(source.Configure(preferences)&&source.Start(),"system drag source starts");
     RECT origin{};GetWindowRect(source.Handle(),&origin);start={origin.left+60,origin.top+70};
     systemMoveEntries=0;systemMoveMessages=0;systemMoveExits=0;systemCaptureChanges=0;systemMoveOriginValid=false;
@@ -314,10 +322,11 @@ int SnapReleaseRegression(){
     MONITORINFO monitor{};monitor.cbSize=sizeof(monitor);
     Expect(GetMonitorInfoW(MonitorFromWindow(target.Handle(),MONITOR_DEFAULTTOPRIMARY),&monitor)!=FALSE,
         "slow drag work area");
-    SetWindowPos(target.Handle(),nullptr,monitor.rcWork.left+128+neighbor.right-neighbor.left+8,neighbor.top,0,0,
+    const auto gap=ExpectedSnapGap(target.Handle());
+    SetWindowPos(target.Handle(),nullptr,monitor.rcWork.left+128+neighbor.right-neighbor.left+gap,neighbor.top,0,0,
         SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
     GetWindowRect(target.Handle(),&neighbor);
-    preferences.x=neighbor.left-MulDiv(preferences.width,dpi,96)-8;
+    preferences.x=neighbor.left-MulDiv(preferences.width,dpi,96)-gap;
     Expect(source.Configure(preferences)&&source.Start(),"snap release source starts");
     unsigned failures=0;
     const auto verify=[&](bool valid,const char* text){
@@ -373,8 +382,16 @@ int SnapReleaseRegression(){
     source.Stop();target.Stop();PumpSnapMessages();
     return failures?1:0;
 }
+SIZE SnapFixtureSize(const RECT& work,int dpi,LONG gap){
+    // Reserve 13px of travel plus the inclusive 8px edge threshold on each side.
+    constexpr int margin=13+8+1;
+    const int width=(work.right-work.left-gap-2*margin)/2;
+    const int height=work.bottom-work.top-2*margin;
+    // Round down in DIP so the window's MulDiv conversion cannot exceed the budget.
+    return {std::min(240,width*96/dpi),std::min(160,height*96/dpi)};
+}
 int SnapRegression(bool handoff){
-    const lume::widget::Limits limits{340,216,320,204,720,720};
+    const lume::widget::Limits limits{240,160,1,1,720,720};
     unsigned sourcePaints=0,targetPaints=0,failures=0;
     const auto verify=[&](bool valid,const char* text){
         if(!valid){++failures;std::cerr<<"FAIL: "<<text<<'\n';}
@@ -386,18 +403,46 @@ int SnapRegression(bool handoff){
     NativeWidgetWindow target(GetModuleHandleW(nullptr),L"Snap target regression",limits,targetPorts);
     auto preferences=lume::widget::Defaults(limits);preferences.placed=true;preferences.x=60;preferences.y=80;
     Expect(source.Configure(preferences)&&source.Start(),"snap regression source starts");
-    preferences.x=560;
+    MONITORINFO monitor{};monitor.cbSize=sizeof(monitor);
+    Expect(GetMonitorInfoW(MonitorFromWindow(source.Handle(),MONITOR_DEFAULTTONEAREST),&monitor)!=FALSE,
+        "snap regression work area");
+    const auto& work=monitor.rcWork;
+    const auto gap=ExpectedSnapGap(source.Handle());
+    const SIZE size=SnapFixtureSize(work,static_cast<int>(GetDpiForWindow(source.Handle())),gap);
+    preferences.width=size.cx;preferences.height=size.cy;
+    Expect(source.Configure(preferences),"fit snap regression source to work area");
+    RECT sourceBounds{},targetBounds{};
+    Expect(GetWindowRect(source.Handle(),&sourceBounds)!=FALSE,"snap regression source bounds");
+    const auto width=sourceBounds.right-sourceBounds.left,height=sourceBounds.bottom-sourceBounds.top;
+    preferences.x=work.left+(work.right-work.left+gap)/2;
+    preferences.y=work.top+(work.bottom-work.top-height)/2;
     Expect(target.Configure(preferences)&&target.Start(),"snap regression target starts");
     lume::test::WidgetSnapMessageProbe messages(target.Handle());
     Expect(messages.Attached(),"observe real peer snap message delivery");
-    RECT sourceBounds{},targetBounds{};GetWindowRect(source.Handle(),&sourceBounds);GetWindowRect(target.Handle(),&targetBounds);
-    const auto width=sourceBounds.right-sourceBounds.left,height=sourceBounds.bottom-sourceBounds.top;
-    RECT moving{targetBounds.left-width-7,targetBounds.top,targetBounds.left-7,targetBounds.top+height};
+    Expect(GetWindowRect(target.Handle(),&targetBounds)!=FALSE,"snap regression target bounds");
+    const LONG right=targetBounds.left-gap;
+    RECT moving{right-width,targetBounds.top,right,targetBounds.top+height};
+    // The furthest probe moves 13px away. Keep it beyond the 8px work-area threshold.
+    Expect(moving.left-work.left>13+8&&moving.top-work.top>13+8&&
+           work.right-moving.right>9+8&&work.bottom-moving.bottom>8,
+           "snap probes stay clear of the work-area edges");
     // These are message/highlight tests with explicit geometry. Do not enter a
     // cursor-driven system drag: the real input regression covers that path.
     widget_snap::BeginInteraction(source.Handle());
+    // Approach from inside the gap so the perpendicular separation stays
+    // within the alignment range on both axes.
+    OffsetRect(&moving,9,-9);
+    const RECT outside=moving;
     SendMessageW(source.Handle(),WM_MOVING,0,reinterpret_cast<LPARAM>(&moving));
     PumpSnapMessages();
+    verify(EqualRect(&moving,&outside)&&!GetPropW(source.Handle(),widget_snap::ActiveEdges)&&
+           !GetPropW(target.Handle(),widget_snap::ActiveEdges),"nine physical pixels outside alignment do not snap");
+    moving=outside;
+    OffsetRect(&moving,-1,1);
+    SendMessageW(source.Handle(),WM_MOVING,0,reinterpret_cast<LPARAM>(&moving));
+    PumpSnapMessages();
+    verify(moving.right==right&&moving.top==targetBounds.top&&moving.right-moving.left==width&&
+           moving.bottom-moving.top==height,"eight physical pixels acquire both axes at the exact DIP spacing");
     if(!GetPropW(source.Handle(),widget_snap::ActiveEdges)||!GetPropW(target.Handle(),widget_snap::ActiveEdges)){
         POINT current{};GetCursorPos(&current);
         std::cerr<<"FAIL: snap regression establishes both guide owners; source="
@@ -429,6 +474,19 @@ int SnapRegression(bool handoff){
         const auto beforeDuplicate=targetPaints;
         SendMessageW(target.Handle(),widget_snap::Message,edges,reinterpret_cast<LPARAM>(source.Handle()));
         verify(targetPaints==beforeDuplicate,"a duplicate received guide does not repaint the peer");
+        const RECT snapped=moving;
+        OffsetRect(&moving,-12,-12);
+        SendMessageW(source.Handle(),WM_MOVING,0,reinterpret_cast<LPARAM>(&moving));
+        PumpSnapMessages();
+        verify(EqualRect(&moving,&snapped)&&GetPropW(source.Handle(),widget_snap::ActiveEdges)&&
+               GetPropW(target.Handle(),widget_snap::ActiveEdges),"twelve physical pixels retain both guides");
+        moving=snapped;
+        OffsetRect(&moving,-13,-13);
+        const RECT released=moving;
+        SendMessageW(source.Handle(),WM_MOVING,0,reinterpret_cast<LPARAM>(&moving));
+        PumpSnapMessages();
+        verify(EqualRect(&moving,&released)&&!GetPropW(source.Handle(),widget_snap::ActiveEdges)&&
+               !GetPropW(target.Handle(),widget_snap::ActiveEdges),"thirteen physical pixels release both guides");
         SendMessageW(source.Handle(),WM_EXITSIZEMOVE,0,0);
     }
     source.Stop();target.Stop();PumpSnapMessages();
@@ -460,7 +518,7 @@ int DesktopLevelRegression(){
     Expect(Below(host,widget.Handle()),"started widget sits above the desktop host");
     // A glass surface right below its owner and above the host: restacking must
     // not insert the widget below its own surface (that showed as flicker).
-    type.lpszClassName=L"LumeSharedMaterialSurfaceTest";Expect(RegisterClassExW(&type)!=0,"register stand-in glass");
+    type.lpszClassName=L"silent0flame.verse.SharedMaterialSurfaceTest";Expect(RegisterClassExW(&type)!=0,"register stand-in glass");
     const HWND glass=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,type.lpszClassName,L"",WS_POPUP,
         0,0,1,1,nullptr,nullptr,type.hInstance,nullptr);
     Expect(glass&&SetWindowPos(glass,widget.Handle(),0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE),
@@ -508,25 +566,25 @@ int GlassPairRegression(){
     type.lpszClassName=L"LumeGlassPairOwnerTest";Expect(RegisterClassExW(&type)!=0,"register pair owner");
     const HWND owner=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,type.lpszClassName,L"",WS_POPUP|WS_VISIBLE,
         0,0,1,1,nullptr,nullptr,type.hInstance,nullptr);
-    Expect(owner&&SetPropW(owner,L"LumeDesktopWidget",reinterpret_cast<HANDLE>(1)),"create pair owner");
+    Expect(owner&&SetPropW(owner,L"silent0flame.verse.DesktopWidget",reinterpret_cast<HANDLE>(1)),"create pair owner");
     type.lpszClassName=L"LumeSharedGlassPairTest";Expect(RegisterClassExW(&type)!=0,"register pair glass");
     const HWND glass=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,type.lpszClassName,L"",WS_POPUP|WS_VISIBLE,
         0,0,1,1,nullptr,nullptr,type.hInstance,nullptr);
-    Expect(glass&&SetPropW(glass,L"LumeGlassSurfaceOwner",owner),"create owned glass stand-in");
+    Expect(glass&&SetPropW(glass,L"silent0flame.verse.GlassSurfaceOwner",owner),"create owned glass stand-in");
     desktop_level::Place(owner,false);
     const bool initial=Below(glass,owner);
     SetWindowPos(glass,HWND_TOP,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
     const bool displaced=Below(owner,glass);
     desktop_level::Place(owner,false);
     const bool repaired=Below(glass,owner);
-    RemovePropW(glass,L"LumeGlassSurfaceOwner");DestroyWindow(glass);
-    RemovePropW(owner,L"LumeDesktopWidget");DestroyWindow(owner);
+    RemovePropW(glass,L"silent0flame.verse.GlassSurfaceOwner");DestroyWindow(glass);
+    RemovePropW(owner,L"silent0flame.verse.DesktopWidget");DestroyWindow(owner);
     if(!initial||!displaced||!repaired)std::cerr<<"FAIL: desktop restack repairs an inverted foreground/glass pair\n";
     return initial&&displaced&&repaired?0:1;
 }
 int ManagerCeilingRegression(){
     WNDCLASSEXW type{};type.cbSize=sizeof(type);type.hInstance=GetModuleHandleW(nullptr);type.lpfnWndProc=DefWindowProcW;
-    type.lpszClassName=L"LumeOriginalPageWindow";Expect(RegisterClassExW(&type)!=0,"register stand-in manager");
+    type.lpszClassName=L"silent0flame.verse.OriginalPageWindow";Expect(RegisterClassExW(&type)!=0,"register stand-in manager");
     const HWND manager=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,type.lpszClassName,L"",WS_POPUP|WS_VISIBLE,
         0,0,1,1,nullptr,nullptr,type.hInstance,nullptr);
     Expect(manager!=nullptr,"create stand-in manager");
@@ -549,7 +607,7 @@ int ManagerCeilingRegression(){
     type.lpszClassName=L"LumeSharedManagerSurfaceTest";Expect(RegisterClassExW(&type)!=0,"register manager glass");
     const HWND glass=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,type.lpszClassName,L"",WS_POPUP|WS_VISIBLE,
         0,0,1,1,nullptr,nullptr,type.hInstance,nullptr);
-    Expect(glass&&SetPropW(glass,L"LumeGlassSurfaceOwner",manager),"create manager glass");
+    Expect(glass&&SetPropW(glass,L"silent0flame.verse.GlassSurfaceOwner",manager),"create manager glass");
     Expect(!desktop_level::InDesktopLayer(glass),"manager glass is not a desktop widget surface");
     SetWindowPos(glass,manager,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
     desktop_level::Place(widget.Handle(),false);
@@ -657,7 +715,7 @@ int SplitHitRegression(){
     Expect(!visibility.empty()&&visibility.back()&&widget.ContentVisible(),"initial visible content starts its sampler");
     MSG message{};while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE))DispatchMessageW(&message);
     HWND display=nullptr;
-    for(HWND w=FindWindowExW(nullptr,nullptr,L"LumeWidgetDisplaySurface",nullptr);w;w=FindWindowExW(nullptr,w,L"LumeWidgetDisplaySurface",nullptr))
+    for(HWND w=FindWindowExW(nullptr,nullptr,L"silent0flame.verse.WidgetDisplaySurface",nullptr);w;w=FindWindowExW(nullptr,w,L"silent0flame.verse.WidgetDisplaySurface",nullptr))
         if(GetPropW(w,lume::window_ids::DesktopCompanionOwnerProp)==widget.Handle())display=w;
     Expect(display!=nullptr,"split widget creates its display window");
     const auto matches=[&]{RECT a{},b{};GetWindowRect(widget.Handle(),&a);GetWindowRect(display,&b);return EqualRect(&a,&b)!=FALSE;};
@@ -730,7 +788,7 @@ int main(int argc,char** argv){
             <<" after="<<GetAwarenessFromDpiAwarenessContext(GetThreadDpiAwarenessContext())<<'\n';
     const bool materialHit=argc==2&&std::string(argv[1])=="--material-hit";
     if(materialHit||(argc==2&&std::string(argv[1])=="--compatible-fallback")){
-        if(!materialHit)Expect(!GetModuleHandleW(L"LumeGlass.dll"),"fallback probe starts without material DLL");
+        if(!materialHit)Expect(!GetModuleHandleW(L"verseGlass.dll"),"fallback probe starts without material DLL");
         const auto previous=GetThreadDesktop(GetCurrentThreadId());
         const auto name=L"LumeFallbackTest-"+std::to_wstring(GetCurrentProcessId());
         const auto desktop=CreateDesktopW(name.c_str(),nullptr,nullptr,0,GENERIC_ALL,nullptr);
@@ -746,7 +804,7 @@ int main(int argc,char** argv){
             auto prefs=lume::widget::Defaults(limits);prefs.enabled=true;
             Expect(window.Configure(prefs)&&window.Start(),"real widget starts when capture backend is unavailable");
             for(int i=0;i<30;++i){MSG m{};while(PeekMessageW(&m,nullptr,0,0,PM_REMOVE)){TranslateMessage(&m);DispatchMessageW(&m);}Sleep(5);}
-            if(!materialHit)Expect(window.MaterialState()==WidgetMaterialState::TransparentFallback&&!GetModuleHandleW(L"LumeGlass.dll"),"missing backend reports transparent fallback");
+            if(!materialHit)Expect(window.MaterialState()==WidgetMaterialState::TransparentFallback&&!GetModuleHandleW(L"verseGlass.dll"),"missing backend reports transparent fallback");
             RECT size{};GetClientRect(window.Handle(),&size);BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
             info.bmiHeader.biWidth=size.right;info.bmiHeader.biHeight=-size.bottom;info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;
             void* bits=nullptr;const auto dc=CreateCompatibleDC(nullptr);const auto dib=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,nullptr,0);const auto old=SelectObject(dc,dib);
@@ -832,7 +890,7 @@ int main(int argc,char** argv){
     }
     Expect(argc==1,"Usage: lume-native-widget-window-test [--snap-dedup|--snap-handoff|--snap-release|--snap-system-release|--snap-dpi-anchor|--capture-presentation <directory>]");
     Expect(SnapRegression(false)==0&&SnapRegression(true)==0,"snap redraw and interaction handoff regressions");
-    HMODULE glass=LoadLibraryW(L"LumeGlass.dll");Expect(glass!=nullptr,"shared glass library");
+    HMODULE glass=LoadLibraryW(L"verseGlass.dll");Expect(glass!=nullptr,"shared glass library");
     auto address=GetProcAddress(glass,"LumeMaterialStatistics");LumeMaterialStatisticsFn statistics=nullptr;
     std::memcpy(&statistics,&address,sizeof(statistics));Expect(statistics!=nullptr,"statistics export");
     const auto stats=[&]{LumeMaterialStatisticsData s{};s.size=sizeof(s);Expect(statistics(&s)!=0,"material statistics");return s;};
@@ -865,8 +923,26 @@ int main(int argc,char** argv){
         const auto beforeMaterialReady=paints;
         SendMessageW(second.Handle(),LumeMaterialStatusChangedMessage,0,0);
         Expect(paints==beforeMaterialReady+1,"material readiness refreshes the layered foreground");
+        // Attach publishes a lease before its worker acquires the GPU. Each worker
+        // registers its own surface after acquisition, even on an empty desktop.
+        const auto hasSurface=[](HWND owner){
+            HWND surface=nullptr;
+            while((surface=FindWindowExW(nullptr,surface,lume::window_ids::GlassSurfaceClass,nullptr))!=nullptr)
+                if(GetPropW(surface,lume::window_ids::GlassSurfaceOwnerProp)==owner)return true;
+            return false;
+        };
+        const auto bothSurfaces=[&]{return hasSurface(first.Handle())&&hasSurface(second.Handle());};
+        const auto deadline=GetTickCount64()+3000;
+        while(!bothSurfaces()&&GetTickCount64()<deadline)widget_presentation_capture::Pump(5);
+        const bool registered=bothSurfaces();
         auto shared=stats();
-        Expect(shared.users==2&&shared.devices==1,"two material leases share one GPU device");
+        const bool sharing=registered&&shared.users==2&&shared.devices==1;
+        if(!sharing){
+            std::cerr<<"material surfaces registered="<<registered<<" users="<<shared.users<<" devices="<<shared.devices<<'\n';
+            // Expect calls exit(), bypassing the window destructors with live workers.
+            first.Stop();second.Stop();
+        }
+        Expect(sharing,"two material leases share one GPU device");
         Expect(panelRequests>=2,"business panels are passed through the common material lease");
         Expect(SendMessageW(first.Handle(),WM_TIMER,123,0)==71&&events==1,"business events remain feature owned");
         Expect(SendMessageW(first.Handle(),WM_LBUTTONDBLCLK,MK_LBUTTON,MAKELPARAM(50,80))==72&&inputEvents==1,
@@ -889,11 +965,12 @@ int main(int argc,char** argv){
                "all shared widgets participate in the shared snap protocol");
         RECT neighbor{},moving{};GetWindowRect(second.Handle(),&neighbor);GetWindowRect(first.Handle(),&moving);
         const auto width=moving.right-moving.left,height=moving.bottom-moving.top;
-        moving={neighbor.left-width-7,neighbor.top,neighbor.left-7,neighbor.top+height};
+        const LONG gap=ExpectedSnapGap(first.Handle());
+        moving={neighbor.left-width-gap+1,neighbor.top,neighbor.left-gap+1,neighbor.top+height};
         widget_snap::BeginInteraction(first.Handle());
         SendMessageW(first.Handle(),WM_MOVING,0,reinterpret_cast<LPARAM>(&moving));
-        Expect(moving.right==neighbor.left-8&&moving.top==neighbor.top,
-               "shared widgets actively snap to neighbors using the original eight pixel gap");
+        Expect(moving.right==neighbor.left-gap&&moving.top==neighbor.top,
+               "shared widgets actively snap to neighbors using the original eight DIP gap");
         MSG pending{};
         while(PeekMessageW(&pending,nullptr,0,0,PM_REMOVE)){TranslateMessage(&pending);DispatchMessageW(&pending);}
         Expect(GetPropW(first.Handle(),widget_snap::ActiveEdges)&&GetPropW(second.Handle(),widget_snap::ActiveEdges),

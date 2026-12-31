@@ -1,0 +1,94 @@
+﻿verse 0.0.1  |  Windows x64 可选组件
+
+从发布页下载 verse-0.0.1-Windows-x64.zip，并核对发布包的 SHA-256。
+https://github.com/silent0flame/LumeDesktop-Color/releases/tag/0.0.1
+解压到本人可写的全新本地文件夹，直接打开 verse.exe。无需先装播放器或任务栏组件。
+以下两项相互独立，按需选择。
+
+操作前从托盘退出 verse，并关闭其他任务栏美化工具。在 verse.exe 所在目录打开
+PowerShell，按下方示例把引号中的路径改成实际绝对路径。Import-Runtime.ps1
+只读指定来源，在当前客户端里校验并导入，不下载、不运行导入件、不注册系统组件。
+遇到安全策略阻止脚本时请保留策略，使用下文手工核验流程或跳过该功能。
+请勿使用链接、目录联接、网络盘或他人可写的共享目录。若目标已存在、哈希不符或
+中途失败，请停止使用该副本，重新解压客户端到空目录后再试。不要覆盖旧安装目录。
+
+一、视频和动态壁纸
+
+可直接显示由系统支持的普通静态图片。视频和部分需要播放器解码的图片需要 mpv。
+受保护内容还需要相应授权与包内的 wallpaper-runtime\lume-mpv-stream.dll。
+
+1. 自行下载 shinchiro 的普通 x64 构建（不要选 v3、开发包或最新版）。
+https://sourceforge.net/projects/mpv-player-windows/files/64bit/mpv-x86_64-20260607-git-71ebd08.7z/download
+mpv 列出的第三方 Windows 构建及其发布站点可从以下链接核对
+https://mpv.io/installation/
+https://github.com/shinchiro/mpv-winbuild-cmake
+
+2. 运行以下命令。需要支持 7z 的 Windows 自带 tar.exe。
+.\Import-Runtime.ps1 -MpvArchive 'D:\Downloads\mpv-x86_64-20260607-git-71ebd08.7z'
+
+3. 核对脚本输出或使用手工方式。以下 SHA-256 是本版实测固定值。
+压缩包             D74E88B5ACF6F4F4B72DAE66C01C439154FE343AB7ED02874B4AAEED651B8C89
+mpv.exe            3BA74E88277E76E830967BEA421E63492A43603F6950858B1217CC57C2D1A4E5
+d3dcompiler_43.dll 4B074A3976399DC735484F5D43D04B519B7BDEE8AC719D9AB8ED6BD4E6BE0345
+
+手工方式可用 Get-FileHash -Algorithm SHA256 -LiteralPath '文件的完整路径'
+逐个核验。先查压缩包，再用可信的解压工具把根目录上述两个文件解压到空的临时目录，
+核对两项后仅将它们复制到 wallpaper-runtime，与原插件并列。不要替换插件、执行包内脚本、
+下载散装 DLL 或写入系统目录。启动 verse 后用自己的本地视频试播，并检查切换与停止。
+播放器启动前会重新核对两个外部文件。自检仅看文件是否齐备，不能代替实际播放验证。
+
+二、任务栏
+
+自动隐藏、完全隐藏、Dock 请求隐藏均不需要透明组件。Windows 10 经典任务栏透明使用
+系统接口。Windows 11 缺少可选组件时，请关闭“任务栏透明化”单独使用隐藏功能。
+
+方案 A  独立使用官方 TranslucentTB
+在 verse 中关闭透明化，通过项目主页的 Microsoft Store 链接获取、单独设置外观。
+https://github.com/TranslucentTB/TranslucentTB#download
+该工具由其项目单独维护。请勿改名放入 verse，也不要与其他透明工具同时启用。
+需要 verse 内置联动时，只能使用下列匹配的可选组件。
+
+方案 B  Windows 11 原生 x64，导入已持有且有权使用的匹配组件
+仅适用于旧版 Lume 的特定 taskbar-runtime 目录，其中包含固定配置的 Lume Taskbar Core
+（TranslucentTB 2026.2 加专用补丁，TAP API 5）、资源、运行库、来源、许可与完整清单。
+本版不分发该载荷，不支持将原版 TranslucentTB 或不同签名、版本的核心替换进去。
+没有符合条件的来源请选方案 A。请在旧版关闭任务栏功能并正常退出后再操作。
+
+.\Import-Runtime.ps1 -TaskbarSource 'D:\MyBackup\taskbar-runtime'
+
+脚本先核验 SHA256SUMS.txt，再按清单核验并复制 24 项（根目录资料和 x64 文件），
+不导入 ARM64。目标为 verse.exe 同级全新的 taskbar-runtime 目录。清单内保留原始
+ARM64 记录供追溯。清单 SHA-256 必须为
+A9CF73447BEF26A47B78A52425F7DDA6F532210A735461CBB2795D9842D580D2
+核心 x64\LumeTaskbarCore.exe 的 SHA-256 必须为
+31052166251094514661C6790F18E477ACE1AC995973999AAA8A4E60857C51D3
+原许可、补丁与来源说明见导入后的 LICENSE.md、NOTICE.md、SOURCE.md 及配套文件。
+仅在本机按授权使用，勿把导入后的目录用作发布包。
+
+启用前，当前用户须已具备健康的 x64 框架 Microsoft.VCLibs.140.00（至少 14.0.33519.0）
+和 Microsoft.UI.Xaml.2.8（至少 8.2310.30001.0）。可用以下命令检查。
+Get-AppxPackage -Name Microsoft.VCLibs.140.00 | Select-Object Name,Architecture,Version,Status
+Get-AppxPackage -Name Microsoft.UI.Xaml.2.8 | Select-Object Name,Architecture,Version,Status
+verse 不自动安装框架。若框架不可用、导入受限或使用 ARM64 系统，请选方案 A。
+重新打开 verse，开启任务栏透明化，检查实际效果，关闭功能后确认恢复。启动时只使用
+通过内置哈希校验的专用缓存，旧版与本版共享任务栏所有权互斥，不能同时控制任务栏。
+
+停用时请先在 verse 中关闭相应功能，确认任务栏已恢复并退出程序。重新解压到空目录
+即可获得未导入的版本。导入不会移动、更改或删除原件。
+
+随包插件所用 mpv 客户端接口头文件许可（client.h 与 stream_cb.h，ISC）
+
+/* Copyright (C) 2017 the mpv developers
+ *
+ * Permission to use, copy, modify, and/or distribute this software for any
+ * purpose with or without fee is hereby granted, provided that the above
+ * copyright notice and this permission notice appear in all copies.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+ * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+ * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+ * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+ */

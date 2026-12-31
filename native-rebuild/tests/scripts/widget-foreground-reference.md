@@ -97,7 +97,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File `
 
 - Node：`C:\Program Files\nodejs\node.exe`。
 - Playwright：
-  `C:\Users\admin\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\node_modules\playwright`。
+  `node_modules/playwright`。
 - 浏览器：既有天气流程使用的 Edge channel `msedge`。
 
 依赖或构建位置不同可以传 `-NativeProbe`、`-OriginalWidgets`、

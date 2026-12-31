@@ -67,7 +67,7 @@ Drive* drive = nullptr;
 void CALLBACK MenuTimer(HWND, UINT, UINT_PTR timer, DWORD) {
     if (drive->action == Action::MaterialLiquid) {
         if (!drive->rootMenu) {
-            const HWND root = Find(L"LumeWidgetMenuWindow");
+            const HWND root = Find(L"silent0flame.verse.WidgetMenuWindow");
             if (!root) return;
             drive->rootMenu = root;
             ++drive->opened;
@@ -76,14 +76,14 @@ void CALLBACK MenuTimer(HWND, UINT, UINT_PTR timer, DWORD) {
             PostMessageW(root, WM_KEYDOWN, VK_RIGHT, 0);
             return;
         }
-        const HWND child = Find(L"LumeWidgetMenuWindow", drive->rootMenu);
+        const HWND child = Find(L"silent0flame.verse.WidgetMenuWindow", drive->rootMenu);
         if (!child) return;
         KillTimer(nullptr, timer);
         PostMessageW(child, WM_KEYDOWN, VK_HOME, 0); // Liquid is first in Dock's material submenu.
         PostMessageW(child, WM_KEYDOWN, VK_RETURN, 0);
         return;
     }
-    const HWND menu = Find(L"LumeWidgetMenuWindow");
+    const HWND menu = Find(L"silent0flame.verse.WidgetMenuWindow");
     if (!menu) return;
     KillTimer(nullptr, timer);
     ++drive->opened;
@@ -122,9 +122,11 @@ void CALLBACK MenuTimer(HWND, UINT, UINT_PTR timer, DWORD) {
 }
 LPARAM At(DockSession& session, float x, float y) {
     RECT bar{}, icons{};
-    Check(GetWindowRect(Find(L"LumeNativeDesktopDockBar"), &bar) &&
+    Check(GetWindowRect(Find(L"silent0flame.verse.NativeDesktopDockBar"), &bar) &&
           GetWindowRect(session.Handle(), &icons), "find Dock layers");
-    const double scale = GetDpiForWindow(session.Handle()) / 96.0;
+    // The Dock fits the monitor before drawing. The HWND DPI alone can
+    // place a click intended for a gap inside the neighbouring icon.
+    const double scale = MulDiv(bar.bottom - bar.top, 96, static_cast<int>(DockWindow::BarHeight)) / 96.0;
     return MAKELPARAM(bar.left - icons.left + static_cast<int>(std::lround(x * scale)),
                      bar.top - icons.top + static_cast<int>(std::lround(y * scale)));
 }
@@ -134,7 +136,7 @@ void RightClick(DockSession& session, float x, float y, Action action = Action::
     Check(timer != 0, "start modal menu driver");
     SendMessageW(session.Handle(), WM_RBUTTONUP, 0, At(session, x, y));
     KillTimer(nullptr, timer); drive = nullptr;
-    Check(current.opened == 1 && !Find(L"LumeWidgetMenuWindow"), "one real menu opens and closes");
+    Check(current.opened == 1 && !Find(L"silent0flame.verse.WidgetMenuWindow"), "one real menu opens and closes");
 }
 void Pump(DWORD ms) {
     const auto end = GetTickCount64() + ms;
@@ -325,7 +327,7 @@ void RunningAreaScenario() {
     clickSystem(hidden, dock::Kind::NotificationArea);
     RECT dockBounds{};
     Check(trayActivations == 1, "only the separate tray icon opens the tray");
-    Check(GetWindowRect(Find(L"LumeNativeDesktopDockBar"), &dockBounds) && trayAnchor.y < dockBounds.top &&
+    Check(GetWindowRect(Find(L"silent0flame.verse.NativeDesktopDockBar"), &dockBounds) && trayAnchor.y < dockBounds.top &&
           trayAnchor.x > dockBounds.left && trayAnchor.x < dockBounds.right, "notification overflow is anchored above the Dock bar");
     const auto trayOff = session.HandlePage(ui::ParsePageCommand(L"v1|dock|showNotificationArea|false"));
     Check(trayOff && !nlohmann::json::parse(*trayOff).value("showNotificationArea", true) && session.Snapshot().controlCenter,
@@ -553,7 +555,7 @@ LRESULT CALLBACK InspectNativeMenu(HWND hwnd, UINT message, WPARAM w, LPARAM l) 
         wchar_t label[40]{};
         GetMenuStringW(menu, 0, label, ARRAYSIZE(label), MF_BYPOSITION);
         ++nativeMenu->opened;
-        nativeMenu->wrapped = GetMenuItemCount(menu) == 1 && wcscmp(label, L"LumeDesktop") == 0 &&
+        nativeMenu->wrapped = GetMenuItemCount(menu) == 1 && wcscmp(label, L"verse") == 0 &&
                               submenu && GetMenuItemCount(submenu) > 0;
     }
     return CallWindowProcW(nativeMenu->previous, hwnd, message, w, l);
@@ -621,7 +623,7 @@ void ShellMenuScenario() {
         SetWindowLongPtrW(window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(inspection.previous));
         nativeMenu = nullptr;
         Check(inspection.opened == (fallback ? 1u : 0u) && (!fallback || inspection.wrapped),
-              "when needed, the fallback opens just one LumeDesktop submenu");
+              "when needed, the fallback opens just one verse submenu");
         return expected;
     };
     const auto folder = DockWindow::Slot(items, 1);
@@ -687,7 +689,7 @@ void Scenario() {
         };
         DockSession session(GetModuleHandleW(nullptr), std::move(options), {}, {}, [&] { ++settings; }, [] { return false; }, &files);
         Check(session.Restore() && session.Running(), "restore real Dock session");
-        const HWND helper = FindWindowExW(HWND_MESSAGE, nullptr, L"LumeDockSession", nullptr);
+        const HWND helper = FindWindowExW(HWND_MESSAGE, nullptr, L"silent0flame.verse.DockSession", nullptr);
         Check(helper && GetWindowThreadProcessId(helper, nullptr) == GetCurrentThreadId() &&
               nlohmann::json::parse(session.State()).value("summonHotkeyRegistered", false),
               "find the session helper with the registered summon hotkey");
@@ -810,11 +812,11 @@ void Scenario() {
         const auto groupAt = At(session, groupSlot.x + groupSlot.width / 2, 50);
         SendMessageW(session.Handle(), WM_LBUTTONDOWN, MK_LBUTTON, groupAt);
         SendMessageW(session.Handle(), WM_LBUTTONUP, 0, groupAt); Pump(600);
-        const HWND popup = Find(L"LumeDockCollectionPopup");
+        const HWND popup = Find(L"silent0flame.verse.DockCollectionPopup");
         RECT client{};
         Check(popup && IsWindowVisible(popup) && GetClientRect(popup, &client), "collection opens a separate popup");
         const float dpi = GetDpiForWindow(popup) / 96.f;
-        Check(client.right / dpi < 430 && client.bottom / dpi < 450 && !IsWindowVisible(Find(L"LumeDockLaunchpad")),
+        Check(client.right / dpi < 430 && client.bottom / dpi < 450 && !IsWindowVisible(Find(L"silent0flame.verse.DockLaunchpad")),
               "small popup does not open or depend on the large launchpad");
         RightClick(session, groupSlot.x + groupSlot.width / 2, 50, Action::Rename);
         const HWND edit = Find(L"EDIT", popup);
@@ -881,8 +883,19 @@ void Scenario() {
         const auto checkWidth = [&] {
             Pump(400);
             RECT bounds{};
-            Check(GetWindowRect(Find(L"LumeNativeDesktopDockBar"), &bounds), "read real Dock bar bounds");
-            const auto expected = DockWindow::Width(currentItems()) * GetDpiForWindow(session.Handle()) / 96.f;
+            Check(GetWindowRect(Find(L"silent0flame.verse.NativeDesktopDockBar"), &bounds), "read real Dock bar bounds");
+            // Check the bar scale against the separate full-height icon layer.
+            RECT layer{};
+            Check(GetWindowRect(session.Handle(), &layer), "read real Dock icon bounds");
+            constexpr auto layerDip = DockWindow::Headroom + DockWindow::BarHeight + DockWindow::BottomMargin +
+                                      DockWindow::IconSize * DockWindow::MaxScale;
+            const auto dpi = MulDiv(bounds.bottom - bounds.top, 96, static_cast<int>(DockWindow::BarHeight));
+            Check(dpi > 0 && std::lround(layerDip * dpi / 96) == layer.bottom - layer.top,
+                  "bar height agrees with the fitted icon layer");
+            // Five 58-DIP tiles, a separator, five gaps and two 24-DIP margins.
+            // A running manager adds a separator and tile, a pin only a tile.
+            const auto widthDip = 389 + (managerOpen ? 79 : 0) + (session.Snapshot().lumeVisible ? 68 : 0);
+            const auto expected = widthDip * dpi / 96.f;
             Check(std::abs(bounds.right - bounds.left - expected) <= 2, "real Dock follows manager visibility");
         };
         checkWidth();
@@ -996,6 +1009,7 @@ void PopupProbe(bool preview) {
         unsigned opened = 0, contexts = 0;
         LaunchpadWindow* pointer = nullptr;
         LaunchpadPorts ports;
+        ports.watchDesktop = [](HWND, UINT) { return std::function<void()>{}; };
         ports.entries = [&] { return entries; };
         ports.icon = [&](const std::string& path) { return icons.at(path); };
         ports.open = [&](const lume::dock::Entry&) { ++opened; };
@@ -1063,6 +1077,7 @@ void DragGhostProbe(bool acrylic = false) {
     std::string dropped;
     std::vector<std::string> arranged;
     LaunchpadPorts ports;
+    ports.watchDesktop = [](HWND, UINT) { return std::function<void()>{}; };
     ports.entries = [&] { return entries; };
     ports.icon = [&](const std::string& path) { return icons.at(path); };
     ports.dragOutside = [](POINT) { return true; };
@@ -1099,7 +1114,7 @@ void DragGhostProbe(bool acrylic = false) {
                  PanelAt(pad.Handle(), target.x + target.width / 2, target.y + target.height / 2));
     Pump(45);
     Check(!std::filesystem::exists(traceFile), "pointer and frame messages perform no diagnostic disk writes during a drag");
-    const HWND ghost = Find(L"LumeLaunchpadDragIcon");
+    const HWND ghost = Find(L"silent0flame.verse.LaunchpadDragIcon");
     Check(ghost != nullptr, "a drag creates the pointer window");
     Check(IsWindowVisible(ghost) != FALSE, "the pointer window is visible during the drag");
     Check(!(GetWindowLongW(ghost,GWL_EXSTYLE)&WS_EX_TOPMOST)&&
@@ -1167,7 +1182,7 @@ void DragGhostProbe(bool acrylic = false) {
     const auto allTraces = readTrace();
     Check(allTraces.find("drag=5 outcome=stopped") != std::string::npos, "panel teardown retains an interrupted drag");
     Check(std::count(allTraces.begin(), allTraces.end(), '\n') == 5, "each completed or cancelled gesture writes exactly one line");
-    Check(Find(L"LumeLaunchpadDragIcon") == nullptr, "stopping the panel destroys the pointer window");
+    Check(Find(L"silent0flame.verse.LaunchpadDragIcon") == nullptr, "stopping the panel destroys the pointer window");
     ui_stall::SetLogPath(priorLog);
     if (GetEnvironmentVariableW(L"LUME_KEEP_DRAG_TRACE", nullptr, 0)) std::printf("%s", allTraces.c_str());
     std::filesystem::remove_all(traceFolder);
@@ -1204,7 +1219,7 @@ int wmain(int argc, wchar_t** argv) {
         std::puts("PASS Dock collection lifecycle, transactional dragging, popup paging and launch, menu crash regressions and the launchpad drag pointer window");
         return 0;
     }
-    const auto name = L"LumeDockContextTest-" + std::to_wstring(GetCurrentProcessId());
+    const auto name = L"silent0flame.verse.DockContextTest-" + std::to_wstring(GetCurrentProcessId());
     HDESK desktop = CreateDesktopW(name.c_str(), nullptr, nullptr, 0, GENERIC_ALL, nullptr);
     Check(desktop != nullptr, "create isolated desktop");
     wchar_t executable[32768]{}; GetModuleFileNameW(nullptr, executable, 32768);

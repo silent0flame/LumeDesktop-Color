@@ -37,6 +37,11 @@ struct LaunchpadPorts {
     std::function<void(POINT screen)> backgroundContext;
     // The maximize button toggled the full work-area launchpad (persist it).
     std::function<void(bool maximized)> maximized;
+    // Unset uses the system desktop. An injected source posts the supplied
+    // message to the owner and returns its cancellation callback. An empty
+    // result (or exception) must leave no subscription and permits a retry.
+    using DesktopWatch = std::function<std::function<void()>(HWND, UINT)>;
+    DesktopWatch watchDesktop{};
 };
 // A paged glass grid above the Dock with a native search box. It springs open
 // from the Dock and fades out on close. Items can be dragged to rearrange,

@@ -7,7 +7,7 @@ namespace lume::platform::windows {
 namespace {
 using namespace application_settings;
 constexpr wchar_t RunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-constexpr wchar_t RunValue[] = L"Lume";
+constexpr wchar_t RunValue[] = L"silent0flame.verse";
 constexpr DWORD MaxBytes = 65536;
 struct RegistryKey {
     HKEY value = nullptr;
@@ -24,12 +24,12 @@ public:
         RegistryKey key;
         const auto opened = RegOpenKeyExW(HKEY_CURRENT_USER, RunKey, 0,
                                           KEY_QUERY_VALUE | KEY_WOW64_64KEY, &key.value);
-        if (opened == ERROR_FILE_NOT_FOUND) { SyncTask(entry); return true; }
+        if (opened == ERROR_FILE_NOT_FOUND) return true;
         if (opened != ERROR_SUCCESS) return false;
         if (!ReadValue(key.value, entry)) return false;
         // Each launch reads the setting: bring the logon task in line with it,
         // which also adds the task for installs upgraded from Run-key only.
-        SyncTask(entry);
+        if (ClassifyStartupEntry(entry, executable_) == StartupEntryKind::Current) SyncTask(entry);
         return true;
     }
     bool Write(const StartupEntry& entry) override {
@@ -38,7 +38,7 @@ public:
         if (!entry.exists) {
             const auto opened = RegOpenKeyExW(HKEY_CURRENT_USER, RunKey, 0,
                                               KEY_QUERY_VALUE | KEY_SET_VALUE | KEY_WOW64_64KEY, &key.value);
-            if (opened == ERROR_FILE_NOT_FOUND) { SyncTask(entry); return true; }
+            if (opened == ERROR_FILE_NOT_FOUND) return true;
             if (opened != ERROR_SUCCESS) return false;
         } else if (RegCreateKeyExW(HKEY_CURRENT_USER, RunKey, 0, nullptr, REG_OPTION_NON_VOLATILE,
                                   KEY_QUERY_VALUE | KEY_SET_VALUE | KEY_WOW64_64KEY, nullptr,

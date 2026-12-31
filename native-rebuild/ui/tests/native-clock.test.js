@@ -75,3 +75,13 @@ test('size, position and colour are sent from the settings page',()=>{
   for(const text of ['id="clock-scale"','data-action="clock-position"','data-action="clock-center"','data-action="clock-centerHorizontal"','data-action="clock-color"','#58B3FF','X 10 · Y 20'])
     assert.ok(page.includes(text),text);
 });
+
+test('saved IDs select the new clock layouts across midnight',()=>{
+  for(const [style,name] of [['welfare','晨汐'],['mond','岸线'],['insideDream','灯塔']]){
+    const clock={...initialState().clock,style};
+    assert.match(clockPage({clock,status:'saved'}),new RegExp('data-select-value="'+style+'"[^>]*>[^<]*'+name));
+    const view={classList:{toggle(){}},style:{setProperty(){}}};
+    updateClockPreview(view,style,new Date(2027,0,1,0,5));
+    assert.match(view.innerHTML,style==='insideDream'?/AM.*12:05.*FRI   \/   2027\.01\.01/:/FRI.*00:05/);
+  }
+});

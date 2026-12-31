@@ -257,8 +257,8 @@ int main(int argc,char**argv){
  const auto diagnosticRoot=std::filesystem::path(temp)/(L"lume-material-诊断-"+std::to_wstring(GetCurrentProcessId()));
  std::filesystem::create_directories(diagnosticRoot);
  const auto diagnosticLog=diagnosticRoot/L"material.log";
- wchar_t priorLog[32768]{};const auto priorLength=GetEnvironmentVariableW(L"LUME_MATERIAL_DIAGNOSTIC_LOG",priorLog,32768);
- SetEnvironmentVariableW(L"LUME_MATERIAL_DIAGNOSTIC_LOG",diagnosticLog.c_str());
+ wchar_t priorLog[32768]{};const auto priorLength=GetEnvironmentVariableW(L"SILENT0FLAME_VERSE_MATERIAL_DIAGNOSTIC_LOG",priorLog,32768);
+ SetEnvironmentVariableW(L"SILENT0FLAME_VERSE_MATERIAL_DIAGNOSTIC_LOG",diagnosticLog.c_str());
  Expect(argc==2,"DLL path supplied");HMODULE module=LoadLibraryA(argv[1]);Expect(module!=nullptr,"shared native material module loads");
  const auto attach=Resolve<LumeMaterialAttachFn>(module,"LumeMaterialAttach");
  const auto update=Resolve<LumeMaterialUpdateFn>(module,"LumeMaterialUpdate");
@@ -496,7 +496,7 @@ int main(int argc,char**argv){
    Expect(std::filesystem::file_size(diagnosticLog)==bytes,"unchanged fallback state does not log every polling frame");
    Expect(log.find("T ")==std::string::npos,"persistent diagnostics do not enable per-frame timing");
  }
- SetEnvironmentVariableW(L"LUME_MATERIAL_DIAGNOSTIC_LOG",priorLength&&priorLength<32768?priorLog:nullptr);
+ SetEnvironmentVariableW(L"SILENT0FLAME_VERSE_MATERIAL_DIAGNOSTIC_LOG",priorLength&&priorLength<32768?priorLog:nullptr);
  std::filesystem::remove_all(diagnosticRoot);
  Expect(statusEvents>0,"material state changes notify the owner without polling");std::cout<<"PASS shared material lifecycle and native presentation\n";
 }

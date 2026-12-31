@@ -25,7 +25,7 @@
 using namespace lume::minimize_animation;
 using namespace lume::platform::windows::minimize_detail;
 namespace {
-constexpr wchar_t BypassProperty[]=L"Lume.MinimizeAnimation.Bypass.v1";
+constexpr wchar_t BypassProperty[]=L"silent0flame.verse.MinimizeAnimation.Bypass.v1";
 constexpr auto& OwnedProperty=lume::window_ids::AnimationOwnerProperty;
 struct Connection {
     HANDLE mapping=nullptr, stop=nullptr, owner=nullptr,host=nullptr;
@@ -219,7 +219,7 @@ struct RenderSlot {
     HANDLE acquired=nullptr;
     RenderSlot() {
         for (unsigned index=0;index<4;++index) {
-            const auto name=L"Local\\Lume.MinimizeAnimation.v1.RenderSlot."+std::to_wstring(index);
+            const auto name=L"Local\\silent0flame.verse.MinimizeAnimation.v1.RenderSlot."+std::to_wstring(index);
             mutexes[index]=CreateMutexW(nullptr,FALSE,name.c_str());
             if (!mutexes[index]) return;
         }
@@ -529,7 +529,7 @@ struct Surface {
         const int w=g.canvas.right-g.canvas.left,h=g.canvas.bottom-g.canvas.top;
         if (!canvas.Create(w,h,MaxCanvasBytes)) return false;
         ghost=CreateWindowExW(WS_EX_LAYERED|WS_EX_TOOLWINDOW|WS_EX_TOPMOST|WS_EX_TRANSPARENT|WS_EX_NOACTIVATE,
-            L"STATIC",L"LumeMinimizeGhost",WS_POPUP,g.canvas.left,g.canvas.top,w,h,nullptr,nullptr,nullptr,nullptr);
+            L"STATIC",L"silent0flame.verse.MinimizeGhost",WS_POPUP,g.canvas.left,g.canvas.top,w,h,nullptr,nullptr,nullptr,nullptr);
         if (!ghost) return false;
         if (a.settings.engine==Engine::Classic) {rows.resize(static_cast<std::size_t>(a.image.height)+1);return true;}
         d2dModule=LoadLibraryExW(L"d2d1.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -667,7 +667,7 @@ void CancelDockFrame(const Animation& a,HWND ghost) {
         PostMessageW(receiver,dock_genie::CancelPlayback,reinterpret_cast<WPARAM>(a.target),reinterpret_cast<LPARAM>(ghost));
 }
 UINT RetryCaptureMessage() {
-    static const UINT message=RegisterWindowMessageW(L"Lume.Dock.Genie.RetryCapture.v1");
+    static const UINT message=RegisterWindowMessageW(L"silent0flame.verse.Dock.Genie.RetryCapture.v1");
     return message;
 }
 void Render(Animation& a) {

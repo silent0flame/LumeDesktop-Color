@@ -52,7 +52,7 @@ struct Harness {
                 states.push_back(std::move(j));
             });
         session->HandlePage({ui::AccountAction::Login, {}});
-        Expect(session->HandleCallback(Wide("lume://login?code=fixture-code&state=" + Param(authorization, "state"))), "fixture login");
+        Expect(session->HandleCallback(Wide("silent0flame.verse://login?code=fixture-code&state=" + Param(authorization, "state"))), "fixture login");
         Until([&] { return State()["status"] == "signed-in" && !Busy(); }, "fixture login completed");
     }
     ~Harness() {

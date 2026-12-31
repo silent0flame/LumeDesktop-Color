@@ -76,9 +76,7 @@ test('设置、账号与标题栏图标来源声明覆盖版本、许可与实�
     'faSliders','faUserGear','faRocket','faInfoCircle','faCamera','faRotate',
     'faRightFromBracket','faCircleUser','faGear','faMusic',
     'third_party/folia-major/upstream/shared/lume-titlebar/titlebar.ts',
-    'third_party/folia-major/upstream/shared/lume-titlebar/assets/vip-badge.webp',
-    'src/vscode-windhawk-ui/apps/vscode-windhawk-ui/src/app/panel/assets/vip-badge.webp',
-    'src/vscode-windhawk-ui/apps/vscode-windhawk-ui/src/app/panel/assets/logo-white.svg',
+    'ui/assets/member.svg','ui/assets/verse.svg',
     'ui/assets/sources/settings-account-icons.md',
   ]) assert.ok(notice.includes(required),`来源声明缺少 ${required}`);
   const {VIP_BADGE_URL}=await import(moduleUrl);

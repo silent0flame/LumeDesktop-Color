@@ -1,6 +1,7 @@
 // Regress the user-visible running Dock path, on a private desktop by default.
 #include "platform/windows/dock/dock_window.h"
 #include "platform/windows/dock/dock_slots.h"
+#include "platform/windows/organizer/organizer_icons.h"
 #include "platform/windows/widget_ui/LumeWidgetMenu.h"
 #include <windowsx.h>
 #include <objbase.h>
@@ -64,7 +65,7 @@ void Release(DockWindow& dock, LPARAM p) {
     SendMessageW(dock.Handle(), WM_MOUSELEAVE, 0, 0); Pump(650);
 }
 void CALLBACK ChoosePenultimate(HWND, UINT, UINT_PTR timer, DWORD) {
-    const auto menu = Find(L"LumeWidgetMenuWindow");
+    const auto menu = Find(L"silent0flame.verse.WidgetMenuWindow");
     if (!menu) return;
     KillTimer(nullptr, timer);
     PostMessageW(menu, WM_KEYDOWN, VK_END, 0);
@@ -72,7 +73,7 @@ void CALLBACK ChoosePenultimate(HWND, UINT, UINT_PTR timer, DWORD) {
     PostMessageW(menu, WM_KEYDOWN, VK_RETURN, 0);
 }
 void CALLBACK ChooseFirst(HWND, UINT, UINT_PTR timer, DWORD) {
-    const auto menu = Find(L"LumeWidgetMenuWindow");
+    const auto menu = Find(L"silent0flame.verse.WidgetMenuWindow");
     if (!menu) return;
     KillTimer(nullptr, timer);
     PostMessageW(menu, WM_KEYDOWN, VK_HOME, 0);
@@ -169,10 +170,73 @@ void ExportPreview(const WidgetBitmap& bitmap) {
         std::fwrite(pixels.data(), sizeof(pixels[0]), pixels.size(), stream) == pixels.size();
     Check(std::fclose(stream) == 0 && saved, "save rendered Dock preview");
 }
+void LaunchpadIconStorage() {
+    const std::wstring pin = L"C:\\pin.exe", cold = L"C:\\cold.exe", noisy = L"C:\\noise.exe";
+    const auto bitmap = [](unsigned side, bool noisyPixels) {
+        auto result = std::make_shared<WidgetBitmap>();
+        result->width = side;
+        result->height = side - 1;
+        for (unsigned i = 0; i < side * (side - 1); ++i)
+            result->pixels.push_back(noisyPixels || i % 83 < 23 ? 0xff000000u + i :
+                                     i % 83 < 47 ? 0x80001234u : 0u);
+        return result;
+    };
+    std::atomic_uint reads{0};
+    std::atomic_bool hold{false}, entered{false};
+    std::weak_ptr<const WidgetBitmap> pinRef, coldRef, noiseRef;
+    OrganizerIconCache cache([&](const std::wstring& path, const std::atomic_bool& cancel, unsigned side) {
+        ++reads;
+        if (hold) {
+            entered = true;
+            while (hold && !cancel) Sleep(1);
+        }
+        auto image = bitmap(side, path == noisy);
+        (path == pin ? pinRef : path == noisy ? noiseRef : coldRef) = image;
+        return image;
+    });
+    const auto waitFor = [](auto done) {
+        const auto deadline = GetTickCount64() + 5000;
+        while (!done() && GetTickCount64() < deadline) Sleep(1);
+        Check(done(), "finite Dock icon batch");
+    };
+    const auto idle = [] { return !OrganizerIconCache::ActiveWorkers(); };
+    Check(cache.SetPaths({pin, cold, noisy}, {}, 131, 1), "load Dock and launchpad icons");
+    waitFor(idle);
+    Check(!pinRef.expired() && coldRef.expired() && !noiseRef.expired(), "only cold compressible pixels released");
+    auto page = cache.Find(cold);
+    Check(page && page->width == 131 && page->height == 130 && page->pixels == bitmap(131, false)->pixels &&
+          cache.Find(cold) == page, "exact pixels and stable identity throughout a visible page");
+    std::weak_ptr<const WidgetBitmap> previous = page;
+    page.reset();
+    Check(previous.expired(), "no second full bitmap after leaving a page");
+    cache.Suspend();
+    Check(cache.SetPaths({pin, cold, noisy}, {}, 131, 1) && reads == 3 && idle(), "resume without extraction");
+    page = cache.Find(cold);
+    hold = true;
+    Check(cache.SetPaths({cold}, {}, 96, 0), "start a DPI transition");
+    waitFor([&] { return entered.load(); });
+    Check(cache.Find(cold) == page && cache.SetPaths({cold}, {}, 256, 0), "keep visible pixels while DPI changes again");
+    hold = false;
+    waitFor(idle);
+    Check(cache.Find(cold) && cache.Find(cold)->pixels == bitmap(256, false)->pixels && reads == 5,
+          "stale extraction cannot replace the latest DPI");
+    entered = false;
+    hold = true;
+    Check(cache.SetPaths({pin}, {}, 131, 0), "invalidate the old path and start another load");
+    waitFor([&] { return entered.load(); });
+    cache.Stop();
+    Check(!cache.CachedPaths() && idle() && page && page->pixels == bitmap(131, false)->pixels,
+          "cancelled batch retires without invalidating an outstanding image");
+    hold = false;
+    Check(cache.SetPaths({cold}, {}, 131), "restart with default storage");
+    waitFor(idle);
+    Check(!coldRef.expired() && cache.Find(cold) == coldRef.lock(), "default caller retains original pixels");
+}
 void Scenario(bool visual) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    LaunchpadIconStorage();
     WNDCLASSW wc{}; wc.lpfnWndProc = FixtureProcedure; wc.hInstance = GetModuleHandleW(nullptr);
-    wc.lpszClassName = L"LumeDockInteractionFixture"; wc.hbrBackground = static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH));
+    wc.lpszClassName = L"silent0flame.verse.DockInteractionFixture"; wc.hbrBackground = static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH));
     RegisterClassW(&wc);
     HWND first = CreateWindowExW(0, wc.lpszClassName, L"文档一 · Lume 预览验证", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
         100, 100, 620, 360, nullptr, nullptr, wc.hInstance, nullptr);
@@ -188,7 +252,7 @@ void Scenario(bool visual) {
     unsigned places = 0, collections = 0;
     DockWindow* view = nullptr;
     DockWindowPorts ports;
-    ports.slotsName = L"Local\\LumeDockInteractionSlots-" + std::to_wstring(GetCurrentProcessId());
+    ports.slotsName = L"Local\\silent0flame.verse.DockInteractionSlots-" + std::to_wstring(GetCurrentProcessId());
     ports.icon = [](const Item&) {
         auto image = std::make_shared<WidgetBitmap>(); image->width = image->height = 48;
         image->pixels.assign(48 * 48, 0xff3388cc); return image;
@@ -205,6 +269,29 @@ void Scenario(bool visual) {
         {Kind::Pinned, "C:/pin1.exe", "左一", false, 0}, {Kind::Pinned, "C:/pin2.exe", "左二", false, 1},
         {Kind::Separator}, {Kind::Running, "C:/A.exe", "应用 A", true},
         {Kind::Running, "C:/B.exe", "应用 B", true}, {Kind::Running, "C:/C.exe", "应用 C", true}};
+    // A cached bar must still cover the full row after resizing or rotating.
+    // Compose clamps to the backing surface, so stale dimensions clip the HWND.
+    DockAppearance barLook;
+    barLook.transparent = true;
+    barLook.iconScale = 80;
+    const auto showBar = [&] {
+        Check(dock.Show({items[2], items[3]}, barLook), "compose the two-pin bar");
+        return dock.ScreenBounds();
+    };
+    const auto smallBar = showBar();
+    const auto refreshedBar = showBar();
+    Check(EqualRect(&smallBar, &refreshedBar), "unchanged layout preserves bar bounds");
+    barLook.iconScale = 125;
+    const auto large = showBar();
+    Check(large.bottom - large.top > smallBar.bottom - smallBar.top, "larger scale expands the bar surface");
+    barLook.edge = lume::dock::Edge::Left;
+    const auto vertical = showBar();
+    Check(vertical.bottom - vertical.top == large.right - large.left &&
+          vertical.right - vertical.left == large.bottom - large.top, "rotated bar has the full expected dimensions");
+    dock.Stop();
+    const auto restarted = showBar();
+    Check(EqualRect(&vertical, &restarted), "restart rebuilds an identical bar after surface release");
+    dock.Stop();
     // Only the application area is visible. Observe the real popup moving inward on each edge.
     Item pinned{Kind::Pinned, "C:/A.lnk", "Pinned A", true, 0};
     pinned.target = windows.front().executable;
@@ -217,14 +304,14 @@ void Scenario(bool visual) {
         Check(dock.Show({pinned, items[3]}, look), "show pinned apps without a running area");
         Pump(300);
         Hover(dock, 1);
-        HWND gallery = Find(L"LumeNativeDockPreview");
+        HWND gallery = Find(L"silent0flame.verse.NativeDockPreview");
         Check(!gallery || !IsWindowVisible(gallery), "closed pin has no gallery");
         SendMessageW(dock.Handle(), WM_MOUSEMOVE, 0, At(dock, 0));
         Pump(350);
-        gallery = Find(L"LumeNativeDockPreview");
+        gallery = Find(L"silent0flame.verse.NativeDockPreview");
         Check(!gallery || !IsWindowVisible(gallery), "brief hover keeps the gallery closed");
         const auto timeout = GetTickCount64() + 1000;
-        do { Pump(3); gallery = Find(L"LumeNativeDockPreview"); }
+        do { Pump(3); gallery = Find(L"silent0flame.verse.NativeDockPreview"); }
         while ((!gallery || !IsWindowVisible(gallery)) && GetTickCount64() < timeout);
         Check(gallery && IsWindowVisible(gallery), "running pin opens the window gallery without the running area");
         RECT start{}, end{};
@@ -253,7 +340,7 @@ void Scenario(bool visual) {
     Pump(300);
     Hover(dock, 0);
     Pump(250);
-    const HWND leftGallery = Find(L"LumeNativeDockPreview");
+    const HWND leftGallery = Find(L"silent0flame.verse.NativeDockPreview");
     RECT leftGalleryBounds{}, leftBarBounds{};
     const auto leftMonitor = MonitorFromWindow(dock.Handle(), MONITOR_DEFAULTTONEAREST);
     MONITORINFO leftMonitorInfo{sizeof(leftMonitorInfo)};
@@ -308,7 +395,7 @@ void Scenario(bool visual) {
     items[5].window = h1;
     Check(dock.Show(items, false), "running Dock shows"); Pump(650);
     Hover(dock, 5);
-    auto popup = Find(L"LumeNativeDockPreview");
+    auto popup = Find(L"silent0flame.verse.NativeDockPreview");
     Check(popup && IsWindowVisible(popup) && Title(popup).find(L"1 个窗口") != std::wstring::npos,
         "single running window has a visible preview and count");
     Check(!(GetWindowLongPtrW(popup, GWL_EXSTYLE) & WS_EX_TRANSPARENT), "preview receives clicks");
@@ -365,7 +452,7 @@ void Scenario(bool visual) {
     Release(dock, runningPoint);
     Check(places == 0 && discarded.empty(), "returning to running area before release cancels pinning");
     auto away = Drag(dock, 5, 0, -MulDiv(200, unit, 96));
-    const auto ghost = Find(L"LumeNativeDockDragIcon");
+    const auto ghost = Find(L"silent0flame.verse.NativeDockDragIcon");
     Check(dock.Removing() && ghost && IsWindowVisible(ghost) && Title(ghost) == L"关闭窗口",
         "dragging running icon outside displays close-window feedback");
     if (visual) { Pump(12000); }
@@ -399,7 +486,7 @@ int wmain(int argc, wchar_t** argv) {
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     if (argc > 1) { Scenario(wcscmp(argv[1], L"--visual") == 0); return 0; }
-    const auto name = L"LumeDockInteraction-" + std::to_wstring(GetCurrentProcessId());
+    const auto name = L"silent0flame.verse.DockInteraction-" + std::to_wstring(GetCurrentProcessId());
     HDESK desktop = CreateDesktopW(name.c_str(), nullptr, nullptr, 0, GENERIC_ALL, nullptr);
     Check(desktop != nullptr, "create isolated desktop");
     wchar_t executable[32768]{}; GetModuleFileNameW(nullptr, executable, 32768);

@@ -76,7 +76,7 @@ HWND Editor(HWND owner){
     struct Search{HWND owner,result;};Search search{owner,nullptr};
     EnumWindows([](HWND hwnd,LPARAM data)->BOOL{
         auto& search=*reinterpret_cast<Search*>(data);
-        if(GetWindow(hwnd,GW_OWNER)==search.owner&&GetPropW(hwnd,L"LumeOrganizerEditor")){
+        if(GetWindow(hwnd,GW_OWNER)==search.owner&&GetPropW(hwnd,L"silent0flame.verse.OrganizerEditor")){
             search.result=hwnd;return FALSE;
         }
         return TRUE;
@@ -183,7 +183,7 @@ int InstanceSelection(){
 }
 int MaterialFeedback(){
     using ui::PageCommand;using namespace platform::windows;
-    const auto module=LoadLibraryW(L"LumeGlass.dll");Expect(module!=nullptr,"isolated material fixture loads");
+    const auto module=LoadLibraryW(L"verseGlass.dll");Expect(module!=nullptr,"isolated material fixture loads");
     using SetStatus=int (__cdecl*)(HWND,const LumeMaterialStatus*);
     const auto setStatus=Resolve<SetStatus>(module,"LumeOrganizerMaterialFixtureSetStatus");
     const auto statistics=Resolve<LumeMaterialStatisticsFn>(module,"LumeMaterialStatistics");
@@ -760,7 +760,7 @@ int DeleteConfirmation(){
     };
     contextAt(layout.cells.at(0).bounds);
     Expect(shellMenus.size()==1&&shellMenus.back()==std::vector<std::wstring>{first.wstring()}&&
-        FindWindowW(L"LumeWidgetMenuWindow",nullptr)==nullptr,
+        FindWindowW(L"silent0flame.verse.WidgetMenuWindow",nullptr)==nullptr,
         "right-clicking an organizer icon sends that file to the Windows Shell menu");
     const auto secondPoint=Point(hwnd,layout.cells.at(1).bounds);
     SendMessageW(hwnd,WM_LBUTTONDOWN,MK_LBUTTON|MK_CONTROL,secondPoint);
@@ -773,7 +773,7 @@ int DeleteConfirmation(){
         const auto deadline=GetTickCount64()+2500;
         while(GetTickCount64()<deadline){
             HWND popup=nullptr;
-            while((popup=FindWindowExW(nullptr,popup,L"LumeWidgetMenuWindow",nullptr))!=nullptr){
+            while((popup=FindWindowExW(nullptr,popup,L"silent0flame.verse.WidgetMenuWindow",nullptr))!=nullptr){
                 if(GetWindow(popup,GW_OWNER)==owner)return popup;
             }
             Sleep(5);
@@ -788,7 +788,7 @@ int DeleteConfirmation(){
         PostMessageW(popup,WM_KEYDOWN,VK_RETURN,1);
         const auto settingsBy=GetTickCount64()+400;
         while(IsWindow(popup)&&GetTickCount64()<settingsBy)Sleep(5);
-        if(const HWND child=FindWindowExW(nullptr,nullptr,L"LumeWidgetMenuWindow",nullptr);
+        if(const HWND child=FindWindowExW(nullptr,nullptr,L"silent0flame.verse.WidgetMenuWindow",nullptr);
            child&&GetWindow(child,GW_OWNER)==popup)PostMessageW(child,WM_KEYDOWN,VK_ESCAPE,1);
         if(IsWindow(popup))PostMessageW(popup,WM_CANCELMODE,0,0);
     });
@@ -1232,7 +1232,7 @@ int main(int argc,char** argv){
         unsigned count=0;
         EnumWindows([](HWND hwnd,LPARAM data)->BOOL{
             DWORD process=0;GetWindowThreadProcessId(hwnd,&process);
-            if(process==GetCurrentProcessId()&&GetPropW(hwnd,L"LumeDesktopWidget"))
+            if(process==GetCurrentProcessId()&&GetPropW(hwnd,L"silent0flame.verse.DesktopWidget"))
                 ++*reinterpret_cast<unsigned*>(data);
             return TRUE;
         },reinterpret_cast<LPARAM>(&count));
@@ -1409,12 +1409,12 @@ int main(int argc,char** argv){
         SendMessageW(hwnd,WM_LBUTTONDOWN,MK_LBUTTON,Point(hwnd,layout.cells[2].bounds));
         SendMessageW(hwnd,WM_MOUSEMOVE,MK_LBUTTON,Point(hwnd,layout.cells[3].bounds));
         SendMessageW(hwnd,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(-40,-40));
-        const auto ghost=FindWindowW(L"LumeOrganizerDragIcon",nullptr);
+        const auto ghost=FindWindowW(L"silent0flame.verse.OrganizerDragIcon",nullptr);
         Expect(ghost&&IsWindowVisible(ghost)&&exported.empty()&&order().size()==6,"over the desktop the icon follows the pointer without a shell drag");
         SendMessageW(hwnd,WM_LBUTTONUP,0,MAKELPARAM(-40,-40));
         const auto afterGhost=order();
         Expect(afterGhost.size()==5&&std::find(afterGhost.begin(),afterGhost.end(),ghostId)==afterGhost.end()&&
-            !FindWindowW(L"LumeOrganizerDragIcon",nullptr),"releasing over the desktop removes the icon and its ghost");
+            !FindWindowW(L"silent0flame.verse.OrganizerDragIcon",nullptr),"releasing over the desktop removes the icon and its ghost");
         overDesktop=false;
         Expect(session.AddPaths({ghostPath}),"the second icon can be put back");
         layout=LayoutOrganizer(420,392,session.Snapshot().collections.front());

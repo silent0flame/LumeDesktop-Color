@@ -17,9 +17,9 @@
 #include <utility>
 namespace lume::platform::windows {
 namespace {
-constexpr wchar_t ClassName[]=L"LumeNativeDesktopWidget";
+constexpr auto ClassName=desktop_level::NativeWidgetClass;
 // Deliberately outside the desktop class prefix: it is a surface, not a widget.
-constexpr wchar_t DisplayClassName[]=L"LumeWidgetDisplaySurface";
+constexpr wchar_t DisplayClassName[]=L"silent0flame.verse.WidgetDisplaySurface";
 constexpr UINT_PTR SnapTimer=0x6a41,RemoteSnapTimer=0x6a42;
 void DesktopLevel(HWND window){desktop_level::Place(window,true);}
 }

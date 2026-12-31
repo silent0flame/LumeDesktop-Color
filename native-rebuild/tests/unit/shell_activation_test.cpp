@@ -2,11 +2,65 @@
 #include "platform/windows/application_tray.h"
 #include <iostream>
 #include <string>
+#include <vector>
 
 namespace {
 bool passed = true;
 void Check(bool value, const char* name) {
     if (!value) { passed = false; std::cerr << "FAIL: " << name << '\n'; }
+}
+void CheckTrayNotifications() {
+    using namespace lume::platform::windows;
+    auto backend = ApplicationTray::VerificationBackend();
+    std::vector<DWORD> calls;
+    HWND owner = nullptr;
+    bool rejectAdd = true, rejectUpdate = false;
+    {
+        ApplicationTray tray([&](DWORD operation, const NOTIFYICONDATAW& data) {
+            calls.push_back(operation);
+            Check(IsWindow(data.hWnd) && data.uID == 1 && data.cbSize == sizeof(data),
+                  "every icon operation, including delete, uses a live callback window");
+            if (!owner) owner = data.hWnd;
+            Check(data.hWnd == owner, "notification identity survives Explorer restart");
+            if (operation == NIM_ADD && rejectAdd) return false;
+            if (operation == NIM_MODIFY) {
+                Check(data.dwInfoFlags == NIIF_WARNING && data.szInfoTitle[0] && data.szInfo[0],
+                      "notification contains a warning title and message");
+                if (rejectUpdate) return false;
+            }
+            return backend(operation, data);
+        });
+        Check(!tray.Create(GetModuleHandleW(nullptr), [](TrayAction) {}), "failed registration reaches the caller");
+        Check(owner && owner == tray.Window() && !tray.ShowDiagnosticNotice(true),
+              "window survives a failed add and an unregistered update fails");
+        const auto restart = RegisterWindowMessageW(L"TaskbarCreated");
+        Check(restart != 0, "register Explorer restart message");
+        rejectAdd = false;
+        SendMessageW(tray.Window(), restart, 0, 0);
+        Check(tray.ShowDiagnosticNotice(false), "Explorer restart retries registration");
+        rejectUpdate = true;
+        Check(!tray.ShowNotice(L"Fixture", L"Rejected"), "failed notice does not fall through to Explorer");
+        rejectUpdate = false;
+        SendMessageW(tray.Window(), restart, 0, 0);
+        Check(tray.ShowNotice(L"Fixture", L"Visible"), "registered icon can be rebuilt and updated");
+    }
+    Check(calls == std::vector<DWORD>{NIM_ADD, NIM_MODIFY, NIM_ADD, NIM_MODIFY, NIM_MODIFY,
+                                      NIM_ADD, NIM_MODIFY, NIM_DELETE},
+          "registration, retry, updates, rebuild and cleanup use the same backend");
+    Check(!IsWindow(owner), "callback window destroyed after deleting the icon");
+    calls.clear();
+    owner = nullptr;
+    {
+        ApplicationTray unavailable([&](DWORD operation, const NOTIFYICONDATAW& data) {
+            calls.push_back(operation);
+            if (!owner) owner = data.hWnd;
+            Check(IsWindow(owner) && owner == data.hWnd, "failed registration still cleans up on its original HWND");
+            return false;
+        });
+        Check(!unavailable.Create(GetModuleHandleW(nullptr), [](TrayAction) {}), "backend can remain unavailable");
+    }
+    Check(calls == std::vector<DWORD>{NIM_ADD, NIM_DELETE} && !IsWindow(owner),
+          "failed registration and failed delete cannot prevent callback window teardown");
 }
 }
 
@@ -22,21 +76,21 @@ int main() {
     Check(ParseShellLaunch({}).kind == ShellLaunchKind::Interactive, "empty launch opens manager");
     Check(ParseShellLaunch({L"--tray-only"}).kind == ShellLaunchKind::TrayOnly, "native startup remains hidden");
     Check(ParseShellLaunch({L"-tray-only"}).kind == ShellLaunchKind::TrayOnly, "legacy startup spelling");
-    const std::wstring uri = L"lume://login?code=test-code&state=test-state";
+    const std::wstring uri = L"silent0flame.verse://login?code=test-code&state=test-state";
     const auto login = ParseShellLaunch({L"--login-callback", uri});
     Check(login.kind == ShellLaunchKind::LoginCallback && login.callback == uri, "explicit protocol activation");
     Check(ParseShellLaunch({L"--login-callback"}).kind == ShellLaunchKind::Invalid, "missing callback rejected");
     Check(ParseShellLaunch({L"--login-callback", uri, L"extra"}).kind == ShellLaunchKind::Invalid, "extra arguments rejected");
     Check(ParseShellLaunch({uri}).kind == ShellLaunchKind::Invalid, "unqualified URI is not an implicit command");
     Check(ParseShellLaunch({L"--tray-only", L"--login-callback", uri}).kind == ShellLaunchKind::Invalid, "ambiguous modes rejected");
-    for (const auto& invalid : {L"https://login?code=a", L"lume://login.evil?code=a",
-        L"lume://login:443?code=a", L"lume://login?code=a#fragment",
-        L"lume://login?code=a\" --anything", L"lume://login?code=a\\b",
-        L"lume://login?code=a\n", L"lume://other?code=a", L"lume://login"}) {
+    for (const auto& invalid : {L"https://login?code=a", L"lume://login?code=a", L"verse://login?code=a", L"silent0flame.verse://login.evil?code=a",
+        L"silent0flame.verse://login:443?code=a", L"silent0flame.verse://login?code=a#fragment",
+        L"silent0flame.verse://login?code=a\" --anything", L"silent0flame.verse://login?code=a\\b",
+        L"silent0flame.verse://login?code=a\n", L"lume://other?code=a", L"silent0flame.verse://login"}) {
         Check(!IsLoginActivationUri(invalid), "non-login or unsafe activation rejected");
     }
     Check(!IsLoginActivationUri(std::wstring(9000, L'a')), "oversized activation rejected");
-    Check(!IsLoginActivationUri(std::wstring(L"lume://login?code=a\0b", 21)), "embedded NUL rejected");
+    Check(!IsLoginActivationUri(std::wstring(L"silent0flame.verse://login?code=a\0b", 21)), "embedded NUL rejected");
 
     COPYDATASTRUCT copy{};
     copy.dwData = LoginActivationTag;
@@ -56,8 +110,9 @@ int main() {
     copy.lpData = nullptr;
     Check(!DecodeLoginActivation(copy), "null payload rejected");
 
+    CheckTrayNotifications();
     int callbacks = 0;
-    ApplicationTray tray;
+    ApplicationTray tray(ApplicationTray::VerificationBackend());
     Check(tray.Create(GetModuleHandleW(nullptr), [](TrayAction) {},
         [&](const std::wstring& value) { Check(value == uri, "queued callback preserved"); ++callbacks; }),
         "create isolated tray for callback dispatch");
@@ -65,7 +120,7 @@ int main() {
     EnumThreadWindows(GetCurrentThreadId(), [](HWND hwnd, LPARAM result) -> BOOL {
         wchar_t name[80]{};
         GetClassNameW(hwnd, name, 80);
-        if (std::wstring(name) != L"LumeNativeApplicationTray") return TRUE;
+        if (std::wstring(name) != L"silent0flame.verse.NativeApplicationTray") return TRUE;
         *reinterpret_cast<HWND*>(result) = hwnd;
         return FALSE;
     }, reinterpret_cast<LPARAM>(&target));

@@ -92,7 +92,7 @@ void Scenario() {
     unsigned previewRequests = 0;
     const auto icon = std::make_shared<WidgetBitmap>(WidgetBitmap{32, 32, std::vector<std::uint32_t>(32 * 32, 0xff5588aa)});
     DockWindowPorts ports;
-    ports.slotsName = L"Local\\LumeDockSnapshotCacheTest-" + std::to_wstring(GetCurrentProcessId());
+    ports.slotsName = L"Local\\silent0flame.verse.DockSnapshotCacheTest-" + std::to_wstring(GetCurrentProcessId());
     ports.icon = [icon](const Item&) { return icon; };
     ports.windowsFor = [&](const Item& item) { ++previewRequests; return item.path == programA ? groupA : groupB; };
     DockWindow dock(GetModuleHandleW(nullptr), std::move(ports));

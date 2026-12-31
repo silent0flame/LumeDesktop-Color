@@ -1,3 +1,6 @@
-版本：1.1.7（客户端源码，安装包发布单独进行）
-源码提交：f1711d705f760070d8e2162026c8114359aaddac
-导出时间：2026-12-13 19:50:13 +08:00
+verse 0.0.1
+修改日期 2026-12-31
+https://github.com/silent0flame/LumeDesktop-Color/tree/0.0.1
+上游 HloongDev/Lumedesktop 1.1.7 (a0435a714804e553391f0d1aa25cfaed06e42820)
+原上游导出记录 f1711d705f760070d8e2162026c8114359aaddac
+修改说明见 CHANGELOG.md，构建方法见 BUILDING.md。

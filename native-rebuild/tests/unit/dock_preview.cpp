@@ -90,7 +90,7 @@ int main(int argc, char** argv) {
         WNDCLASSW wc{};
         wc.hInstance = GetModuleHandleW(nullptr);
         wc.lpfnWndProc = Background;
-        wc.lpszClassName = L"LumeDockIsolatedPreview";
+        wc.lpszClassName = L"silent0flame.verse.DockIsolatedPreview";
         RegisterClassW(&wc);
         const auto& work = monitor.rcWork;
         background = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wc.lpszClassName, L"", WS_POPUP,

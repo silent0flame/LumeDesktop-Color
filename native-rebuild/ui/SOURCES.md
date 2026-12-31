@@ -1,19 +1,14 @@
+# verse 0.0.1 · 2026-12-31
+
+本版本的素材替换、来源和生成方法见 [verse 图形和音效](assets/sources/verse.md)。以下保留历史 UI 结构和代码出处。
+
 # 第一批 UI 还原来源与范围
 
 本目录是静态 HTML、CSS、ES modules；不包含 Electron、React、Ant Design、Node 或 VS Code 运行时。`tools/extract-reference.mjs` 是一次性构建工具，读取历史源码、写入本目录；页面不加载它。页面无文件系统 API，无远程请求，`connect-src 'none'`。
 
 ## 参考根目录
 
-历史根目录 `H:/refactor/history/lume1.0.1`；下文 `panel/` 指 `src/vscode-windhawk-ui/apps/vscode-windhawk-ui/src/app/panel/`。
-
-用户参考截图：
-
-- `C:/Users/admin/Desktop/53934d57daf51ff92cfebe119d57c719.png`：首页。
-- `C:/Users/admin/Desktop/c64d97800ec13f8ad3f2650eb32ebe3e.png`：官方壁纸。
-- `C:/Users/admin/Desktop/0a0139221ae2283f731fcda561a1bd68.png`：桌面美化四卡。
-- `C:/Users/admin/Desktop/dc2206164f093f17686db76f1a30fe88.png`：桌面组件七卡。
-
-所有历史文件只读。截图用于视觉核对，没有作为网页整图背景。
+下文 `panel/` 指上游工程的 `src/vscode-windhawk-ui/apps/vscode-windhawk-ui/src/app/panel/`。本项目不分发个人参考截图。
 
 ## 原布局参数
 
@@ -44,14 +39,12 @@
 ## 资产和时钟
 
 - 官方首页封面来自原版 `wallpaper-library/manifest.json` 的 `carouselCoverOrder`，卡片缩略图和首页/详情高分辨率封面分别使用 `thumbnailUrl` 与 `heroThumbnailUrl`；旧目录或缓存缺少扩展字段时按实际目录顺序回退，不打包内置壁纸图片。
-- `assets/black-texture.webp` 来自 `panel/assets/mod-covers/black-texture.webp`，保留原始二进制。
-- 六个字体来自 `src/vscode-windhawk/widget-skins/{Welfare,Mond,Inside Dream}/@Resources/Fonts/`：GeosansLight、Ruthligos、Anurati、Quicksand、Allura、Futurist Fixed-width。原来源说明复制到 `assets/sources/`。
-- 时钟预览依据各皮肤 `Clock/Clock.ini` 和 `@Resources/Variables.inc`：Welfare中心x180，星期y0/70pt、时间y50/40pt、日期y105/20pt；Mond比例1.06，中心x340×1.06，星期0/40pt×1.06、日期75×1.06/14pt×1.06、时间120×1.06/14pt×1.06；Inside Dream比例.2，中心x1300×.2，星期0/480pt×.2、日期800×.2/60pt×.2、12小时时间910×.2/80pt×.2。
-- 原生时钟通过 DirectWrite 私有字体集合加载六份字体；D2D/WIC 绘制透明位图，不依赖字体系统安装。生产设置页已移除新增的折叠预览，恢复旧版控件顺序。保留的浏览器预览工具仅用于历史测试。
+- 时钟和组件预览使用项目原创设计，保留历史设置键及命令协议。时钟使用 DirectWrite 系统字体。
+- 素材生成入口见 `tools/verse-icon.cjs`、`tools/verse-art.cjs` 和 `tools/homeward.py`。
 
 ## 首批范围与后续接入
 
-下面首批页面说明中的“暂未接入”属于历史阶段。天气、黄历、性能、图标收纳、任务栏、桌面图标和最小化动画现已有独立原生会话与管理页接线，不再使用占位开关；实际验证及剩余项原记录在七项计划 `docs/superpowers/plans/2026-09-26-seven-features.md`（已于提交 `4b2342e` 删除，当前状态见 `docs/current/README.md`）。音乐模块现已完成独立播放宿主、Shell 会话、页面协议、高保真音乐页、本地导入、缓存边界和 provider 接口；在线目录、真实歌词、频谱和 3D 仍未接入。Inside Dream 音频频谱仍未接入；壁纸目录、封面、下载、应用和预览已在当前实现中接通。
+下面首批页面说明中的“暂未接入”属于历史阶段。天气、黄历、性能、图标收纳、任务栏、桌面图标和最小化动画现已有独立原生会话与管理页接线，不再使用占位开关；实际验证及剩余项原记录在七项计划 `docs/superpowers/plans/2026-09-26-seven-features.md`（已于提交 `4b2342e` 删除，当前状态见 `docs/current/README.md`）。音乐模块现已完成独立播放宿主、Shell 会话、页面协议、高保真音乐页、本地导入、缓存边界和 provider 接口；在线目录、真实歌词、频谱和 3D 仍未接入。壁纸目录、封面、下载、应用和预览已在当前实现中接通。
 
 已实现：首页10张轮播和详情入口；四项导航；本地搜索；美化四卡；组件七卡；时间与日历设置/详情/恢复默认页面；原生窗口动作；宿主回执控制保存状态；系统/页面隐藏时停止时钟和轮播计时器。
 

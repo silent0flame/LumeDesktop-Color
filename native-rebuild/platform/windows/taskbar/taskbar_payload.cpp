@@ -1,11 +1,7 @@
 #include "platform/windows/taskbar/taskbar_payload.h"
-#include <windows.h>
-#include <bcrypt.h>
-#include <array>
-#include <fstream>
+#include "platform/windows/runtime_file.h"
 #include <string>
 #include <string_view>
-#include <vector>
 
 namespace lume::platform::windows {
 namespace {
@@ -39,51 +35,8 @@ const char* ExpectedHash(const Entry& file, bool arm64) {
 #endif
     return arm64 ? file.arm64 : file.x64;
 }
-bool NoReparse(const std::filesystem::path& path) {
-    if (!path.is_absolute()) return false;
-    auto current = path.root_path();
-    for (const auto& component : path.relative_path()) {
-        if (component == L".." || component == L".") return false;
-        current /= component;
-        const DWORD attributes = GetFileAttributesW(current.c_str());
-        if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
-    }
-    return true;
-}
-bool HashMatches(const std::filesystem::path& path, const char* expected) {
-    if (!NoReparse(path)) return false;
-    std::ifstream input(path, std::ios::binary | std::ios::ate);
-    if (!input) return false;
-    const auto length = input.tellg();
-    if (length < 0 || length > 32 * 1024 * 1024) return false;
-    input.seekg(0);
-    BCRYPT_ALG_HANDLE algorithm = nullptr; BCRYPT_HASH_HANDLE hash = nullptr;
-    if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) < 0) return false;
-    DWORD size = 0, copied = 0;
-    bool ok = BCryptGetProperty(algorithm, BCRYPT_OBJECT_LENGTH, reinterpret_cast<PUCHAR>(&size),
-                               sizeof(size), &copied, 0) >= 0;
-    std::vector<unsigned char> object(ok ? size : 0);
-    if (ok) ok = BCryptCreateHash(algorithm, &hash, object.data(), size, nullptr, 0, 0) >= 0;
-    std::array<char, 65536> bytes{};
-    while (ok && input) {
-        input.read(bytes.data(), bytes.size());
-        if (input.gcount() > 0)
-            ok = BCryptHashData(hash, reinterpret_cast<PUCHAR>(bytes.data()),
-                                static_cast<ULONG>(input.gcount()), 0) >= 0;
-    }
-    if (!input.eof()) ok = false;
-    std::array<unsigned char, 32> digest{};
-    if (ok) ok = BCryptFinishHash(hash, digest.data(), static_cast<ULONG>(digest.size()), 0) >= 0;
-    if (hash) BCryptDestroyHash(hash);
-    BCryptCloseAlgorithmProvider(algorithm, 0);
-    if (!ok) return false;
-    std::string actual; actual.reserve(64);
-    for (const auto value : digest) {
-        actual.push_back("0123456789ABCDEF"[value >> 4]);
-        actual.push_back("0123456789ABCDEF"[value & 15]);
-    }
-    return actual == expected;
-}
+using runtime_file::NoReparse;
+using runtime_file::HashMatches;
 bool StageFile(const std::filesystem::path& source, const std::filesystem::path& target, const char* hash) {
     if (!NoReparse(source) || !NoReparse(target)) return false;
     if (HashMatches(target, hash)) return true;
@@ -91,7 +44,7 @@ bool StageFile(const std::filesystem::path& source, const std::filesystem::path&
     std::filesystem::create_directories(target.parent_path(), error);
     if (error || !NoReparse(target.parent_path())) return false;
     const auto temporary = std::filesystem::path(target.wstring() + L"." + std::to_wstring(GetCurrentProcessId()) + L".tmp");
-    if (!NoReparse(temporary) || !CopyFileW(source.c_str(), temporary.c_str(), FALSE)) return false;
+    if (!NoReparse(temporary) || !CopyFileW(source.c_str(), temporary.c_str(), TRUE)) return false;
     const bool ok = HashMatches(temporary, hash) &&
         MoveFileExW(temporary.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
     if (!ok) DeleteFileW(temporary.c_str());
@@ -99,7 +52,10 @@ bool StageFile(const std::filesystem::path& source, const std::filesystem::path&
 }
 }  // namespace
 taskbar::Error VerifyTaskbarPayload(const std::filesystem::path& root, bool arm64) {
-    if (root.empty() || !NoReparse(root)) return taskbar::Error::MissingPayload;
+    if (root.empty()) return taskbar::Error::MissingPayload;
+    if (!NoReparse(root)) return taskbar::Error::PayloadIntegrity;
+    std::error_code error;
+    if (!std::filesystem::exists(root, error) && !error) return taskbar::Error::MissingPayload;
     if (!HashMatches(root / L"SHA256SUMS.txt", ManifestHash) ||
         !HashMatches(root / L"settings.json", SettingsHash)) return taskbar::Error::PayloadIntegrity;
     for (const auto& file : Files) {
@@ -112,6 +68,7 @@ taskbar::Error VerifyTaskbarPayload(const std::filesystem::path& root, bool arm6
 taskbar::Error StageTaskbarPayload(const TaskbarPaths& paths, bool arm64,
                                   const std::atomic_bool& cancel,
                                   std::filesystem::path& executable) {
+    executable.clear();
     if (cancel) return taskbar::Error::Cancelled;
     const auto verified = VerifyTaskbarPayload(paths.payloadRoot, arm64);
     if (verified != taskbar::Error::None) return verified;

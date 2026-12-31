@@ -60,7 +60,7 @@ std::vector<HWND> IslandWindows() {
     std::vector<HWND> result;
     EnumThreadWindows(GetCurrentThreadId(), [](HWND window, LPARAM data) -> BOOL {
         wchar_t name[80]{}; GetClassNameW(window, name, 80);
-        if (std::wstring(name) == L"LumeWindowsDynamicIsland")
+        if (std::wstring(name) == L"silent0flame.verse.WindowsDynamicIsland")
             reinterpret_cast<std::vector<HWND>*>(data)->push_back(window);
         return TRUE;
     }, reinterpret_cast<LPARAM>(&result));
@@ -109,7 +109,7 @@ void NoOtherWidgetWindow() {
 }
 std::vector<HWND> NotificationDispatchers() {
     std::vector<HWND> result; HWND previous = nullptr;
-    while ((previous = FindWindowExW(HWND_MESSAGE, previous, L"LumeIslandNotificationDispatch", nullptr)) != nullptr) {
+    while ((previous = FindWindowExW(HWND_MESSAGE, previous, L"silent0flame.verse.IslandNotificationDispatch", nullptr)) != nullptr) {
         DWORD process = 0;
         const auto thread = GetWindowThreadProcessId(previous, &process);
         if (process == GetCurrentProcessId() && thread == GetCurrentThreadId()) result.push_back(previous);
@@ -237,7 +237,7 @@ void CheckSquidwardPresentation(layer::Context& policy) {
         "both native mirrors read the shared recording position without starting another voice");
     audioPosition.reset();Pump(45);
     Check(voiceStarts==1&&voicePlaying,"an unavailable device-position sample does not stop or restart shared voice");
-    audioPosition=3720;Pump(45);
+    audioPosition=5000;Pump(45);
     NoMessaging(Notifications(session));
     Saved(session, "offWorkEnabled", false);
     mirrored(false, "reminder-disabled");

@@ -244,7 +244,7 @@ test('shared settings choices: real Edge popups, native acknowledgements and key
             await page.reload();await page.locator('[data-tab="notifications"]').click();
             assert.equal(await control('offWorkStyle').inputValue(),'squidward');assert.equal(await control('offWorkTime').inputValue(),'18:45');
             await root.locator('[data-island-notification-editor="off-work"]').click();
-            assert.match(await triggerOf(control('offWorkStyle')).textContent(),/章鱼哥|Squidward/);
+            assert.match(await triggerOf(control('offWorkStyle')).textContent(),/归航|Homeward/);
             assert.match(await triggerOf(control('offWorkTime')).textContent(),/18:45/);
             report.cases.push('resize/real parent scroll close the popup; saved style/time reopen with confirmed proxy text');
 

@@ -38,7 +38,7 @@ namespace Streams = ABI::Windows::Storage::Streams;
 using Microsoft::WRL::ComPtr;
 using Action = ui::MusicAction;
 constexpr UINT kDrain = WM_APP + 0x6d1;
-constexpr wchar_t kMediaOwner[] = L"LumeMusicSMTCOwner";
+constexpr wchar_t kMediaOwner[] = L"silent0flame.verse.MusicSMTCOwner";
 constexpr std::size_t kArtworkLimit = 2800000;
 constexpr std::size_t kMaxPending = 32;
 
@@ -400,6 +400,14 @@ public:
 } // namespace music_desktop_detail
 using namespace music_desktop_detail;
 
+const std::shared_ptr<const WidgetBitmap>& MusicDesktopCover::Resolve(std::string data) {
+    if (source_ != data) {
+        bitmap_ = data.empty() ? nullptr : DecodeCover(ArtworkBytes(data));
+        source_ = std::move(data);
+    }
+    return bitmap_;
+}
+
 MusicDesktopState ProjectMusicDesktopState(const music::MusicSnapshot& snapshot) {
     MusicDesktopState state;
     state.session = snapshot.session;
@@ -451,7 +459,7 @@ std::optional<ui::MusicPageCommand> MusicDesktopCommand(
 struct MusicDesktopControls::Impl {
     Impl(HINSTANCE instance, CommandHandler handler, WidgetHandler widgetHandler, WakeHandler wake)
         : instance(instance), handler(std::move(handler)), widgetHandler(std::move(widgetHandler)),
-          coverWorker(std::move(wake)) {
+          coverWorker(wake) {
         WidgetWindowPorts ports;
         ports.glassScope = lume::platform::windows::glass_scope::Music;
         ports.supportsNoMaterial = false;
@@ -459,6 +467,14 @@ struct MusicDesktopControls::Impl {
         ports.draw = [this](WidgetCanvas& canvas, float w, float h) { Draw(canvas, w, h); };
         ports.interactiveAt = [this](float x, float y) { return Hit(x, y) >= 0; };
         ports.event = [this](HWND hwnd, UINT msg, WPARAM w, LPARAM l) { return Input(hwnd, msg, w, l); };
+        ports.contentVisibilityChanged = [this, wake = std::move(wake)](bool visible) {
+            if (visible && refreshOnShow) {
+                refreshOnShow = false;
+                UpdateTooltips();
+                window->Paint();
+            }
+            if (wake) wake();
+        };
         ports.action = [this](WidgetAction action, const widget::Preferences& bounds) {
             const auto request = materialHandler;
             if (request && (action == WidgetAction::Liquid || action == WidgetAction::Frosted || action == WidgetAction::Acrylic)) {
@@ -484,7 +500,7 @@ struct MusicDesktopControls::Impl {
                 try { callback(action, prefs); } catch (...) {}
             }
         };
-        window = std::make_unique<NativeWidgetWindow>(instance, L"Lume Music",
+        window = std::make_unique<NativeWidgetWindow>(instance, L"verse Music",
             MusicDesktopControls::Limits, std::move(ports));
     }
     ~Impl() { Shutdown(); }
@@ -513,12 +529,12 @@ struct MusicDesktopControls::Impl {
     bool Dispatcher() {
         if (dispatcher) return true;
         WNDCLASSW wc{};
-        wc.hInstance = instance; wc.lpfnWndProc = DispatchProc; wc.lpszClassName = L"LumeMusicMediaDispatch";
+        wc.hInstance = instance; wc.lpfnWndProc = DispatchProc; wc.lpszClassName = L"silent0flame.verse.MusicMediaDispatch";
         if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
         // SMTC GetForWindow requires a top-level HWND, not HWND_MESSAGE.
         // No WS_VISIBLE, owner, taskbar entry, activation or desktop material.
         dispatcher = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-            wc.lpszClassName, L"Lume Music Media", WS_POPUP, 0, 0, 1, 1,
+            wc.lpszClassName, L"verse Music Media", WS_POPUP, 0, 0, 1, 1,
             nullptr, nullptr, instance, this);
         return dispatcher != nullptr;
     }
@@ -547,7 +563,7 @@ struct MusicDesktopControls::Impl {
         return true;
     }
     bool external = false;
-    void Update(const music::MusicSnapshot& snapshot) {
+    void Update(const music::MusicSnapshot& snapshot, const std::shared_ptr<const WidgetBitmap>& externalCover) {
         if (stopped) return;
         auto next = ProjectMusicDesktopState(snapshot);
         if (external) next.canSeek = false;
@@ -590,7 +606,12 @@ struct MusicDesktopControls::Impl {
             artworkData = nextArtwork;
             cover.reset(); coverAttempted = false; metadataDirty = true;
         }
-        if (snapshot.current && state.canToggle && !accepted && window->Handle()) {
+        if (external && !accepted) {
+            if (changedTrack) coverWorker.Cancel();
+            coverBytes.clear();
+            if (cover != externalCover) { cover = externalCover; changedCover = true; }
+            coverAttempted = true;
+        } else if (snapshot.current && state.canToggle && !accepted && window->Handle()) {
             coverWorker.Request(*snapshot.current);
             if (auto bytes = coverWorker.Take(*snapshot.current)) {
                 changedCover=true;
@@ -606,10 +627,11 @@ struct MusicDesktopControls::Impl {
         if (state.title != published.title || state.artist != published.artist ||
             state.album != published.album || state.trackId != published.trackId) metadataDirty = true;
         if (controls&&(changedState||metadataDirty)) Publish();
-        if (window->ContentVisible()) {
-            if(changedTooltip)UpdateTooltips();
-            if(changedState||changedCover)window->Paint();
-        }
+        if (!changedState && !changedCover && !refreshOnShow) return;
+        if (!window->ContentVisible()) { refreshOnShow = true; return; }
+        if (changedTooltip || refreshOnShow) UpdateTooltips();
+        refreshOnShow = false;
+        window->Paint();
     }
     bool Show() {
         if (stopped) return false;
@@ -635,7 +657,7 @@ struct MusicDesktopControls::Impl {
             }
         }
         UpdateTooltips();
-        if (state.canToggle && artworkData.empty()) {
+        if (!external && state.canToggle && artworkData.empty()) {
             // Update is called by the shell on a worker completion; Show starts
             // the current cover even when no playback notification follows.
             if (currentTrack) coverWorker.Request(*currentTrack);
@@ -650,7 +672,7 @@ struct MusicDesktopControls::Impl {
             L"\u4e0a\u4e00\u9996", state.playing ? L"\u6682\u505c" : L"\u64ad\u653e",
             L"\u4e0b\u4e00\u9996", L"\u64ad\u653e\u8fdb\u5ea6",
             state.title + L"\n" + state.artist + L"\n" + state.album};
-        SetWindowTextW(window->Handle(), (L"Lume Music: "+state.title).c_str());
+        SetWindowTextW(window->Handle(), (L"verse Music: "+state.title).c_str());
         for (UINT_PTR id = 1; id <= 5; ++id) {
             const auto r = id <= 3 ? layout.buttons[id-1] : id == 4 ? layout.seek :
                 WidgetRect{layout.title.x, layout.title.y, layout.title.width,
@@ -977,7 +999,7 @@ struct MusicDesktopControls::Impl {
     std::vector<BYTE> coverBytes;
     std::shared_ptr<const WidgetBitmap> cover;
     std::array<std::wstring, 5> tooltipText;
-    bool coverAttempted = false, metadataDirty = true, stopped = false;
+    bool coverAttempted = false, metadataDirty = true, stopped = false, refreshOnShow = false;
     bool seeking = false;
     int pressed = -1, hover = -1, focus = -1;
     double preview = 0;
@@ -1032,7 +1054,10 @@ MusicDesktopControls::MusicDesktopControls(HINSTANCE instance, CommandHandler ca
                                             WidgetHandler widgetCallback, WakeHandler wake)
     : impl_(std::make_unique<Impl>(instance, std::move(callback), std::move(widgetCallback), std::move(wake))) {}
 MusicDesktopControls::~MusicDesktopControls() = default;
-void MusicDesktopControls::Update(const music::MusicSnapshot& snapshot) { impl_->Update(snapshot); }
+void MusicDesktopControls::Update(const music::MusicSnapshot& snapshot,
+                                  const std::shared_ptr<const WidgetBitmap>& externalCover) {
+    impl_->Update(snapshot, externalCover);
+}
 void MusicDesktopControls::SetExternal(bool external) {
     if (impl_->external == external) return;
     impl_->external = external; impl_->metadataDirty = true;
@@ -1045,6 +1070,7 @@ void MusicDesktopControls::SetMaterialSelectionHandler(MaterialHandler handler) 
 void MusicDesktopControls::SetGlassScope(std::uint32_t scope) { impl_->window->SetGlassScope(scope); }
 bool MusicDesktopControls::Show() { return impl_->Show(); }
 void MusicDesktopControls::Hide() { impl_->Hide(); }
+bool MusicDesktopControls::ContentVisible() const { return impl_->window->ContentVisible(); }
 bool MusicDesktopControls::Visible() const { return impl_->window->Handle() != nullptr; }
 HWND MusicDesktopControls::Handle() const { return impl_->window->Handle(); }
 widget::Preferences MusicDesktopControls::Bounds() const {

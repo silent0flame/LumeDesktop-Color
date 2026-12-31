@@ -1,7 +1,7 @@
 // 复用开发机已有 jsdom；不向产品包引入依赖。
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
-import {mountAccount,LUME_LOGO} from '../account.js';
+import {mountAccount,VERSE_LOGO} from '../account.js';
 import {mountTitlebar} from '../titlebar.js';
 const {JSDOM}=createRequire(import.meta.url)(process.argv[2]);
 const dom=new JSDOM('<header></header><main></main><button id="outside">外部</button>',{url:'https://lume.local/',pretendToBeVisual:true});
@@ -70,10 +70,9 @@ try {
   assert.equal(find('[data-account-vip]').hidden,true);
   assert.equal(account.handleMessage(snapshot(7)),true,'识别但忽略旧快照');
   assert.equal(find('[data-account-profile]').hidden,true);
-  find('[data-account-action="login"]').click();
-  assert.deepEqual(commands.at(-1),['login',{}]);
   const afterLogin=commands.length;
-  find('[data-account-action="login"]').click();
+  assert.equal(account.login(),false);
+  assert.equal(find('[data-account-action="login"]').hidden,true);
   assert.equal(commands.length,afterLogin);
   account.handleMessage(snapshot(9,{status:'authorizing',busy:true,profile:null}));
   find('[data-account-action="cancelLogin"]').click();
@@ -93,15 +92,14 @@ try {
   assert.equal(registrationMessage.getAttribute('role'),'alert');
   assert.equal(registrationMessage.classList.contains('error'),true);
   assert.equal(find('[data-account-action="login"]').disabled,false);
-  assert.equal(find('[data-account-action="login"]').hidden,false);
+  assert.equal(find('[data-account-action="login"]').hidden,true);
   assert.equal(find('[data-account-action="cancelLogin"]').hidden,true);
   assert.equal(commands.length,registrationCommands,'注册失败快照不触发自动重试');
   account.setLanguage('en');
   assert.equal(registrationMessage.textContent,'Sign-in callback registration failed. Please try again.');
   account.setLanguage('zh-CN');
   find('[data-account-action="login"]').click();
-  assert.equal(commands.length,registrationCommands+1);
-  assert.deepEqual(commands.at(-1),['login',{}],'注册失败后允许由用户再次发起登录');
+  assert.equal(commands.length,registrationCommands,'本版本没有上游登录服务');
   account.handleMessage(snapshot(16,{status:'signed-out',profile:null,error:'protocol-registration-failed'}));
   account.handleMessage(snapshot(17));
   input('退出前草稿');
@@ -189,15 +187,16 @@ try {
   assert.deepEqual(commands.at(-1),['logout',{}]);
   titlebar.updateAccount(snapshot(2,{status:'signed-out',profile:null,error:'local-logout'}));
   assert.equal(menu.hidden,true);
-  assert.equal(find('[data-lume-account-label]').textContent,'Sign in');
+  assert.equal(find('[data-lume-account-label]').textContent,'Account');
   assert.equal(login.title,'Signed out on this device.');
   assert.equal(find('[data-lume-account-name]').textContent,'');
   assert.equal(header.querySelector('[data-lume-vip-frame]'),null);
   assert.equal(find('.lume-titlebar__avatar').hasAttribute('src'),false);
   titlebar.updateAccount(snapshot(1));
-  assert.equal(find('[data-lume-account-label]').textContent,'Sign in');
+  assert.equal(find('[data-lume-account-label]').textContent,'Account');
   login.click();
-  assert.deepEqual(commands.at(-1),['login',{}]);
+  assert.equal(routes.at(-1),'user');
+  assert.equal(commands.some(([action])=>action==='login'),false);
   titlebar.updateAccount(snapshot(3,{status:'authorizing',busy:true,profile:null}));
   login.click();
   assert.deepEqual(commands.at(-1),['cancelLogin',{}]);
@@ -243,17 +242,17 @@ try {
   }
   const callbackCalls=[];
   const delegated=mountTitlebar(header,bridge,()=>{},{
-    onLogin:()=>{callbackCalls.push('login');return true;},
+    onSettings:section=>callbackCalls.push(section),
     onLogout:()=>{callbackCalls.push('logout');return true;},
   });
   const priorCommands=commands.length;
   find('.lume-titlebar__login').click();
-  assert.deepEqual(callbackCalls,['login']);
+  assert.deepEqual(callbackCalls,['user']);
   assert.equal(commands.length,priorCommands,'注入回调与 bridge 不能重复发送');
   delegated.updateAccount(snapshot(1));
   find('.lume-titlebar__login').click();
   find('[data-account-menu-action="logout"]').click();
-  assert.deepEqual(callbackCalls,['login','logout']);
+  assert.deepEqual(callbackCalls,['user','logout']);
   delegated.updateAccount(snapshot(2));
   delegated.update(true);
   find('#outside').focus();
@@ -281,12 +280,12 @@ try {
   const avatarAccount=mountAccount(host,{bridge});
   const avatarTitlebar=mountTitlebar(header,bridge);
   const logoTemplate=document.createElement('template');
-  logoTemplate.innerHTML=LUME_LOGO;
+  logoTemplate.innerHTML=VERSE_LOGO;
   try {
     const noAvatar=snapshot(1,{profile:{...profile,avatarUrl:''}});
     avatarAccount.handleMessage(noAvatar);avatarTitlebar.updateAccount(noAvatar);
     const fallback=find('[data-lume-avatar-fallback]');
-    assert.equal(fallback.innerHTML,logoTemplate.innerHTML,'顶部默认头像复用用户设置中的 Lume 图标');
+    assert.equal(fallback.innerHTML,logoTemplate.innerHTML,'顶部默认头像复用用户设置中的 verse 图标');
     assert.equal(fallback.innerHTML,find('[data-account-avatar-fallback]').innerHTML);
     assert.equal(fallback.hidden,false);
     avatarAccount.handleMessage(snapshot(2));avatarTitlebar.updateAccount(snapshot(2));

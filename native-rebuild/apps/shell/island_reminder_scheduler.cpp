@@ -139,9 +139,9 @@ std::vector<IslandReminderNotice> IslandReminderScheduler::Tick(
             const bool onTime = !squidward || second - triggerAt <= 1;
             if (present && (!armed || offWorkPresent_) && !gap && recent && onTime)
                 emit(IslandReminderKind::OffWork, "off-work",
-                    squidward ? (tick.english ? L"Squidward" : L"章鱼哥") :
+                    squidward ? (tick.english ? L"Homeward" : L"归航") :
                         (tick.english ? L"Time to finish work" : L"该下班啦"),
-                    squidward ? (tick.english ? L"I'm off work, Mr. Krabs." : L"我下班了，蟹老板") :
+                    squidward ? (tick.english ? L"Time to finish work" : L"该下班啦") :
                         (tick.english ? L"Wrap up for today and enjoy your evening." : L"收尾一下今天的工作，准备下班吧。"),
                     p.offWorkStyle);
         }

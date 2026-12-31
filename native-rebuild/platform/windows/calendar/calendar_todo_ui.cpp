@@ -19,7 +19,7 @@
 #include <cstdint>
 namespace lume::platform::windows::todo_ui {
 namespace {
-constexpr wchar_t kComposing[]=L"LumeTodoImeComposing";
+constexpr wchar_t kComposing[]=L"silent0flame.verse.TodoImeComposing";
 constexpr UINT kPresentSurface=WM_APP+542;
 constexpr UINT_PTR kMaterialSubclass=0x544f444f,kCaretTimer=0x544f444f;
 constexpr UINT_PTR kFirstFrameTimer=0x544f4450;
@@ -144,7 +144,7 @@ struct Surface::MaterialLayer {
     }
     void Detach() {
         if(shadow){DestroyWindow(shadow);shadow=nullptr;}
-        if(window){KillTimer(window,kCaretTimer);KillTimer(window,kFirstFrameTimer);RemovePropW(window,L"LumeTodoGlassActive");RemoveWindowSubclass(window,Proc,kMaterialSubclass);}
+        if(window){KillTimer(window,kCaretTimer);KillTimer(window,kFirstFrameTimer);RemovePropW(window,L"silent0flame.verse.TodoGlassActive");RemoveWindowSubclass(window,Proc,kMaterialSubclass);}
         window=nullptr;showRequested=false;initialFocus=nullptr;runtime.Detach();
     }
     void Request(bool resetCaret=false) {
@@ -167,7 +167,7 @@ struct Surface::MaterialLayer {
     void Fallback() {
         if(shadow)ShowWindow(shadow,SW_HIDE);
         glass=false;KillTimer(window,kCaretTimer);caretInterval=0;
-        RemovePropW(window,L"LumeTodoGlassActive");
+        RemovePropW(window,L"silent0flame.verse.TodoGlassActive");
         const auto style=GetWindowLongPtrW(window,GWL_EXSTYLE);
         if(style&WS_EX_LAYERED) {
             SetWindowLongPtrW(window,GWL_EXSTYLE,style&~WS_EX_LAYERED);
@@ -300,7 +300,7 @@ struct Surface::MaterialLayer {
         const int width=rect.right-rect.left,height=rect.bottom-rect.top;
         if(!shadow) {
             WNDCLASSW wc{};wc.hInstance=GetModuleHandleW(nullptr);
-            wc.lpfnWndProc=ShadowProc;wc.lpszClassName=L"LumeTodoCssShadow";
+            wc.lpfnWndProc=ShadowProc;wc.lpszClassName=L"silent0flame.verse.TodoCssShadow";
             RegisterClassW(&wc);
             // Both flags also exclude this helper from GlassScene capture.
             shadow=CreateWindowExW(WS_EX_LAYERED|WS_EX_TRANSPARENT|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,
@@ -338,7 +338,7 @@ struct Surface::MaterialLayer {
         }
         glass=true;Caret();
         if(Present()){
-            SetPropW(window,L"LumeTodoGlassActive",reinterpret_cast<HANDLE>(1));
+            SetPropW(window,L"silent0flame.verse.TodoGlassActive",reinterpret_cast<HANDLE>(1));
             if(IsWindowVisible(window))UpdateShadow();
             Reveal();
         }

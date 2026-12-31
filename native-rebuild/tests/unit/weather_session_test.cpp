@@ -64,7 +64,7 @@ int main(){
         Expect(ui::ParsePageCommand(std::wstring(L"v1|weather|city|")+invalid)==PageCommand::Invalid,"invalid district rejected");
     Expect(ui::ParsePageCommand(L"v1|weather|city|other")==PageCommand::Invalid,"unknown city rejected");
     Expect(SUCCEEDED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED)),"COM");
-    HMODULE glass=LoadLibraryW(L"LumeGlass.dll");Expect(glass!=nullptr,"shared material library");
+    HMODULE glass=LoadLibraryW(L"verseGlass.dll");Expect(glass!=nullptr,"shared material library");
     auto address=GetProcAddress(glass,"LumeMaterialStatistics");LumeMaterialStatisticsFn statistics=nullptr;
     std::memcpy(&statistics,&address,sizeof(statistics));Expect(statistics!=nullptr,"material diagnostics");
     const auto stats=[&]{LumeMaterialStatisticsData value{};value.size=sizeof(value);Expect(statistics(&value)!=0,"read material diagnostics");return value;};

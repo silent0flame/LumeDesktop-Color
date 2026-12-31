@@ -19,6 +19,8 @@ struct UiIntegrityResult {
 // Expected digests are compiled into this executable, independent of loose files.
 const std::vector<UiIntegrityEntry>& BuiltUiManifest();
 const char* BuiltUiIdentity();
+// Read-only verification. No recovery, cache lookup or copying.
+bool VerifyBundledFiles(const std::filesystem::path& directory, const std::vector<UiIntegrityEntry>& entries);
 // A damaged installation uses its verified backup, or a verified per-user mirror.
 // No user settings,
 // running processes or administrator-owned installation files are changed.

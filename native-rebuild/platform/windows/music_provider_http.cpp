@@ -297,7 +297,7 @@ HttpResponse SendHttp(const HttpRequest& request, const Cancelled& cancelled) {
     CheckTime(cancelled, deadline);
     if (!ValidHttpRequest(request)) Invalid();
     const auto& route = *Target(request);
-    Internet session{WinHttpOpen(L"LumeMusicAuth/1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    Internet session{WinHttpOpen(L"verseMusicAuth/1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
         WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC)};
     if (!session.value) Fail();
     // Login is a one-shot user action: give slow mobile/ISP paths a little more

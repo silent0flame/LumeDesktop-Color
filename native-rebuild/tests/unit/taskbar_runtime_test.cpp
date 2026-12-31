@@ -256,7 +256,7 @@ HWND CurrentWatchWindow() {
     EnumWindows([](HWND window, LPARAM out) -> BOOL {
         DWORD process = 0; GetWindowThreadProcessId(window, &process);
         wchar_t name[64]{}; GetClassNameW(window, name, 64);
-        if (process == GetCurrentProcessId() && !std::wcscmp(name, L"LumeTaskbarWatch")) {
+        if (process == GetCurrentProcessId() && !std::wcscmp(name, L"silent0flame.verse.TaskbarWatch")) {
             *reinterpret_cast<HWND*>(out) = window; return FALSE;
         }
         return TRUE;
@@ -829,7 +829,7 @@ int main(int count, char** args) {
         // window, registered system setting, or real taskbar port is involved.
         WNDCLASSEXW rejected{}; rejected.cbSize = sizeof(rejected);
         rejected.hInstance = GetModuleHandleW(nullptr);
-        rejected.lpszClassName = L"LumeTaskbarWatch"; rejected.lpfnWndProc = RejectWatchWindow;
+        rejected.lpszClassName = L"silent0flame.verse.TaskbarWatch"; rejected.lpfnWndProc = RejectWatchWindow;
         Check(RegisterClassExW(&rejected) != 0, "install isolated watcher failure fixture");
         Files recoveryFiles; Shared recoveryState; recoveryState.autoHide = true;
         Record recovery; recovery.ownsAutoHide = true;

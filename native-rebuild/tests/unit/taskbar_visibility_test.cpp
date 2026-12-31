@@ -61,8 +61,16 @@ int main() {
         ShowWindow(window, SW_SHOWNA);
         lume::taskbar::Visibility original;
         Check(taskbar_visibility::Capture(window, original) && original.visible, "capture original visibility");
+        constexpr auto legacy = L"Lume.Taskbar.FullyHidden.v1";
+        constexpr auto own = L"silent0flame.verse.Taskbar.FullyHidden.v1";
+        Check(SetPropW(window, legacy, reinterpret_cast<HANDLE>(1)) != FALSE, "legacy ownership fixture");
+        Check(!taskbar_visibility::Capture(window, original) && !taskbar_visibility::Hide(window) &&
+              !taskbar_visibility::Restore(window, original) && !GetPropW(window, own) &&
+              GetPropW(window, legacy) && IsWindowVisible(window), "legacy ownership remains untouched");
+        RemovePropW(window, legacy);
         for (int i = 0; i < 3; ++i) {
             Check(taskbar_visibility::Hide(window), "full hiding applies repeatedly"); Pump();
+            Check(GetPropW(window, own) && !GetPropW(window, legacy), "use private ownership marker");
             COLORREF key = 0; BYTE alpha = 255; DWORD flags = 0;
             Check(GetLayeredWindowAttributes(window, &key, &alpha, &flags) && alpha == 0 && flags == LWA_ALPHA,
                   "taskbar is fully transparent");
@@ -72,6 +80,7 @@ int main() {
                   "Explorer showing the window cannot reveal it");
         }
         Check(taskbar_visibility::Restore(window, original), "visibility restored"); Pump();
+        Check(!GetPropW(window, own), "release private ownership marker");
         Check(IsWindowVisible(window) && static_cast<std::uint32_t>(GetWindowLongPtrW(window, GWL_EXSTYLE)) == original.extendedStyle,
               "original visibility and styles restored");
         if (layered) {

@@ -270,13 +270,14 @@ for (const action of ['home','search']) {
   });
 }
 
-test('online lists show official QQ membership images without pagination; local lists keep page controls',()=>{
+test('online lists show local QQ membership labels without pagination; local lists keep page controls',()=>{
   const tracks=[onlineTrack('qq:a',{membershipBadge:'qq-green-vip'}),
     onlineTrack('qq:b',{membershipBadge:'qq-super-vip'})];
   const online=musicPage(initialMusicState(),{view:{screen:'home',nav:'favorites'},
     library:{signedIn:true,providerId:'qq',tracks,favorites:tracks,more:true,offset:50}});
-  assert.match(online,new RegExp(`<img\\b[^>]*src="${vipIconUrl.replaceAll('.','\\.')}"`));
-  assert.match(online,new RegExp(`<img\\b[^>]*src="${svipIconUrl.replaceAll('.','\\.')}"`));
+  assert.match(online,/>VIP<\/span>/);
+  assert.match(online,/>SVIP<\/span>/);
+  assert.doesNotMatch(online,/mediastyle\/lv-icon/);
   assert.doesNotMatch(online,/MusicPagination|data-music-action="online-(?:more|previous)"/);
   const local=musicPage(initialMusicState(),{view:{screen:'home',nav:'local'},
     library:{localTracks:[],localTotal:100,localOffset:50,localLimit:50,localMore:true}});

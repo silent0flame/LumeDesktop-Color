@@ -285,7 +285,7 @@ test(`historical active-account UI ${width}x${height}: public profile images, gu
       assert.equal(await accountRow.getAttribute('data-provider'),'qq');
       assert.equal(await accountRow.locator('[data-music-provider-active-name]').innerText(),'Synthetic account');
       assert.deepEqual(await accountRow.locator('img[src]').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('src')).sort()),
-        [avatarUrl,vipIconUrl].sort(),'avatar and the highest active membership use real image elements');
+        [avatarUrl],'only the profile avatar uses a remote image');
       await page.waitForFunction(()=>[...document.querySelectorAll('[data-music-provider-active] img[src]')]
         .every(node=>node.complete&&node.naturalWidth>0));
       const avatar=accountRow.locator('[data-music-provider-avatar]');
@@ -315,7 +315,7 @@ test(`historical active-account UI ${width}x${height}: public profile images, gu
             harness.receive({version:1,type:'music-provider-account-state',revision:++providerState.revision,accounts});
           },{field,source});
           assert.deepEqual(await accountRow.locator('img[src]').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('src')).sort()),
-            [avatarUrl,vipIconUrl].sort(),`rejected ${field} never replaces safe images`);
+            [avatarUrl],`rejected ${field} never replaces safe images`);
         }
       }
       await page.locator('.MusicPlayerPanel').screenshot({path:path.join(evidence,`account-panel-${width}.png`)});
@@ -407,7 +407,7 @@ test(`QQ audio quality ${width}x${height}: four official VIP options, session co
     assert.deepEqual(await menu.locator('.MusicQualityName').allTextContents(),
       ['臻品音质','SQ无损品质','HQ高品质','标准品质']);
     assert.deepEqual(await menu.locator('img').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('src'))),
-      [svipIconUrl,vipIconUrl,vipIconUrl,vipIconUrl],'VIP-required QQ tracks use official images in all four rows');
+      Array(4).fill('./assets/member.svg'),'VIP status uses local artwork in all four rows');
     await page.waitForFunction(()=>[...document.querySelectorAll('[data-music-quality-menu] img')]
       .every(node=>node.complete&&node.naturalWidth>0));
     const bounds=await menu.evaluate(node=>{

@@ -20,11 +20,11 @@ else()
   set(LUME_MINIMIZE_BITS 32)
 endif()
 add_library(LumeMinimizeHook SHARED minimize_animation_hook.cpp minimize_animation_hook.def)
-set_target_properties(LumeMinimizeHook PROPERTIES PREFIX "" OUTPUT_NAME "LumeMinimizeHook${LUME_MINIMIZE_BITS}"
+set_target_properties(LumeMinimizeHook PROPERTIES PREFIX "" OUTPUT_NAME "verseMinimizeHook${LUME_MINIMIZE_BITS}"
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 target_link_libraries(LumeMinimizeHook PRIVATE lume-minimize-animation-core user32 gdi32 dwmapi d2d1 shell32 advapi32 ole32 oleaut32 uuid)
 add_executable(LumeMinimizeHost WIN32 minimize_animation_host.cpp dock_genie_renderer.cpp)
-set_target_properties(LumeMinimizeHost PROPERTIES OUTPUT_NAME "LumeMinimizeHost${LUME_MINIMIZE_BITS}"
+set_target_properties(LumeMinimizeHost PROPERTIES OUTPUT_NAME "verseMinimizeHost${LUME_MINIMIZE_BITS}"
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 target_link_libraries(LumeMinimizeHost PRIVATE lume-minimize-animation-core user32 d3d11 dxgi dcomp d3dcompiler dwmapi)
 add_dependencies(LumeMinimizeHost LumeMinimizeHook)
@@ -66,10 +66,10 @@ if(NOT LUME_MINIMIZE_STANDALONE)
     set(LUME_MINIMIZE_COMPANION 64)
   endif()
   find_program(LUME_MINIMIZE_POWERSHELL NAMES pwsh powershell REQUIRED)
-  set(LUME_MINIMIZE_COMPANION_HOST "${CMAKE_BINARY_DIR}/LumeMinimizeHost${LUME_MINIMIZE_COMPANION}.exe")
-  set(LUME_MINIMIZE_COMPANION_HOOK "${CMAKE_BINARY_DIR}/LumeMinimizeHook${LUME_MINIMIZE_COMPANION}.dll")
-  set(LUME_MINIMIZE_NOTICE "${CMAKE_BINARY_DIR}/LumeMinimize.NOTICE.md")
-  set(LUME_MINIMIZE_SOURCES "${CMAKE_BINARY_DIR}/LumeMinimize.SOURCES.md")
+  set(LUME_MINIMIZE_COMPANION_HOST "${CMAKE_BINARY_DIR}/verseMinimizeHost${LUME_MINIMIZE_COMPANION}.exe")
+  set(LUME_MINIMIZE_COMPANION_HOOK "${CMAKE_BINARY_DIR}/verseMinimizeHook${LUME_MINIMIZE_COMPANION}.dll")
+  set(LUME_MINIMIZE_NOTICE "${CMAKE_BINARY_DIR}/verseMinimize.NOTICE.md")
+  set(LUME_MINIMIZE_SOURCES "${CMAKE_BINARY_DIR}/verseMinimize.SOURCES.md")
   add_custom_command(
     OUTPUT "${LUME_MINIMIZE_COMPANION_HOST}" "${LUME_MINIMIZE_COMPANION_HOOK}"
            "${LUME_MINIMIZE_NOTICE}" "${LUME_MINIMIZE_SOURCES}"

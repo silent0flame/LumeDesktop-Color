@@ -21,6 +21,7 @@ struct FakeControls {
     lume::platform::windows::MusicDesktopControls::CommandHandler command;
     lume::platform::windows::MusicDesktopControls::WidgetHandler widget;
     lume::platform::windows::MusicDesktopControls::MaterialHandler material;
+    std::shared_ptr<const lume::platform::windows::WidgetBitmap> cover;
     HWND window = nullptr;
     bool visible = false, registered = false, failMedia = false;
     int shows = 0, enables = 0, updates = 0, shutdowns = 0;
@@ -37,7 +38,9 @@ MusicDesktopControls::MusicDesktopControls(HINSTANCE, CommandHandler command, Wi
     fake.widget = std::move(widget);
 }
 MusicDesktopControls::~MusicDesktopControls() { if (fake.window) DestroyWindow(fake.window); }
-void MusicDesktopControls::Update(const music::MusicSnapshot&) { ++fake.updates; }
+void MusicDesktopControls::Update(const music::MusicSnapshot&, const std::shared_ptr<const WidgetBitmap>& cover) {
+    ++fake.updates; fake.cover = cover;
+}
 void MusicDesktopControls::SetExternal(bool) {}
 bool MusicDesktopControls::Configure(const widget::Preferences& prefs) {
     if (fake.failConfigure > 0) { --fake.failConfigure; return false; }
@@ -54,6 +57,7 @@ bool MusicDesktopControls::Show() {
     return true;
 }
 void MusicDesktopControls::Hide() { if (fake.window) DestroyWindow(fake.window); fake.window = nullptr; fake.visible = fake.prefs.enabled = false; }
+bool MusicDesktopControls::ContentVisible() const { return fake.visible; }
 bool MusicDesktopControls::Visible() const { return fake.visible; }
 HWND MusicDesktopControls::Handle() const { return fake.window; }
 widget::Preferences MusicDesktopControls::Bounds() const { return fake.prefs; }
@@ -196,6 +200,11 @@ void Verification() {
         Expect(commands == 0, "update and visibility never issue playback commands");
 #ifndef LUME_MUSIC_DESKTOP_SESSION_REAL_CONTROLS
         Expect(fake.shows == 0 && fake.enables == 0, "verification never calls native activation");
+        const auto sharedCover = std::make_shared<lume::platform::windows::WidgetBitmap>();
+        session.Update(snapshot, true, sharedCover);
+        Expect(fake.cover == sharedCover && !session.ContentVisible(), "external cover forwarded without showing a widget");
+        session.Update(snapshot);
+        Expect(!fake.cover, "own music clears the external cover");
 #endif
         session.HandleMessage(Enable);
         const auto beforeStop = notifications.size();
@@ -486,7 +495,7 @@ void MaterialSelection() {
 BOOL CALLBACK NoNativeWindow(HWND window, LPARAM count) {
     wchar_t name[128]{};
     GetClassNameW(window, name, 128);
-    if (std::wstring(name) == L"LumeMusicMediaDispatch" || std::wstring(name) == L"LumeNativeDesktopWidget")
+    if (std::wstring(name) == L"silent0flame.verse.MusicMediaDispatch" || std::wstring(name) == L"silent0flame.verse.NativeDesktopWidget")
         ++*reinterpret_cast<int*>(count);
     return TRUE;
 }

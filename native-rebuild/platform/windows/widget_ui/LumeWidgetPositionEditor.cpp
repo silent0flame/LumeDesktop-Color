@@ -8,7 +8,7 @@
 
 namespace
 {
-constexpr WCHAR kWindowClass[] = L"LumeWidgetPositionEditorWindow";
+constexpr WCHAR kWindowClass[] = L"silent0flame.verse.WidgetPositionEditorWindow";
 constexpr int kEditX = 5201;
 constexpr int kEditY = 5202;
 

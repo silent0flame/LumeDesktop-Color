@@ -10,7 +10,7 @@
 
 namespace lume::platform::windows {
 namespace {
-constexpr wchar_t kClass[] = L"LumeLocalReminderRuntime";
+constexpr wchar_t kClass[] = L"silent0flame.verse.LocalReminderRuntime";
 constexpr UINT kRefresh = WM_APP + 0x392;
 constexpr UINT_PTR kTimer = 1;
 constexpr UINT_PTR kAttentionTimer = 2;

@@ -96,8 +96,8 @@ void WriteWav(const fs::path& path) {
 BOOL CALLBACK CountNativeControls(HWND window, LPARAM parameter) {
     wchar_t name[128]{};
     GetClassNameW(window, name, 128);
-    if (std::wstring(name) == L"LumeMusicMediaDispatch" ||
-        std::wstring(name) == L"LumeNativeDesktopWidget")
+    if (std::wstring(name) == L"silent0flame.verse.MusicMediaDispatch" ||
+        std::wstring(name) == L"silent0flame.verse.NativeDesktopWidget")
         ++*reinterpret_cast<int*>(parameter);
     return TRUE;
 }

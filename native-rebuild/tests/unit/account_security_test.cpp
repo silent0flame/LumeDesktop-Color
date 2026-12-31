@@ -18,28 +18,28 @@ int main() {
     Expect(url.find("https://auth.lumedesktop.com/login/oauth/authorize?") == 0, "fixed browser origin");
     Expect(url.find("code_challenge_method=S256") != std::string::npos, "PKCE required");
     const auto state = tx.state;
-    Reject([&] { tx.Complete("lume://login?code=x&state=wrong", 1001); }, Error::CallbackState, "state mismatch");
-    Reject([&] { tx.Complete("lume://login?code=x&state=" + state + "&state=" + state, 1001); },
+    Reject([&] { tx.Complete("silent0flame.verse://login?code=x&state=wrong", 1001); }, Error::CallbackState, "state mismatch");
+    Reject([&] { tx.Complete("silent0flame.verse://login?code=x&state=" + state + "&state=" + state, 1001); },
         Error::CallbackInvalid, "duplicate state");
-    Reject([&] { tx.Complete("lume://login?code=x&state=" + state + "&%73tate=" + state, 1001); },
+    Reject([&] { tx.Complete("silent0flame.verse://login?code=x&state=" + state + "&%73tate=" + state, 1001); },
         Error::CallbackInvalid, "encoded duplicate");
-    for (const auto* prefix : {"http://login?", "lume://user@login?", "lume://login:80?",
-                              "lume://login/evil?", "lume://login\\?"}) {
+    for (const auto* prefix : {"http://login?", "lume://user@login?", "silent0flame.verse://login:80?",
+                              "silent0flame.verse://login/evil?", "silent0flame.verse://login\\?"}) {
         Reject([&] { tx.Complete(std::string(prefix) + "code=x&state=" + state, 1001); },
             Error::CallbackInvalid, "strict callback URI");
     }
-    Reject([&] { tx.Complete("lume://login?code=x&state=" + state + "#x", 1001); }, Error::CallbackInvalid, "fragment");
-    Reject([&] { tx.Complete("lume://login?code=x&state=" + state + "&id_token=secret", 1001); }, Error::CallbackInvalid, "implicit token");
-    auto grant = tx.Complete("lume://login?code=abc%2D123&state=" + state, 1001);
+    Reject([&] { tx.Complete("silent0flame.verse://login?code=x&state=" + state + "#x", 1001); }, Error::CallbackInvalid, "fragment");
+    Reject([&] { tx.Complete("silent0flame.verse://login?code=x&state=" + state + "&id_token=secret", 1001); }, Error::CallbackInvalid, "implicit token");
+    auto grant = tx.Complete("silent0flame.verse://login?code=abc%2D123&state=" + state, 1001);
     Expect(grant.code == "abc-123" && !grant.nonce.empty() && grant.verifier.size() >= 43, "grant contains private PKCE");
-    Reject([&] { tx.Complete("lume://login?code=x&state=" + state, 1002); }, Error::CallbackInactive, "replay");
+    Reject([&] { tx.Complete("silent0flame.verse://login?code=x&state=" + state, 1002); }, Error::CallbackInactive, "replay");
     tx.Begin(1000);
     // Signing up on the way back (email code, password) must not expire the login.
-    Expect(tx.Complete("lume://login?code=x&state=" + tx.state, 1000 + 20 * 60).code == "x", "twenty minutes still accepted");
+    Expect(tx.Complete("silent0flame.verse://login?code=x&state=" + tx.state, 1000 + 20 * 60).code == "x", "twenty minutes still accepted");
     tx.Begin(1000);
-    Reject([&] { tx.Complete("lume://login?code=x&state=" + tx.state, 1000 + LoginTransactionSeconds); }, Error::CallbackExpired, "thirty minutes");
+    Reject([&] { tx.Complete("silent0flame.verse://login?code=x&state=" + tx.state, 1000 + LoginTransactionSeconds); }, Error::CallbackExpired, "thirty minutes");
     tx.Begin(1000);
-    Reject([&] { tx.Complete("lume://login?error=access_denied&state=" + tx.state, 1002); },
+    Reject([&] { tx.Complete("silent0flame.verse://login?error=access_denied&state=" + tx.state, 1002); },
         Error::AuthorizationDenied, "provider errors sanitized");
     Expect(!tx.active, "provider denial consumes transaction");
     using lume::ui::ParseAccountPageJson;

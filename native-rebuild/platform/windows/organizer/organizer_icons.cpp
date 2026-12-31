@@ -19,6 +19,61 @@ bool Local(const std::wstring& path){
         ((path[0]>=L'A'&&path[0]<=L'Z')||(path[0]>=L'a'&&path[0]<=L'z'))&&
         path[1]==L':'&&(path[2]==L'\\'||path[2]==L'/')&&path.find(L'\0')==std::wstring::npos;
 }
+// Shell icons often have long spans of transparent or solid pixels. Keep
+// literal pixels between those spans, without quantizing colours or alpha.
+struct PackedIcon {
+    struct Run { unsigned start, count; std::uint32_t color; };
+    unsigned width, height;
+    std::vector<Run> runs;
+    std::vector<std::uint32_t> literals;
+    std::weak_ptr<const WidgetBitmap> displayed;
+
+    static std::shared_ptr<PackedIcon> TryPack(const WidgetBitmap& image) {
+        const auto& src=image.pixels;
+        if(src.size()<1024)return {};
+        auto result=std::make_shared<PackedIcon>();
+        result->width=image.width;
+        result->height=image.height;
+        unsigned saved=0;
+        // Any eight-pixel run starting at i through i+6 contains this pair.
+        // Skip all seven candidates together for high-detail images.
+        for(unsigned i=0;i+8<=src.size();){
+            if(src[i+6]!=src[i+7]){i+=7;continue;}
+            const unsigned first=i++;
+            while(i<src.size()&&src[i]==src[first])++i;
+            if(i-first<8)continue;
+            result->runs.push_back({first,i-first,src[first]});
+            saved+=i-first;
+        }
+        // Skip marginal gains, including the actual allocated run capacity.
+        const auto bytes=(src.size()-saved)*sizeof(src[0])+result->runs.capacity()*sizeof(Run)+sizeof(PackedIcon);
+        if(bytes>src.size()*sizeof(src[0])*3/4)return {};
+        result->literals.reserve(src.size()-saved);
+        auto from=src.begin();
+        for(const auto& run:result->runs){
+            result->literals.insert(result->literals.end(),from,src.begin()+run.start);
+            from=src.begin()+run.start+run.count;
+        }
+        result->literals.insert(result->literals.end(),from,src.end());
+        return result;
+    }
+    std::shared_ptr<const WidgetBitmap> Expand()const{
+        auto image=std::make_shared<WidgetBitmap>();
+        image->width=width;
+        image->height=height;
+        auto& dst=image->pixels;
+        dst.reserve(width*height);
+        auto from=literals.begin();
+        for(const auto& run:runs){
+            const auto end=from+(run.start-dst.size());
+            dst.insert(dst.end(),from,end);
+            dst.insert(dst.end(),run.count,run.color);
+            from=end;
+        }
+        dst.insert(dst.end(),from,literals.end());
+        return image;
+    }
+};
 }
 unsigned OrganizerIconPixelsForDpi(unsigned dpi){
     // Grid icons are 44 DIP (list/collapsed icons are smaller). Keep the
@@ -29,6 +84,7 @@ unsigned OrganizerIconPixelsForDpi(unsigned dpi){
 struct OrganizerIconCache::Impl {
     struct CachedIcon {
         std::shared_ptr<const WidgetBitmap> pixels;
+        std::shared_ptr<PackedIcon> packed;
         unsigned requestedSize=0;
         ULONGLONG retryAfter=0;
         std::uint64_t used=0;
@@ -59,7 +115,8 @@ struct OrganizerIconCache::Impl {
             attempts.erase(oldest->first);cache.erase(oldest);
         }
     }
-    bool SetPaths(const std::vector<std::wstring>& paths,Notify nextNotify,unsigned pixelSize){
+    bool SetPaths(const std::vector<std::wstring>& paths,Notify nextNotify,unsigned pixelSize,
+                  std::size_t hotPrefix=static_cast<std::size_t>(-1)){
         if(!pixelSize||pixelSize>256)return false;
         std::set<std::wstring> nextWanted;
         for(const auto& path:paths){
@@ -86,11 +143,12 @@ struct OrganizerIconCache::Impl {
             }
             queue.clear();
             std::set<std::wstring_view> queued;
-            for(const auto& path:paths){
+            for(std::size_t i=0;i<paths.size();++i){
+                const auto& path=paths[i];
                 const auto found=cache.find(path);
                 if((found==cache.end()||found->second.requestedSize!=requestedSize)&&
                    !(path==loading&&loadingSize==requestedSize)&&
-                   queued.insert(path).second)queue.push_back(path);
+                   queued.insert(path).second)queue.push_back({path,i>=hotPrefix});
             }
             // The worker changes accepting under this same lock before ending
             // an empty batch. No enqueue can fall between that check and exit.
@@ -113,11 +171,12 @@ struct OrganizerIconCache::Impl {
         OrganizerIconExtractor extractor;
         ++workers;ready.set_value(true);
         for(;;){
-            std::wstring path;unsigned pixelSize=0;
+            std::wstring path;unsigned pixelSize=0;bool compact=false;
             {
                 std::lock_guard<std::mutex> lock(mutex);
                 if(cancelled||queue.empty()){accepting=false;break;}
-                path=std::move(queue.front());queue.pop_front();loading=path;
+                compact=queue.front().compact;
+                path=std::move(queue.front().path);queue.pop_front();loading=path;
                 pixelSize=requestedSize;loadingSize=pixelSize;
                 ++attempts[path];
             }
@@ -126,6 +185,10 @@ struct OrganizerIconCache::Impl {
             // Keep the bound even for an injected or faulty decoder.
             if(pixels&&(!pixels->width||!pixels->height||pixels->width>256||pixels->height>256||
                 pixels->pixels.size()!=static_cast<std::size_t>(pixels->width)*pixels->height))pixels.reset();
+            std::shared_ptr<PackedIcon> packed;
+            if(compact&&pixels&&!cancelled){
+                try{packed=PackedIcon::TryPack(*pixels);}catch(const std::bad_alloc&){}
+            }
             Notify callback;
             {
                 std::lock_guard<std::mutex> lock(mutex);
@@ -136,10 +199,13 @@ struct OrganizerIconCache::Impl {
                     // A cold Shell lookup may fail once. Retry only inside this
                     // finite batch; a permanent miss must not retain a worker
                     // or restart extraction on every repaint.
-                    if(!pixels&&active&&attempts[path]%2==1&&attempts[path]<6)queue.push_back(path);
+                    if(!pixels&&active&&attempts[path]%2==1&&attempts[path]<6)queue.push_back({path,compact});
                     else{
                         auto& entry=cache[path];
-                        if(pixels)entry.pixels=std::move(pixels);
+                        if(pixels){
+                            entry.packed=std::move(packed);
+                            entry.pixels=entry.packed?nullptr:std::move(pixels);
+                        }
                         entry.used=++useSerial;
                         entry.retryAfter=GetTickCount64()+(attempts[path]<=2?5000:30000);
                         entry.requestedSize=pixelSize;if(active)callback=notify;
@@ -156,7 +222,7 @@ struct OrganizerIconCache::Impl {
         {
             std::lock_guard<std::mutex> lock(mutex);
             for(auto& [path,entry]:cache)
-                if(wanted.count(path)&&!entry.pixels&&entry.requestedSize==requestedSize&&attempts[path]<6&&GetTickCount64()>=entry.retryAfter){
+                if(wanted.count(path)&&!entry.pixels&&!entry.packed&&entry.requestedSize==requestedSize&&attempts[path]<6&&GetTickCount64()>=entry.retryAfter){
                     entry.requestedSize=0;retry=true;
                 }
             if(!retry)return true;
@@ -176,8 +242,22 @@ struct OrganizerIconCache::Impl {
         cache.clear();attempts.clear();
     }
     std::shared_ptr<const WidgetBitmap> Find(const std::wstring& path)const{
+        std::shared_ptr<PackedIcon> packed;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            const auto it=cache.find(path);
+            if(it==cache.end())return {};
+            packed=it->second.packed;
+            if(!packed)return it->second.pixels;
+            if(auto image=packed->displayed.lock())return image;
+        }
+        // The canvas owns displayed pixels across frames. A weak reference
+        // lets them go with the last consumer, even after a search or scroll.
+        auto image=packed->Expand();
         std::lock_guard<std::mutex> lock(mutex);
-        const auto it=cache.find(path);return it==cache.end()?nullptr:it->second.pixels;
+        if(auto other=packed->displayed.lock())return other;
+        packed->displayed=image;
+        return image;
     }
     Loader loader;const bool keepRecent;const std::size_t maxWanted;Notify notify;std::thread worker;
     mutable std::mutex mutex;bool accepting=false;
@@ -185,14 +265,15 @@ struct OrganizerIconCache::Impl {
     std::set<std::wstring> wanted;
     std::map<std::wstring,CachedIcon> cache;
     std::map<std::wstring,unsigned> attempts;
-    std::deque<std::wstring> queue;std::wstring loading;
+    struct Request {std::wstring path;bool compact;};
+    std::deque<Request> queue;std::wstring loading;
     unsigned requestedSize=64,loadingSize=0;
     std::uint64_t useSerial=0;
 };
 OrganizerIconCache::OrganizerIconCache(Loader loader,bool keepRecent,std::size_t maxWanted)
     :impl_(std::make_unique<Impl>(std::move(loader),keepRecent,maxWanted)){}
 OrganizerIconCache::~OrganizerIconCache()=default;
-bool OrganizerIconCache::SetPaths(const std::vector<std::wstring>& paths,Notify notify,unsigned pixelSize){return impl_->SetPaths(paths,std::move(notify),pixelSize);}
+bool OrganizerIconCache::SetPaths(const std::vector<std::wstring>& paths,Notify notify,unsigned pixelSize,std::size_t hotPrefix){return impl_->SetPaths(paths,std::move(notify),pixelSize,hotPrefix);}
 bool OrganizerIconCache::RetryMissing(){return impl_->RetryMissing();}
 std::shared_ptr<const WidgetBitmap> OrganizerIconCache::Find(const std::wstring& path)const{return impl_->Find(path);}
 std::size_t OrganizerIconCache::CachedPaths()const{std::lock_guard<std::mutex> lock(impl_->mutex);return impl_->cache.size();}

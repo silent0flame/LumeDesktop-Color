@@ -8,7 +8,7 @@
 namespace lume::platform::windows {
 namespace {
 
-constexpr wchar_t kWindowClass[] = L"LumeNativeHomeWindow";
+constexpr wchar_t kWindowClass[] = L"silent0flame.verse.NativeHomeWindow";
 constexpr UINT_PTR kClockTimer = 1;
 constexpr COLORREF kBackground = RGB(12, 14, 17);
 constexpr COLORREF kPanel = RGB(22, 25, 30);
@@ -74,7 +74,7 @@ bool NativeHomeWindow::Create(HINSTANCE instance, ui::HomeScreenModel& model,
     windowClass.hIconSm = windowClass.hIcon;
     if (!RegisterClassExW(&windowClass) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
 
-    window_ = CreateWindowExW(0, kWindowClass, L"Lume", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+    window_ = CreateWindowExW(0, kWindowClass, L"verse", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                               CW_USEDEFAULT, CW_USEDEFAULT, 1180, 790, nullptr, nullptr, instance_, this);
     return window_ != nullptr;
 }
@@ -160,7 +160,7 @@ void NativeHomeWindow::CreateControls() {
     static constexpr std::array<int, 8> ids = {HomeButton, BeautyButton, WallpaperButton, ClockCardButton,
                                                 ClockEnabledButton, WelfareButton, MondButton, InsideDreamButton};
     static constexpr std::array<const wchar_t*, 8> labels = {L"首页", L"桌面美化", L"壁纸", L"时钟设置",
-                                                              L"启用时钟", L"样式一", L"样式二", L"样式三"};
+                                                              L"启用时钟", L"晨汐", L"岸线", L"灯塔"};
     for (std::size_t i = 0; i < ids.size(); ++i) {
         controls_[i] = CreateWindowExW(0, L"BUTTON", labels[i], WS_CHILD | WS_TABSTOP | BS_OWNERDRAW,
                                        0, 0, 0, 0, window_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ids[i])),
@@ -213,9 +213,9 @@ void NativeHomeWindow::UpdateControls() {
     ShowWindow(controls_[12], beauty ? SW_SHOW : SW_HIDE);
     SetWindowTextW(controls_[4], model_->Snapshot().clockEnabled ? L"预览：已开启" : L"预览：已关闭");
     const auto style = model_->Snapshot().clockStyle;
-    SetWindowTextW(controls_[5], style == ui::ClockStyle::Welfare ? L"样式一  ✓" : L"样式一");
-    SetWindowTextW(controls_[6], style == ui::ClockStyle::Mond ? L"样式二  ✓" : L"样式二");
-    SetWindowTextW(controls_[7], style == ui::ClockStyle::InsideDream ? L"样式三  ✓" : L"样式三");
+    SetWindowTextW(controls_[5], style == ui::ClockStyle::Welfare ? L"晨汐  ✓" : L"晨汐");
+    SetWindowTextW(controls_[6], style == ui::ClockStyle::Mond ? L"岸线  ✓" : L"岸线");
+    SetWindowTextW(controls_[7], style == ui::ClockStyle::InsideDream ? L"灯塔  ✓" : L"灯塔");
     KillTimer(window_, kClockTimer);
     if (clock && model_->Snapshot().clockEnabled && IsWindowVisible(window_) && !IsIconic(window_)) {
         SetTimer(window_, kClockTimer, 1000, nullptr);
@@ -227,7 +227,7 @@ void NativeHomeWindow::Draw(HWND window, HDC dc) {
     GetClientRect(window, &client);
     Fill(dc, client, kBackground);
     RECT brand{42, 18, 280, 66};
-    Text(dc, L"LUME", brand, 25, kText);
+    Text(dc, L"verse", brand, 25, kText);
     RECT tagline{42, 53, 300, 82};
     Text(dc, L"桌面体验工作台", tagline, 12, kMuted);
     RECT line{42, 78, client.right - 42, 79};
@@ -238,7 +238,7 @@ void NativeHomeWindow::Draw(HWND window, HDC dc) {
         RECT hero{42, 116, client.right - 42, 350};
         RoundPanel(dc, hero, RGB(18, 22, 27), RGB(45, 52, 61), 20);
         RECT eyebrow{72, 154, client.right - 72, 180};
-        Text(dc, L"LUME DESKTOP", eyebrow, 12, RGB(111, 177, 237));
+        Text(dc, L"verse", eyebrow, 12, RGB(111, 177, 237));
         RECT title{72, 188, client.right - 72, 234};
         Text(dc, L"桌面体验，随心定制", title, 30, kText);
         RECT subtitle{74, 240, client.right - 72, 276};
@@ -260,7 +260,7 @@ void NativeHomeWindow::Draw(HWND window, HDC dc) {
             Text(dc, descriptions[static_cast<std::size_t>(i)], desc, 13, kMuted);
         }
         RECT foot{42, client.bottom - 54, client.right - 42, client.bottom - 24};
-        Text(dc, L"Lume 1.1.7 · 界面预览", foot, 11, RGB(112, 120, 131));
+        Text(dc, L"verse 0.0.1 · 界面预览", foot, 11, RGB(112, 120, 131));
     } else if (state.page == ui::HomePage::DesktopBeauty) {
         RECT title{42, 110, client.right - 42, 152};
         Text(dc, L"桌面美化", title, 27, kText);
@@ -326,9 +326,9 @@ void NativeHomeWindow::Draw(HWND window, HDC dc) {
         Text(dc, L"时间样式", styleLabel, 14, kText);
         RECT explanation{panel.left + 30, panel.top + 278, panel.right - 28, panel.top + 308};
         Text(dc, L"选择预览样式，桌面浮窗尚未接入", explanation, 12, kMuted);
-        const std::array<std::pair<const wchar_t*, ui::ClockStyle>, 3> styles = {{{L"Welfare", ui::ClockStyle::Welfare},
-                                                                                 {L"Mond", ui::ClockStyle::Mond},
-                                                                                 {L"Inside Dream", ui::ClockStyle::InsideDream}}};
+        const std::array<std::pair<const wchar_t*, ui::ClockStyle>, 3> styles = {{{L"Daybreak", ui::ClockStyle::Welfare},
+                                                                                 {L"Shoreline", ui::ClockStyle::Mond},
+                                                                                 {L"Beacon", ui::ClockStyle::InsideDream}}};
         const int styleGap = 12;
         const int styleWidth = (panel.right - panel.left - 60 - styleGap * 2) / 3;
         for (int i = 0; i < 3; ++i) {

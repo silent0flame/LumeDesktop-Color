@@ -60,9 +60,9 @@ constexpr float UnfoldMilliseconds=300.f;
 constexpr UINT_PTR TabPressTimer=43106;
 constexpr UINT TabPressMilliseconds=350;
 constexpr int TabPressSlop=10;
-constexpr wchar_t TabGhostClass[]=L"LumeOrganizerTabGhost";
+constexpr wchar_t TabGhostClass[]=L"silent0flame.verse.OrganizerTabGhost";
 // Icons dragged out over the desktop follow the pointer here, as on the Dock.
-constexpr wchar_t RemoveGhostClass[]=L"LumeOrganizerDragIcon";
+constexpr wchar_t RemoveGhostClass[]=L"silent0flame.verse.OrganizerDragIcon";
 // Posted to the surviving target so a merge never destroys the window whose
 // message handler is still on the stack.
 constexpr UINT MergeCommand=43107;
@@ -153,7 +153,7 @@ std::vector<std::wstring> detail::OrganizerIconPathsForViewport(const organizer:
 }
 struct OrganizerSession::Impl {
     struct Entry {
-        Entry(Impl& owner,std::string id):owner(owner),id(std::move(id)),window(owner.instance,L"Lume 图标收纳",Limits,Shelf(WidgetWindowPorts{
+        Entry(Impl& owner,std::string id):owner(owner),id(std::move(id)),window(owner.instance,L"verse 图标收纳",Limits,Shelf(WidgetWindowPorts{
             [this](WidgetCanvas& canvas,float w,float h){
                 if(const auto* c=Collection()){
                     const auto now=GetTickCount64();
@@ -685,7 +685,7 @@ struct OrganizerSession::Impl {
             if(!editor){owner.error="editor";return false;}
             window_layer::Register(editor,window_layer::Kind::Editor,window.Handle());
             if(!direct_write_edit::Attach(editor)){DestroyWindow(editor);editor=nullptr;owner.error="editor";return false;}
-            SetPropW(editor,L"LumeOrganizerEditor",reinterpret_cast<HANDLE>(this));
+            SetPropW(editor,L"silent0flame.verse.OrganizerEditor",reinterpret_cast<HANDLE>(this));
             editorProcedure=reinterpret_cast<WNDPROC>(SetWindowLongPtrW(editor,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(EditProcedure)));
             // Titles allow 80 code points; an 80-unit edit never overflows.
             SendMessageW(editor,EM_SETLIMITTEXT,kind==TitleEditor?organizer::MaxTitleLength:200,0);
@@ -696,7 +696,7 @@ struct OrganizerSession::Impl {
             window.Paint();return true;
         }
         static LRESULT CALLBACK EditProcedure(HWND hwnd,UINT message,WPARAM w,LPARAM l){
-            auto* e=reinterpret_cast<Entry*>(GetPropW(hwnd,L"LumeOrganizerEditor"));
+            auto* e=reinterpret_cast<Entry*>(GetPropW(hwnd,L"silent0flame.verse.OrganizerEditor"));
             if(!e)return DefWindowProcW(hwnd,message,w,l);
             const auto original=e->editorProcedure;
             if(message==PresentEditorMessage){e->editorPaintPending=false;e->PresentEditor();return 0;}
@@ -717,7 +717,7 @@ struct OrganizerSession::Impl {
                 if(!IsWindow(hwnd))return 0;
             }
             const auto result=CallWindowProcW(original,hwnd,message,w,l);
-            if(message==WM_NCDESTROY){KillTimer(hwnd,EditorCaretTimer);RemovePropW(hwnd,L"LumeOrganizerEditor");return result;}
+            if(message==WM_NCDESTROY){KillTimer(hwnd,EditorCaretTimer);RemovePropW(hwnd,L"silent0flame.verse.OrganizerEditor");return result;}
             if(e->editor==hwnd&&e->editorKind==SearchEditor&&
                 (message==WM_CHAR||message==WM_SETTEXT||message==WM_PASTE||message==WM_CUT||
                  message==WM_CLEAR||message==WM_UNDO||message==EM_REPLACESEL||message==WM_IME_COMPOSITION||message==WM_IME_ENDCOMPOSITION)){

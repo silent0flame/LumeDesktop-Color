@@ -78,9 +78,9 @@ struct Probe {
     }
     bool ClockAlive() {
         if (!clockEnabled) return Check(!controller->Running() &&
-            !FindOwnWindow(L"LumeNativeDesktopClock"), "manager-only mode has no clock");
+            !FindOwnWindow(L"silent0flame.verse.NativeDesktopClock"), "manager-only mode has no clock");
         return Check(controller->Running() && IsWindow(clockWindow) &&
-            FindOwnWindow(L"LumeNativeDesktopClock") == clockWindow, "same native clock remains alive");
+            FindOwnWindow(L"silent0flame.verse.NativeDesktopClock") == clockWindow, "same native clock remains alive");
     }
     void Snapshot(const char* name) {
         // Move the externally sampled phase away from the steady state before diagnosis.
@@ -113,7 +113,7 @@ void CALLBACK ObserveManager(HWND, UINT, UINT_PTR, DWORD) {
     if (probe.stage == 0 || GetTickCount64() - probe.stageAt < probe.dwellMs) return;
     if (probe.stage == 1) {
         probe.Snapshot("manager_open");
-        const auto managerWindow = FindOwnWindow(L"LumeOriginalPageWindow");
+        const auto managerWindow = FindOwnWindow(L"silent0flame.verse.OriginalPageWindow");
         ShowWindow(managerWindow, SW_MINIMIZE);
         probe.Check(managerWindow && IsIconic(managerWindow), "manager minimizes");
         probe.stage = 2;
@@ -154,7 +154,7 @@ int Run(const std::filesystem::path& phasePath, int rounds, DWORD dwellMs,
         probe.round = round;
         if (probe.clockEnabled) {
             probe.Check(controller.Handle({lume::clock::ActionType::Enable, 1}), "enable clock");
-            probe.clockWindow = FindOwnWindow(L"LumeNativeDesktopClock");
+            probe.clockWindow = FindOwnWindow(L"silent0flame.verse.NativeDesktopClock");
             probe.ClockAlive();
             // Resource sampling is intentionally noninteractive; input acceptance has its own test.
             // Disable only this probe's HWND, preserving visibility, rendering, and minute timers.
@@ -174,7 +174,7 @@ int Run(const std::filesystem::path& phasePath, int rounds, DWORD dwellMs,
             const int result = manager.Run(instance, [&](lume::ui::PageCommand command) {
                 if (command == lume::ui::PageCommand::Ready) {
                     ++probe.readyCount;
-                    const HWND managerWindow = FindOwnWindow(L"LumeOriginalPageWindow");
+                    const HWND managerWindow = FindOwnWindow(L"silent0flame.verse.OriginalPageWindow");
                     EnableWindow(managerWindow, FALSE);
                     probe.Check(managerWindow && !IsWindowEnabled(managerWindow), "isolate probe manager from user input");
                     probe.stage = 1;
@@ -185,7 +185,7 @@ int Run(const std::filesystem::path& phasePath, int rounds, DWORD dwellMs,
             KillTimer(nullptr, timer);
             probe.Check(result == 0 && probe.readyCount == 1 && probe.stage == 3,
                 "real manager reaches ready, minimizes, closes successfully");
-            probe.Check(!FindOwnWindow(L"LumeOriginalPageWindow"), "manager HWND released");
+            probe.Check(!FindOwnWindow(L"silent0flame.verse.OriginalPageWindow"), "manager HWND released");
             probe.ClockAlive();
             probe.Phase("clock_only_after_close");
             // Give WebView child processes time to exit while the native clock keeps pumping messages.
@@ -196,14 +196,14 @@ int Run(const std::filesystem::path& phasePath, int rounds, DWORD dwellMs,
         if (probe.clockEnabled) {
             probe.Check(controller.Handle({lume::clock::ActionType::Enable, 0}), "disable clock");
             probe.Check(!controller.Running() && !IsWindow(probe.clockWindow) &&
-                !FindOwnWindow(L"LumeNativeDesktopClock"), "disable releases native HWND");
+                !FindOwnWindow(L"silent0flame.verse.NativeDesktopClock"), "disable releases native HWND");
         }
         probe.Phase("component_disabled");
         PumpFor(dwellMs);
         probe.Snapshot("component_disabled");
     }
     controller.Shutdown();
-    probe.Check(!controller.Running() && !FindOwnWindow(L"LumeNativeDesktopClock"), "shutdown releases clock");
+    probe.Check(!controller.Running() && !FindOwnWindow(L"silent0flame.verse.NativeDesktopClock"), "shutdown releases clock");
     probe.Check(saves == (probe.clockEnabled ? rounds * 2 : 0), "only test enable and disable update in-memory settings");
     probe.Check(unexpectedActions == 0, "unexpected native input invalidates controlled resource run");
     if (cooldownMs) {

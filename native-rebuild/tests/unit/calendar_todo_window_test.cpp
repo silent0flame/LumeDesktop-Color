@@ -22,7 +22,7 @@ bool Page(TodoSheetWindow& editor,const std::string& json){return editor.Receive
 bool Close(TodoSheetWindow& editor){return Page(editor,R"({"version":1,"scope":"todo-editor","action":"close"})");}
 bool Save(TodoSheetWindow& editor,const std::string& action,const std::string& fields){
     return Page(editor,R"({"version":1,"scope":"todo-editor","action":"save","commands":[{"action":")"+action+R"(","fields":)"+fields+"}]}");}
-[[maybe_unused]] HWND Picker(HWND owner){struct Search{HWND owner;HWND found=nullptr;}s{owner};EnumThreadWindows(GetCurrentThreadId(),[](HWND h,LPARAM p)->BOOL{auto& s=*reinterpret_cast<Search*>(p);wchar_t cls[80]{};GetClassNameW(h,cls,80);if(GetWindow(h,GW_OWNER)==s.owner&&std::wstring(cls)==L"LumeCalendarTodoPicker"){s.found=h;return FALSE;}return TRUE;},reinterpret_cast<LPARAM>(&s));return s.found;}
+[[maybe_unused]] HWND Picker(HWND owner){struct Search{HWND owner;HWND found=nullptr;}s{owner};EnumThreadWindows(GetCurrentThreadId(),[](HWND h,LPARAM p)->BOOL{auto& s=*reinterpret_cast<Search*>(p);wchar_t cls[80]{};GetClassNameW(h,cls,80);if(GetWindow(h,GW_OWNER)==s.owner&&std::wstring(cls)==L"silent0flame.verse.CalendarTodoPicker"){s.found=h;return FALSE;}return TRUE;},reinterpret_cast<LPARAM>(&s));return s.found;}
 }
 int main(){
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);

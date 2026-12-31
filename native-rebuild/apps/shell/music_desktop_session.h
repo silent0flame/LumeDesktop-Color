@@ -11,6 +11,8 @@
 #include <optional>
 #include <string>
 
+namespace lume::platform::windows { struct WidgetBitmap; }
+
 namespace lume::shell {
 
 struct MusicDesktopSessionOptions {
@@ -55,7 +57,9 @@ public:
     std::optional<std::wstring> HandleMaterialSelection(const NativeMaterialRequest&);
     // external: the snapshot is of another program's playback (see
     // MusicDesktopControls::SetExternal).
-    void Update(const music::MusicSnapshot&, bool external = false);
+    void Update(const music::MusicSnapshot&, bool external = false,
+                const std::shared_ptr<const platform::windows::WidgetBitmap>& externalCover = {});
+    bool ContentVisible() const;
     // Strict version 1, scope "music-desktop", snapshot or setEnabled + bool value.
     // Invalid/unrelated messages return nullopt without side effects.
     // Call Restore before setEnabled. State/snapshot remain available after stop.

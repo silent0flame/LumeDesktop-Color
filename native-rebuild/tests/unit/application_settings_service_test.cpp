@@ -44,7 +44,7 @@ struct Fixture {
     bool runtime = true;
     int calls = 0;
     int failCall = 0;
-    Service service{file, startup, L"C:\\Program Files\\Lume\\LumeShell.exe", [&](bool enabled) {
+    Service service{file, startup, L"C:\\Program Files\\verse\\verse.exe", [&](bool enabled) {
         ++calls;
         runtime = enabled;
         return calls != failCall;
@@ -58,7 +58,7 @@ struct RuntimeFixture {
     int failCall = 0;
     bool failAll = false;
     bool unknownOnFailure = false;
-    Service service{file, startup, L"C:\\Lume\\LumeShell.exe", [&](bool enabled) {
+    Service service{file, startup, L"C:\\verse\\verse.exe", [&](bool enabled) {
         ++calls;
         if (failAll || calls == failCall) {
             if (unknownOnFailure) runtime.reset();
@@ -88,28 +88,30 @@ Preferences EnglishWithoutPause(bool autostart) {
 }
 void VerifyFirstRunAutostart() {
     Fixture fresh;
-    const auto enabled = EnabledStartupEntry(*StartupCommand(L"C:\\Program Files\\Lume\\LumeShell.exe"));
+    const auto enabled = EnabledStartupEntry(*StartupCommand(L"C:\\Program Files\\verse\\verse.exe"));
     Check(fresh.service.Load() && fresh.startup.writes == 0 && fresh.file.writes == 0,
           "首次加载保持只读");
-    Check(fresh.service.Restore() && SameStartupEntry(fresh.startup.value, enabled) &&
+    Check(fresh.service.Restore() && !fresh.service.State().preferences.autostart &&
+          fresh.startup.writes == 0 && fresh.file.writes == 0, "首次启动不写入自启或配置");
+    Check(fresh.service.SetAutostart(true) && SameStartupEntry(fresh.startup.value, enabled) &&
           fresh.service.State().preferences.autostart && fresh.file.writes == 1 &&
           DecodePreferences(fresh.file.value.bytes).preferences.autostart,
-          "首次恢复必须真实注册并持久化默认开启");
+          "用户开启后注册并保存");
     const auto writes = fresh.startup.writes;
     Check(fresh.service.Restore() && fresh.startup.writes == writes && fresh.file.writes == 1,
           "重复恢复不重复注册或保存");
     Check(fresh.service.SetAutostart(false) && !fresh.startup.value.exists &&
           !DecodePreferences(fresh.file.value.bytes).preferences.autostart,
           "关闭同时删除本实例启动项并持久化");
-    Service reopened(fresh.file, fresh.startup, L"C:\\Program Files\\Lume\\LumeShell.exe", [](bool) { return true; });
+    Service reopened(fresh.file, fresh.startup, L"C:\\Program Files\\verse\\verse.exe", [](bool) { return true; });
     const auto disabledWrites = fresh.startup.writes;
     Check(reopened.Restore() && !reopened.State().preferences.autostart &&
           fresh.startup.writes == disabledWrites, "已保存关闭在下一次启动仍保持关闭");
 
     Fixture preferences;
-    Check(Preferences{}.autostart && preferences.service.LoadPreferences() &&
-          preferences.service.State().preferences.autostart && preferences.startup.writes == 0,
-          "新配置默认开启意图不在只读加载阶段丢失");
+    Check(!Preferences{}.autostart && preferences.service.LoadPreferences() &&
+          !preferences.service.State().preferences.autostart && preferences.startup.writes == 0,
+          "未选择时自启默认关闭");
     for (const bool intent : {false, true}) {
         Fixture existing;
         existing.file.value = {ReadStatus::Loaded, EncodePreferences(EnglishWithoutPause(intent))};
@@ -124,7 +126,7 @@ void VerifyFirstRunAutostart() {
     Check(disabledBeforeRestore.service.LoadPreferences() && disabledBeforeRestore.service.SetAutostart(false) &&
           disabledBeforeRestore.service.Restore() && disabledBeforeRestore.startup.writes == 0 &&
           !disabledBeforeRestore.service.State().preferences.autostart,
-          "首次恢复前的显式关闭优先于默认开启");
+          "首次恢复前允许显式关闭");
 
     Fixture appeared;
     Check(appeared.service.LoadPreferences(), "读取尚不存在的配置");
@@ -138,19 +140,19 @@ void VerifyFirstRunAutostart() {
 void VerifyAutostartInitializationFailures() {
     Fixture writeFailure;
     writeFailure.startup.failWrite = 1;
-    Check(!writeFailure.service.Restore() && !writeFailure.startup.value.exists &&
+    Check(writeFailure.service.LoadPreferences() && !writeFailure.service.SetAutostart(true) && !writeFailure.startup.value.exists &&
           !writeFailure.service.State().preferences.autostart && writeFailure.file.writes == 0 &&
           writeFailure.service.State().error == "autostart-write",
           "首次部分写入失败回滚且不保存开启");
     Fixture saveFailure;
     saveFailure.file.fail = true;
-    Check(!saveFailure.service.Restore() && !saveFailure.startup.value.exists &&
+    Check(saveFailure.service.LoadPreferences() && !saveFailure.service.SetAutostart(true) && !saveFailure.startup.value.exists &&
           !saveFailure.service.State().preferences.autostart && saveFailure.file.value.status == ReadStatus::Missing &&
           saveFailure.service.State().error == "preferences-save",
           "首次保存失败恢复原系统状态并保留错误");
     Fixture ignoredWrite;
     ignoredWrite.startup.ignoreWrite = 1;
-    Check(!ignoredWrite.service.Restore() && !ignoredWrite.service.State().preferences.autostart &&
+    Check(ignoredWrite.service.LoadPreferences() && !ignoredWrite.service.SetAutostart(true) && !ignoredWrite.service.State().preferences.autostart &&
           ignoredWrite.file.writes == 0 && ignoredWrite.service.State().error == "autostart-write",
           "写入返回成功但读回不符不能报告已启用");
     Fixture readFailure;
@@ -161,15 +163,17 @@ void VerifyAutostartInitializationFailures() {
     Fixture rollbackFailure;
     rollbackFailure.file.fail = true;
     rollbackFailure.startup.ignoreWrite = 2;
-    Check(!rollbackFailure.service.Restore() && rollbackFailure.service.State().preferences.autostart &&
+    Check(rollbackFailure.service.LoadPreferences() && !rollbackFailure.service.SetAutostart(true) && rollbackFailure.service.State().preferences.autostart &&
           rollbackFailure.service.State().error == "autostart-rollback",
           "首次回滚失败必须返回系统实际残留的开启状态");
     Fixture appearedDuringWrite;
     const auto disabled = EncodePreferences(EnglishWithoutPause(false));
+    appearedDuringWrite.startup.value = EnabledStartupEntry(L"\"C:\\Program Files\\verse\\verse.exe\" -tray-only");
+    const auto prior = appearedDuringWrite.startup.value;
     appearedDuringWrite.startup.onWrite = [&] {
         appearedDuringWrite.file.value = {ReadStatus::Loaded, disabled};
     };
-    Check(!appearedDuringWrite.service.Restore() && !appearedDuringWrite.startup.value.exists &&
+    Check(!appearedDuringWrite.service.Restore() && SameStartupEntry(appearedDuringWrite.startup.value, prior) &&
           appearedDuringWrite.file.writes == 0 && appearedDuringWrite.file.value.bytes == disabled &&
           !appearedDuringWrite.service.State().error.empty(),
           "注册期间出现的已保存关闭必须保留并回滚默认注册");
@@ -181,15 +185,15 @@ void VerifyAutostartInitializationFailures() {
     }
 }
 void VerifyLegacyStartupMigration() {
-    const auto legacy = EnabledStartupEntry(L"\"C:\\Program Files\\Lume\\lume.exe\" -tray-only");
-    const auto native = EnabledStartupEntry(*StartupCommand(L"C:\\Program Files\\Lume\\LumeShell.exe"));
+    const auto legacy = EnabledStartupEntry(L"\"C:\\Program Files\\verse\\verse.exe\" -tray-only");
+    const auto native = EnabledStartupEntry(*StartupCommand(L"C:\\Program Files\\verse\\verse.exe"));
     Fixture fresh;
     fresh.startup.value = legacy;
     Check(fresh.service.Load() && fresh.service.State().preferences.autostart &&
           fresh.startup.writes == 0, "同安装目录旧版命令仍会自启，不能被只读快照误报为关闭");
     Check(fresh.service.Restore() && SameStartupEntry(fresh.startup.value, native) &&
           DecodePreferences(fresh.file.value.bytes).preferences.autostart,
-          "首次默认开启将同目录旧版入口迁移为当前原生命令");
+          "已有同目录私有入口保留开启状态");
     for (const bool intent : {false, true}) {
         Fixture existing;
         existing.file.value = {ReadStatus::Loaded, EncodePreferences(EnglishWithoutPause(intent))};
@@ -227,12 +231,12 @@ void VerifyLegacyStartupMigration() {
           rollback.service.State().preferences.autostart && rollback.service.State().error == "preferences-save",
           "迁移保存失败恢复旧版命令原始字节并报告仍开启");
     Fixture caseInsensitive;
-    caseInsensitive.startup.value = EnabledStartupEntry(L"\"c:\\program files\\LUME\\LUME.EXE\" -tray-only");
+    caseInsensitive.startup.value = EnabledStartupEntry(L"\"c:\\program files\\VERSE\\VERSE.EXE\" -tray-only");
     Check(caseInsensitive.service.Load() && caseInsensitive.service.State().preferences.autostart &&
           caseInsensitive.service.SetAutostart(false) && !caseInsensitive.startup.value.exists,
           "同目录旧命令识别兼容 Windows 路径大小写");
-    for (const auto* command : {L"\"D:\\lume\\lume.exe\" -tray-only",
-                                L"\"C:\\Old\\LumeShell.exe\" --tray-only"}) {
+    for (const auto* command : {L"\"D:\\lume\\verse.exe\" -tray-only",
+                                L"\"C:\\Old\\verse.exe\" --tray-only"}) {
         Fixture otherInstallation;
         otherInstallation.file.value = {ReadStatus::Loaded, EncodePreferences({"zh-CN", true, false})};
         otherInstallation.startup.value = EnabledStartupEntry(command);
@@ -253,7 +257,7 @@ void VerifyLegacyStartupMigration() {
     }
 }
 void VerifyConcurrentAutostartIntent() {
-    const auto legacy = EnabledStartupEntry(L"\"C:\\Program Files\\Lume\\lume.exe\" -tray-only");
+    const auto legacy = EnabledStartupEntry(L"\"C:\\Program Files\\verse\\verse.exe\" -tray-only");
     const auto enabledPreferences = EncodePreferences({"zh-CN", true, true});
     const auto disabledPreferences = EncodePreferences(EnglishWithoutPause(false));
     Fixture beforeRestore;
@@ -280,7 +284,7 @@ void VerifyConcurrentAutostartIntent() {
     partialException.startup.onWrite = [&] {
         if (partialException.startup.writes == 1) throw std::runtime_error("模拟部分写入异常");
     };
-    Check(!partialException.service.Restore() && !partialException.startup.value.exists &&
+    Check(partialException.service.LoadPreferences() && !partialException.service.SetAutostart(true) && !partialException.startup.value.exists &&
           !partialException.service.State().preferences.autostart &&
           partialException.service.State().error == "autostart-write",
           "部分写入抛异常仍需系统读回并回滚");
@@ -288,7 +292,7 @@ void VerifyConcurrentAutostartIntent() {
 void VerifyConcurrentStartupRemoval() {
     Fixture removed;
     removed.file.value = {ReadStatus::Loaded, EncodePreferences({"zh-CN", true, true})};
-    removed.startup.value = EnabledStartupEntry(L"\"C:\\Program Files\\Lume\\lume.exe\" -tray-only");
+    removed.startup.value = EnabledStartupEntry(L"\"C:\\Program Files\\verse\\verse.exe\" -tray-only");
     const auto disabled = EncodePreferences(EnglishWithoutPause(false));
     removed.startup.onWrite = [&] {
         if (removed.startup.writes == 1) {
@@ -304,7 +308,7 @@ void VerifyConcurrentStartupRemoval() {
 void VerifyConcurrentUnrelatedPreferences() {
     Fixture changed;
     changed.file.value = {ReadStatus::Loaded, EncodePreferences({"zh-CN", true, true})};
-    const auto legacy = EnabledStartupEntry(L"\"C:\\Program Files\\Lume\\lume.exe\" -tray-only");
+    const auto legacy = EnabledStartupEntry(L"\"C:\\Program Files\\verse\\verse.exe\" -tray-only");
     changed.startup.value = legacy;
     const auto updated = EncodePreferences(EnglishWithoutPause(true));
     changed.startup.onWrite = [&] { changed.file.value = {ReadStatus::Loaded, updated}; };
@@ -315,9 +319,10 @@ void VerifyConcurrentUnrelatedPreferences() {
 void VerifyForeignStartupProtection() {
     for (const auto& entry : {StartupEntry{true, 7, {1, 2, 0, 255}},
                              EnabledStartupEntry(L"\"C:\\Other\\Other.exe\" --tray-only"),
-                             EnabledStartupEntry(L"\"C:\\Program Files\\Lume\\Other.exe\" -tray-only"),
-                             EnabledStartupEntry(L"\"C:\\Program Files\\Lume\\lume.exe\" --tray-only"),
-                             EnabledStartupEntry(L"\"C:\\Program Files\\Lume\\lume.exe\" -tray-only --other")}) {
+                             EnabledStartupEntry(L"\"C:\\Program Files\\verse\\Other.exe\" -tray-only"),
+                             EnabledStartupEntry(L"\"C:\\Program Files\\verse\\lume.exe\" -tray-only"),
+                             EnabledStartupEntry(L"\"C:\\Program Files\\verse\\LumeShell.exe\" --tray-only"),
+                             EnabledStartupEntry(L"\"C:\\Program Files\\verse\\verse.exe\" -tray-only --other")}) {
         Fixture foreign;
         foreign.startup.value = entry;
         Check(foreign.service.Load() && !foreign.service.State().preferences.autostart,
@@ -419,21 +424,21 @@ int main(int argc, char** argv) {
     VerifyConcurrentStartupRemoval();
     VerifyConcurrentUnrelatedPreferences();
     VerifyPersistentRuntimeMismatch();
-    const auto command = StartupCommand(L"C:\\Program Files\\Lume\\LumeShell.exe");
-    Check(command && *command == L"\"C:\\Program Files\\Lume\\LumeShell.exe\" --tray-only", "quoted native tray command");
+    const auto command = StartupCommand(L"C:\\Program Files\\verse\\verse.exe");
+    Check(command && *command == L"\"C:\\Program Files\\verse\\verse.exe\" --tray-only", "quoted native tray command");
     Check(!StartupCommand(L"") && !StartupCommand(L"C:\\bad\".exe") && !StartupCommand(L"relative.exe"), "reject unsafe executable paths");
-    Check(!StartupCommand(L"C:\\" + std::wstring(260, L'a') + L"\\LumeShell.exe"),
+    Check(!StartupCommand(L"C:\\" + std::wstring(260, L'a') + L"\\verse.exe"),
           "Run command lines longer than 260 characters cannot claim working autostart");
     Fixture f;
     Check(f.service.Load(), "small-file load succeeds before restoring runtime");
     Check(f.calls == 0 && f.startup.writes == 0 && f.file.writes == 0, "load is strictly read-only");
     Check(f.service.State().preferences.language == "zh-CN" && f.service.State().preferences.performanceSettings.fullscreenBehavior == "pause",
           "Chinese and fullscreen pause defaults");
-    Check(f.service.Restore() && f.calls == 1 && f.startup.writes == 1 && f.file.writes == 1,
-          "首次恢复应用全屏暂停策略并完成默认自启事务");
+    Check(f.service.Restore() && f.calls == 1 && f.startup.writes == 0 && f.file.writes == 0,
+          "首次恢复应用全屏暂停策略，不写入自启");
     Check(f.service.SetLanguage("en"), "persist language");
     Check(f.service.SetBalancedMode(false) && !f.runtime, "persist fullscreen behavior and apply runtime");
-    Service reloaded(f.file, f.startup, L"C:\\Program Files\\Lume\\LumeShell.exe", {});
+    Service reloaded(f.file, f.startup, L"C:\\Program Files\\verse\\verse.exe", {});
     Check(reloaded.Load() && reloaded.State().preferences.language == "en" &&
           reloaded.State().preferences.performanceSettings.fullscreenBehavior == "ignore", "preferences round trip");
     Check(!f.service.SetLanguage("fr") && f.service.State().error == "language-invalid", "backend validates language enum");
@@ -522,7 +527,7 @@ int main(int argc, char** argv) {
     Cancellation cancellation;
     bool cancelledRuntime = true;
     int cancelledCalls = 0;
-    Service cancelledService(cancelledFile, cancelledStartup, L"C:\\Lume\\LumeShell.exe", [&](bool enabled) {
+    Service cancelledService(cancelledFile, cancelledStartup, L"C:\\verse\\verse.exe", [&](bool enabled) {
         cancelledRuntime = enabled;
         ++cancelledCalls;
         return true;

@@ -3,7 +3,6 @@
 #include "platform/windows/widget_ui/LumeWidgetMenu.h"
 #include "platform/windows/lume_resource.h"
 #include "platform/windows/shell_activation.h"
-#include <shellapi.h>
 #include <utility>
 namespace lume::platform::windows {
 namespace {
@@ -18,26 +17,48 @@ std::optional<TrayAction> MapTrayCommand(UINT command) {
     if (command == 3) return TrayAction::ExportDiagnostics;
     return std::nullopt;
 }
+ApplicationTray::ApplicationTray(NotifyIcon notify) : notify_(std::move(notify)) {}
+bool ApplicationTray::Notify(DWORD operation, NOTIFYICONDATAW& data) const {
+    if (notify_) return notify_(operation, data);
+    return Shell_NotifyIconW(operation, &data) != FALSE;
+}
+ApplicationTray::NotifyIcon ApplicationTray::VerificationBackend() {
+    return [owner = HWND{}](DWORD operation, const NOTIFYICONDATAW& data) mutable {
+        if (data.cbSize != sizeof(data) || data.uID != 1 || !IsWindow(data.hWnd)) return false;
+        if (operation == NIM_ADD) {
+            // TaskbarCreated registers the same callback again after an Explorer restart.
+            if ((owner && owner != data.hWnd) || data.uFlags != (NIF_ICON | NIF_MESSAGE | NIF_TIP) ||
+                data.uCallbackMessage != kTrayMessage || !data.szTip[0]) return false;
+            owner = data.hWnd;
+            return true;
+        }
+        if (owner != data.hWnd) return false;
+        if (operation == NIM_MODIFY) return (data.uFlags & NIF_INFO) != 0;
+        if (operation != NIM_DELETE) return false;
+        owner = nullptr;
+        return true;
+    };
+}
 bool ApplicationTray::AddIcon() {
     NOTIFYICONDATAW icon{};
     icon.cbSize = sizeof(icon); icon.hWnd = window_; icon.uID = 1;
     icon.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP; icon.uCallbackMessage = kTrayMessage;
     icon.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_LUME_APP));
-    lstrcpynW(icon.szTip, L"Lume", static_cast<int>(sizeof(icon.szTip)/sizeof(wchar_t)));
-    return Shell_NotifyIconW(NIM_ADD, &icon) != FALSE;
+    lstrcpynW(icon.szTip, L"verse", static_cast<int>(sizeof(icon.szTip)/sizeof(wchar_t)));
+    return Notify(NIM_ADD, icon);
 }
 bool ApplicationTray::ShowDiagnosticNotice(bool english) {
     if(!window_)return false;
     NOTIFYICONDATAW notice{};
     notice.cbSize=sizeof(notice);notice.hWnd=window_;notice.uID=1;
     notice.uFlags=NIF_INFO;notice.dwInfoFlags=NIIF_WARNING;
-    lstrcpynW(notice.szInfoTitle,english?L"Lume diagnostics":L"Lume 诊断提醒",
+    lstrcpynW(notice.szInfoTitle,english?L"verse diagnostics":L"verse 诊断提醒",
         static_cast<int>(sizeof(notice.szInfoTitle)/sizeof(wchar_t)));
     lstrcpynW(notice.szInfo,english
         ?L"A desktop effect may not be working. Open Diagnostics & maintenance for details."
         :L"桌面效果可能未按设置生效，点击此处查看诊断与维护。",
         static_cast<int>(sizeof(notice.szInfo)/sizeof(wchar_t)));
-    return Shell_NotifyIconW(NIM_MODIFY,&notice)!=FALSE;
+    return Notify(NIM_MODIFY, notice);
 }
 bool ApplicationTray::ShowNotice(const std::wstring& title, const std::wstring& text) {
     if(!window_)return false;
@@ -46,7 +67,7 @@ bool ApplicationTray::ShowNotice(const std::wstring& title, const std::wstring& 
     notice.uFlags=NIF_INFO;notice.dwInfoFlags=NIIF_WARNING;
     lstrcpynW(notice.szInfoTitle,title.c_str(),static_cast<int>(sizeof(notice.szInfoTitle)/sizeof(wchar_t)));
     lstrcpynW(notice.szInfo,text.c_str(),static_cast<int>(sizeof(notice.szInfo)/sizeof(wchar_t)));
-    return Shell_NotifyIconW(NIM_MODIFY,&notice)!=FALSE;
+    return Notify(NIM_MODIFY, notice);
 }
 bool ApplicationTray::Create(HINSTANCE instance, std::function<void(TrayAction)> handler,
     std::function<void(const std::wstring&)> loginCallback,std::function<void()> heartbeat) {
@@ -55,7 +76,7 @@ bool ApplicationTray::Create(HINSTANCE instance, std::function<void(TrayAction)>
     heartbeat_ = std::move(heartbeat);
     WNDCLASSW wc{}; wc.hInstance=instance; wc.lpfnWndProc=WindowProc; wc.lpszClassName=kTrayClass;
     if (!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return false;
-    window_=CreateWindowExW(WS_EX_TOOLWINDOW,kTrayClass,L"Lume background",WS_POPUP,0,0,0,0,nullptr,nullptr,instance,this);
+    window_=CreateWindowExW(WS_EX_TOOLWINDOW,kTrayClass,L"verse background",WS_POPUP,0,0,0,0,nullptr,nullptr,instance,this);
     if (!window_) return false;
     if(heartbeat_)SetTimer(window_,kHeartbeatTimer,5000,nullptr);
     return AddIcon();
@@ -63,7 +84,8 @@ bool ApplicationTray::Create(HINSTANCE instance, std::function<void(TrayAction)>
 ApplicationTray::~ApplicationTray() {
     if (!window_) return;
     NOTIFYICONDATAW icon{}; icon.cbSize=sizeof(icon); icon.hWnd=window_; icon.uID=1;
-    Shell_NotifyIconW(NIM_DELETE,&icon); DestroyWindow(window_);
+    Notify(NIM_DELETE, icon);
+    DestroyWindow(window_);
 }
 LRESULT CALLBACK ApplicationTray::WindowProc(HWND hwnd,UINT message,WPARAM wparam,LPARAM lparam) {
     if(message==WM_NCCREATE) SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(lparam)->lpCreateParams));
@@ -98,7 +120,7 @@ LRESULT CALLBACK ApplicationTray::WindowProc(HWND hwnd,UINT message,WPARAM wpara
         else if(lparam == WM_RBUTTONUP || lparam == WM_CONTEXTMENU) {
             POINT point{}; GetCursorPos(&point); SetForegroundWindow(hwnd);
             const UINT result=LumeWidgetMenu::ShowItems(hwnd,point,
-                {{L"打开 Lume",1},{L"导出诊断报告",3},{L"",0},{L"退出 Lume",2}},true,LumeWidgetMenu::Scope::Application);
+                {{L"打开 verse",1},{L"导出诊断报告",3},{L"",0},{L"退出 verse",2}},true,LumeWidgetMenu::Scope::Application);
             PostMessageW(hwnd,WM_NULL,0,0);
             if (self->handler_) {
                 if (const auto action = MapTrayCommand(result)) self->handler_(*action);

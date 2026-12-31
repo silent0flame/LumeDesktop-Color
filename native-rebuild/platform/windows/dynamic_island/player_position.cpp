@@ -1,6 +1,5 @@
 #include "platform/windows/dynamic_island/player_position.h"
 #include "platform/windows/dynamic_island/media_poll_demand.h"
-#include "platform/windows/dynamic_island/cloud_music_duration.h"
 #include <windows.h>
 #include <ole2.h>
 #include <uiautomation.h>
@@ -67,10 +66,6 @@ struct PlayerPosition::Impl {
     bool valid = false;
     int seconds = -1, total = 0;
     ULONGLONG changedAt = 0, sampledAt = 0;
-    std::wstring cloudTitle, cloudArtist;
-    double cloudDuration = 0;
-    bool lookup = false;
-    ULONGLONG retryAfter = 0;
 
     // Worker-only state.
     Com<IUIAutomation> uia;
@@ -162,26 +157,15 @@ struct PlayerPosition::Impl {
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         bool attemptedAutomation = false;
         for (;;) {
-            std::wstring wanted, song, artist;
+            std::wstring wanted;
             bool active = false;
             {
                 std::unique_lock lock(mutex);
-                demand.Wait(wake, lock, std::chrono::milliseconds(250), [this] { return stop || lookup; });
+                demand.Wait(wake, lock, std::chrono::milliseconds(250), [this] { return stop; });
                 if (stop) break;
-                if (lookup) {
-                    song = cloudTitle;
-                    artist = cloudArtist;
-                    lookup = false;
-                }
                 active = demand.BeginPoll(GetTickCount64());
                 if (active) wanted = title;
                 else valid = false;
-            }
-            if (!song.empty()) {
-                double duration = 0;
-                try { duration = CloudMusicDuration(song, artist); } catch (...) {}
-                std::lock_guard lock(mutex);
-                if (cloudTitle == song && cloudArtist == artist) cloudDuration = duration;
             }
             if (!active) { elapsed.Reset(); length.Reset(); window = nullptr; continue; }
             if (!attemptedAutomation) {
@@ -215,22 +199,10 @@ PlayerPosition::~PlayerPosition() {
     if (finished) worker_.join();
     else worker_.detach();
 }
-double PlayerPosition::NetEaseDuration(const std::wstring& title, const std::wstring& artist) {
-    if (title.empty() || artist.empty() || title.size() > 512 || artist.size() > 512) return 0;
-    std::lock_guard lock(impl_->mutex);
-    if (impl_->cloudTitle != title || impl_->cloudArtist != artist) {
-        impl_->cloudTitle = title;
-        impl_->cloudArtist = artist;
-        impl_->cloudDuration = 0;
-        impl_->retryAfter = 0;
-    }
-    const auto now = GetTickCount64();
-    if (impl_->cloudDuration <= 0 && now >= impl_->retryAfter) {
-        impl_->retryAfter = now + 60000;
-        impl_->lookup = true;
-        impl_->wake.notify_one();
-    }
-    return impl_->cloudDuration;
+double PlayerPosition::NetEaseDuration(const std::wstring&, const std::wstring&) {
+    // Do not query another application's private library database. Keep the
+    // system media timeline when available and report unknown duration otherwise.
+    return 0;
 }
 std::optional<PlayerPosition::Reading> PlayerPosition::Read(const std::string& app, const std::wstring& title, bool playing) {
     if (_stricmp(app.c_str(), "QQMusic.exe") != 0 || title.empty()) return {};

@@ -1,6 +1,7 @@
 #pragma once
 #include "core/dock/dock_model.h"
 #include <windows.h>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -14,6 +15,25 @@ bool IsWindowsSettings(const std::string& path);
 std::vector<std::string> DesktopPaths();
 // The program a shortcut starts, or the path itself for anything else.
 std::string ShortcutTarget(const std::string& path);
+// One inventory per Dock. Explorer resolves on its own STA, with no COM
+// work in polling, preview or activation paths.
+class WindowInventory final {
+public:
+    WindowInventory();
+    ~WindowInventory();
+    void Scan(HWND notify, UINT message);
+    bool AcceptLocations();
+    void Clear();
+    std::vector<dock::RunningApp> RunningApps() const;
+    std::vector<dock::ProgramWindow> ProgramWindowsFor(const std::string& executable) const;
+    bool ActivateProgram(const std::string& executable, bool animateActivation, bool pinned = false);
+    bool ActivateWindow(std::uint64_t handle, const std::string& executable, bool animateActivation);
+    bool CloseProgram(const std::string& executable);
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
 // Programs with a taskbar-style window (visible, unowned, not a tool window,
 // not cloaked), excluding this process and Explorer's shell windows.
 std::vector<dock::RunningApp> RunningApps();

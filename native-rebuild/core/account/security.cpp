@@ -210,7 +210,7 @@ std::string Transaction::Begin(std::int64_t now) {
     state = Base64(RandomBytes(32)); nonce = Base64(RandomBytes(32)); verifier = Base64(RandomBytes(32));
     expires = now + LoginTransactionSeconds; active = true;
     return std::string(Issuer) + "/login/oauth/authorize?client_id=" + ClientId +
-        "&response_type=code&redirect_uri=lume%3A%2F%2Flogin&scope=openid%20profile%20email%20phone%20offline_access" +
+        "&response_type=code&redirect_uri=silent0flame.verse%3A%2F%2Flogin&scope=openid%20profile%20email%20phone%20offline_access" +
         "&state=" + state + "&nonce=" + nonce + "&code_challenge=" + PkceChallenge(verifier) + "&code_challenge_method=S256";
 }
 void Transaction::Cancel() {
@@ -224,7 +224,7 @@ Grant Transaction::Complete(std::string_view uri, std::int64_t now) {
     if (now >= expires) { Cancel(); throw Failure(Error::CallbackExpired); }
     if (uri.size() > 8192 || uri.find_first_of("#\\\r\n\t ") != uri.npos) throw Failure(Error::CallbackInvalid);
     auto q = uri.find('?');
-    if (q == uri.npos || (uri.substr(0, q) != CallbackUri && uri.substr(0, q) != "lume://login/"))
+    if (q == uri.npos || (uri.substr(0, q) != CallbackUri && uri.substr(0, q) != "silent0flame.verse://login/"))
         throw Failure(Error::CallbackInvalid);
     std::map<std::string, std::string> params;
     const std::set<std::string> allowed{"code", "state", "iss", "session_state", "error", "error_description", "error_uri"};

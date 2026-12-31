@@ -266,7 +266,7 @@ export function wallpaperEngagementError(error) {
     case "LIKE_FAILED":
       return t("喜欢操作失败，请稍后重试","Like operation failed. Please try again later.");
     case "AUTH_REQUIRED":
-      return t("登录 Lume 后可喜欢壁纸","Sign in to Lume to like wallpapers");
+      return t("此版本未接入账号服务，暂时无法点赞","Likes require an account service unavailable in this release");
     case "DOWNLOAD_STATS_FAILED":
       return t("壁纸已下载，下载数量记录失败","Wallpaper downloaded, but recording the download count failed.");
     case "DOWNLOAD_STATS_QUOTA":
@@ -288,7 +288,7 @@ export function wallpaperError(error) {
     "WALLPAPER_CATALOG_OFFLINE":t("暂时无法更新官方目录，正在显示已缓存的壁纸","Cannot update the official catalog. Showing cached wallpapers."),
     "WALLPAPER_CATALOG_CACHE_SAVE":t("官方目录已更新，但本地缓存保存失败","The official catalog was updated, but its local cache could not be saved."),
     "WALLPAPER_PLAYER_EXITED":t("壁纸播放器意外退出，请点击“应用”重试",'The wallpaper player exited unexpectedly. Click "Apply" to try again.'),
-    "WALLPAPER_RUNTIME_FAILED":t("壁纸服务异常，请重新启动 Lume","The wallpaper service failed. Restart Lume."),
+    "WALLPAPER_RUNTIME_FAILED":t("壁纸服务异常，请重新启动 verse","The wallpaper service failed. Restart verse."),
     "WALLPAPER_BUSY":t("正在处理壁纸，请稍候","Processing wallpaper. Please wait."),
     "WALLPAPER_SAVE_FAILED":t("壁纸设置保存失败，请重试","Could not save wallpaper settings. Please try again."),
     "WALLPAPER_FAVORITES_LOAD":t("本地喜欢记录读取失败，请重试","Could not load local likes. Please try again."),
@@ -297,8 +297,8 @@ export function wallpaperError(error) {
     "WALLPAPER_MEDIA_IN_USE":t("这张壁纸正在使用，请先停止壁纸和预览","This wallpaper is in use. Stop wallpaper playback and its preview first."),
     "WALLPAPER_FILE_BUSY":t("壁纸文件正在使用，请停止播放后重试","The wallpaper file is in use. Stop playback and try again."),
     "WALLPAPER_DISPLAY_MISSING":t("所选显示器已断开，请重新选择显示器","The selected display was disconnected. Select a display again."),
-    "WALLPAPER_PLAYER_MISSING":t("播放器不可用，请检查安装文件","Player unavailable. Check the installation files."),
-    "MPV_EXECUTABLE_NOT_FOUND":t("播放器不可用，请检查安装文件","Player unavailable. Check the installation files."),
+    "WALLPAPER_PLAYER_MISSING":t("播放器不可用。请按 OPTIONAL-RUNTIMES.txt 使用 Import-Runtime.ps1 导入自备播放器。","Player unavailable. See OPTIONAL-RUNTIMES.txt and import your player with Import-Runtime.ps1."),
+    "MPV_EXECUTABLE_NOT_FOUND":t("播放器不可用。请按 OPTIONAL-RUNTIMES.txt 使用 Import-Runtime.ps1 导入自备播放器。","Player unavailable. See OPTIONAL-RUNTIMES.txt and import your player with Import-Runtime.ps1."),
     "WALLPAPER_FILE_MISSING":t("文件已丢失，请重新导入或下载","File missing. Import or download it again."),
     "WALLPAPER_ENGINE_OFFLINE":t("请先启动 Wallpaper Engine，再重试打开项目","Start Wallpaper Engine and try again."),
     "WALLPAPER_ENGINE_FAILED":t("Wallpaper Engine 未确认接收，已保留原壁纸。","Wallpaper Engine did not acknowledge the request. Your wallpaper was kept."),
@@ -316,8 +316,8 @@ export function wallpaperError(error) {
     "WALLPAPER_MEDIA_SERVER":t("壁纸预览暂时不可用，请重试","Wallpaper preview is temporarily unavailable. Please try again."),
     "WALLPAPER_MEDIA_CAPABILITY":t("壁纸媒体暂时不可用，请重新应用","Wallpaper media is temporarily unavailable. Apply it again."),
     "WALLPAPER_SYSTEM_EFFECTS_DISABLED":t("此验证环境未启用桌面壁纸","Desktop wallpapers are disabled in this validation environment."),
-    "player-unavailable":t("播放器不可用，请检查安装文件","Player unavailable. Check the installation files."),
-    "missing-player":t("播放器不可用，请检查安装文件","Player unavailable. Check the installation files."),
+    "player-unavailable":t("播放器不可用。请按 OPTIONAL-RUNTIMES.txt 使用 Import-Runtime.ps1 导入自备播放器。","Player unavailable. See OPTIONAL-RUNTIMES.txt and import your player with Import-Runtime.ps1."),
+    "missing-player":t("播放器不可用。请按 OPTIONAL-RUNTIMES.txt 使用 Import-Runtime.ps1 导入自备播放器。","Player unavailable. See OPTIONAL-RUNTIMES.txt and import your player with Import-Runtime.ps1."),
     "player-start":t("壁纸启动失败，请重试","Could not start the wallpaper. Please try again."),
     "missing":t("文件已丢失，请重新导入","File missing. Please import it again."),
     "missing-file":t("文件已丢失，请重新导入","File missing. Please import it again."),

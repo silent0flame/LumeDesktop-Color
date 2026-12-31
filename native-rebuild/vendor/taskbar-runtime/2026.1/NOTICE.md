@@ -1,3 +1,5 @@
+> Historical Lume provenance only. verse ships no taskbar binaries, images, runtime libraries or AppX packages. For the optional private x64 import see [OPTIONAL-RUNTIMES.txt](../../../packaging/optional-runtimes/OPTIONAL-RUNTIMES.txt). The original, hash-pinned notices and licenses accompany the user's own copy.
+
 # TranslucentTB runtime notice
 
 The Windows 11 taskbar core in this directory is built from TranslucentTB

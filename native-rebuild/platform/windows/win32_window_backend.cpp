@@ -5,7 +5,7 @@
 namespace lume::window {
 namespace {
 
-constexpr wchar_t kWindowClassName[] = L"LumeNativeRebuildWindow";
+constexpr wchar_t kWindowClassName[] = L"silent0flame.verse.NativeRebuildWindow";
 
 }  // namespace
 
@@ -53,7 +53,7 @@ bool Win32WindowBackend::Create(WindowId id, WindowRole, const PhysicalRect& bou
     HWND window = CreateWindowExW(
         extendedStyle,
         kWindowClassName,
-        L"Lume",
+        L"verse",
         WS_POPUP,
         bounds.x,
         bounds.y,

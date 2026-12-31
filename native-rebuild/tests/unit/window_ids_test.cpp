@@ -28,17 +28,17 @@ void Check(bool ok, const char* what) { if (!ok) { std::cerr << "FAIL: " << what
 }
 
 int main() {
-    Check(!wcscmp(ids::DesktopWidgetProp, L"LumeDesktopWidget"), "desktop widget property");
-    Check(!wcscmp(ids::GlassOwnerProp, L"LumeGlassOwner"), "glass owner property");
-    Check(!wcscmp(ids::GlassSurfaceOwnerProp, L"LumeGlassSurfaceOwner"), "glass surface owner property");
-    Check(!wcscmp(ids::DockBarClass, L"LumeNativeDesktopDockBar"), "Dock bar class (minimize hook finds it)");
-    Check(!wcscmp(ids::TrayClass, L"LumeNativeApplicationTray"), "tray class (installer finds it)");
-    Check(!wcscmp(ids::ManagerClass, L"LumeOriginalPageWindow"), "manager class (installer finds it)");
-    Check(!wcscmp(ids::GlassSurfaceClass, L"LumeSharedMaterialSurfaceV1"), "glass surface class");
+    Check(!wcscmp(ids::DesktopWidgetProp, L"silent0flame.verse.DesktopWidget"), "desktop widget property");
+    Check(!wcscmp(ids::GlassOwnerProp, L"silent0flame.verse.GlassOwner"), "glass owner property");
+    Check(!wcscmp(ids::GlassSurfaceOwnerProp, L"silent0flame.verse.GlassSurfaceOwner"), "glass surface owner property");
+    Check(!wcscmp(ids::DockBarClass, L"silent0flame.verse.NativeDesktopDockBar"), "Dock bar class (minimize hook finds it)");
+    Check(!wcscmp(ids::TrayClass, L"silent0flame.verse.NativeApplicationTray"), "tray class (installer finds it)");
+    Check(!wcscmp(ids::ManagerClass, L"silent0flame.verse.OriginalPageWindow"), "manager class (installer finds it)");
+    Check(!wcscmp(ids::GlassSurfaceClass, L"silent0flame.verse.SharedMaterialSurfaceV1"), "glass surface class");
     Check(ids::HasDesktopClassPrefix(ids::DockIconsClass) && ids::HasDesktopClassPrefix(ids::DockBarClass) &&
-          ids::HasDesktopClassPrefix(L"LumeNativeDesktopClock") && ids::HasDesktopClassPrefix(L"LumeNativeDesktopWidget"),
+          ids::HasDesktopClassPrefix(L"silent0flame.verse.NativeDesktopClock") && ids::HasDesktopClassPrefix(L"silent0flame.verse.NativeDesktopWidget"),
           "desktop surfaces carry the prefix");
-    Check(!ids::HasDesktopClassPrefix(ids::LaunchpadClass) && !ids::HasDesktopClassPrefix(L"LumeNativeDesk") &&
+    Check(!ids::HasDesktopClassPrefix(ids::LaunchpadClass) && !ids::HasDesktopClassPrefix(L"silent0flame.verse.NativeDesk") &&
           !ids::HasDesktopClassPrefix(nullptr), "other classes do not");
     if (!failures) std::cout << "window ids passed\n";
     return failures ? 1 : 0;

@@ -14,7 +14,7 @@ extern "C" __declspec(dllexport) LumeMaterialHandle __cdecl LumeMaterialAttach(c
     const auto surface = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
         L"STATIC", L"Isolated material ABI fixture", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!surface) return 0;
-    SetPropW(surface, L"LumeGlassSurfaceOwner", p->owner);
+    SetPropW(surface, L"silent0flame.verse.GlassSurfaceOwner", p->owner);
     leases.emplace(id, Lease{*p, status, surface});
     return id;
 }
@@ -116,7 +116,7 @@ LRESULT CALLBACK Observe(int code, WPARAM wp, LPARAM lp) {
     if (code >= 0) {
         const auto& message = *reinterpret_cast<CWPRETSTRUCT*>(lp);
         wchar_t name[80]{}; GetClassNameW(message.hwnd, name, 80);
-        if (lstrcmpW(name, L"LumeNativeUpdateNotice") == 0) {
+        if (lstrcmpW(name, L"silent0flame.verse.NativeUpdateNotice") == 0) {
             if (denySurface && message.message == WM_CREATE)
                 SetLayeredWindowAttributes(message.hwnd, 0, 255, LWA_ALPHA);
             if (closeOnShow && message.message == WM_SHOWWINDOW && message.wParam) {
@@ -265,7 +265,7 @@ void LayoutAndTimeout(HINSTANCE instance) {
     Pump(100); Check(!timed.HasVisible() && !timed.Handle(), "timeout destroys window and lease");
 }
 void Material(HINSTANCE instance, bool fixture) {
-    HMODULE dll = fixture ? LoadLibraryW(L"LumeGlass.dll") : nullptr;
+    HMODULE dll = fixture ? LoadLibraryW(L"verseGlass.dll") : nullptr;
     using Change = int (__cdecl*)(HWND, int);
     using Frosted = int (__cdecl*)(HWND);
     const auto change = fixture ? Resolve<Change>(dll, "LumeUpdateTestStatus") : nullptr;
@@ -273,15 +273,15 @@ void Material(HINSTANCE instance, bool fixture) {
     const auto stats = fixture ? Resolve<LumeMaterialStatisticsFn>(dll, "LumeMaterialStatistics") : nullptr;
     UpdatePresenter presenter(instance, {});
     Check(presenter.Show(Notice()), "material fixture initially shows readable content");
-    Check(!GetPropW(presenter.Handle(), L"LumeUpdateGlassActive"), "attach alone is not real glass readiness");
+    Check(!GetPropW(presenter.Handle(), L"silent0flame.verse.UpdateGlassActive"), "attach alone is not real glass readiness");
     Check(UpdatePresenterTestAccess::PixelAlpha(presenter, 10, 50) == 255, "pending or missing glass has opaque readable backing");
     if (fixture) {
         Check(frosted(presenter.Handle()) != 0, "shared runtime uses the frosted panel optical profile");
         Check(change(presenter.Handle(), 1) != 0, "publish real-frame fixture status"); Pump(80);
-        Check(GetPropW(presenter.Handle(), L"LumeUpdateGlassActive") != nullptr, "only presented frames enable glass");
+        Check(GetPropW(presenter.Handle(), L"silent0flame.verse.UpdateGlassActive") != nullptr, "only presented frames enable glass");
         Check(UpdatePresenterTestAccess::PixelAlpha(presenter, 10, 50) < 8, "ready foreground is transparent, not an opaque imitation");
         Check(change(presenter.Handle(), 2) != 0, "publish failed status"); Pump();
-        Check(!GetPropW(presenter.Handle(), L"LumeUpdateGlassActive"), "failed material leaves glass mode");
+        Check(!GetPropW(presenter.Handle(), L"silent0flame.verse.UpdateGlassActive"), "failed material leaves glass mode");
         Check(UpdatePresenterTestAccess::PixelAlpha(presenter, 10, 50) == 255, "failed glass restores an opaque readable body");
     }
     presenter.Shutdown();
@@ -292,7 +292,7 @@ void Material(HINSTANCE instance, bool fixture) {
         Check(UpdatePresenterTestAccess::Environment(timeout, {100, 100, 640, 640}, 96, 10000, 40), "bounded first-frame wait");
         Check(timeout.Show(Notice()), "pending material still has a visible fallback");
         Pump(70);
-        Check(timeout.HasVisible() && !GetPropW(timeout.Handle(), L"LumeUpdateGlassActive"), "material timeout preserves readable notification");
+        Check(timeout.HasVisible() && !GetPropW(timeout.Handle(), L"silent0flame.verse.UpdateGlassActive"), "material timeout preserves readable notification");
         Check(stats(&s) && s.users == 0, "first-frame timeout retires the stalled material");
         timeout.Shutdown(); FreeLibrary(dll);
     }
@@ -335,7 +335,7 @@ std::vector<std::uint32_t> Capture(HWND window, const std::string& path) {
     return pixels;
 }
 void Visual(HINSTANCE instance, const std::string& output) {
-    const auto library = LoadLibraryW(L"LumeGlass.dll");
+    const auto library = LoadLibraryW(L"verseGlass.dll");
     Check(library != nullptr, "real material DLL is staged next to the isolated exe");
     const auto stats = Resolve<LumeMaterialStatisticsFn>(library, "LumeMaterialStatistics");
     MONITORINFO monitor{}; monitor.cbSize = sizeof(monitor);
@@ -354,12 +354,12 @@ void Visual(HINSTANCE instance, const std::string& output) {
     Check(presenter.Show(Notice()), "real material notification shows");
     Capture(background, output + "/initial-readable.bmp");
     const auto deadline = GetTickCount64() + 9000;
-    while (!GetPropW(presenter.Handle(), L"LumeUpdateGlassActive") && GetTickCount64() < deadline) Pump(20);
-    Check(GetPropW(presenter.Handle(), L"LumeUpdateGlassActive") != nullptr, "real DLL produces a presented glass frame");
+    while (!GetPropW(presenter.Handle(), L"silent0flame.verse.UpdateGlassActive") && GetTickCount64() < deadline) Pump(20);
+    Check(GetPropW(presenter.Handle(), L"silent0flame.verse.UpdateGlassActive") != nullptr, "real DLL produces a presented glass frame");
     struct SurfaceSearch { HWND owner; HWND surface = nullptr; } search{presenter.Handle()};
     EnumWindows([](HWND window, LPARAM data) -> BOOL {
         auto& search = *reinterpret_cast<SurfaceSearch*>(data);
-        const auto owner = reinterpret_cast<HWND>(GetPropW(window, L"LumeGlassSurfaceOwner"));
+        const auto owner = reinterpret_cast<HWND>(GetPropW(window, L"silent0flame.verse.GlassSurfaceOwner"));
         if (owner == search.owner) { search.surface = window; return FALSE; }
         return TRUE;
     }, reinterpret_cast<LPARAM>(&search));

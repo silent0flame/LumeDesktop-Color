@@ -9,7 +9,7 @@ bool TaskbarWatch::Start() {
     if (current_) return false;
     const auto instance = GetModuleHandleW(nullptr);
     WNDCLASSEXW wc{}; wc.cbSize = sizeof(wc); wc.hInstance = instance;
-    wc.lpfnWndProc = WindowProc; wc.lpszClassName = L"LumeTaskbarWatch";
+    wc.lpfnWndProc = WindowProc; wc.lpszClassName = L"silent0flame.verse.TaskbarWatch";
     if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
     taskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
     if (!taskbarCreated_) return false;

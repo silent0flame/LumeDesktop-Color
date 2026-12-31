@@ -1,3 +1,4 @@
+#include "support/isolated_registry.h"
 #include "platform/windows/local_settings_file_store.h"
 #include "core/settings/json_settings_codec.h"
 #include "core/settings/settings_store.h"
@@ -14,9 +15,10 @@ void Expect(bool value, const char* message) {
 }
 
 struct IsolatedProfile {
-    HKEY user = nullptr, isolated = nullptr, software = nullptr;
-    std::wstring key, original;
-    bool created = false, redirected = false, changed = false;
+    verse::testing::IsolatedRegistry registry;
+    HKEY software = nullptr;
+    std::wstring original;
+    bool changed = false;
     void Start(const fs::path& folder) {
         wchar_t value[32768]{};
         const auto size = GetEnvironmentVariableW(L"LOCALAPPDATA", value, 32768);
@@ -24,38 +26,26 @@ struct IsolatedProfile {
         original.assign(value, size);
         changed = SetEnvironmentVariableW(L"LOCALAPPDATA", folder.c_str()) != FALSE;
         Expect(changed, "redirect the process-local profile");
-        key = L"Software\\LumeDataMoveTest-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64());
-        DWORD disposition = 0;
-        Expect(RegOpenCurrentUser(KEY_ALL_ACCESS, &user) == ERROR_SUCCESS, "open registry fixture parent");
-        created = RegCreateKeyExW(user, key.c_str(), 0, nullptr, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, nullptr,
-                                  &isolated, &disposition) == ERROR_SUCCESS && disposition == REG_CREATED_NEW_KEY;
-        Expect(created, "only use a fresh temporary registry root");
-        Expect(RegCreateKeyExW(isolated, L"Software", 0, nullptr, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, nullptr,
-                               &software, nullptr) == ERROR_SUCCESS, "create volatile Software key");
-        redirected = RegOverridePredefKey(HKEY_CURRENT_USER, isolated) == ERROR_SUCCESS;
-        Expect(redirected, "redirect HKCU before invoking the real storage adapter");
+        Expect(RegCreateKeyExW(registry.Root(), L"Software", 0, nullptr, REG_OPTION_NON_VOLATILE, KEY_ALL_ACCESS, nullptr,
+                               &software, nullptr) == ERROR_SUCCESS, "create private Software key");
         ResetChoice();
     }
     void ResetChoice() const {
-        const auto status = RegDeleteTreeW(software, L"Lume");
+        const auto status = RegDeleteTreeW(software, L"silent0flame.verse");
         Expect(status == ERROR_SUCCESS || status == ERROR_FILE_NOT_FOUND, "reset only the isolated selection");
         HKEY lumeKey = nullptr;
-        Expect(RegCreateKeyExW(software, L"Lume", 0, nullptr, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, nullptr,
+        Expect(RegCreateKeyExW(software, L"silent0flame.verse", 0, nullptr, REG_OPTION_NON_VOLATILE, KEY_ALL_ACCESS, nullptr,
                                &lumeKey, nullptr) == ERROR_SUCCESS, "prepare volatile path settings");
         RegCloseKey(lumeKey);
     }
     ~IsolatedProfile() {
-        if (redirected) RegOverridePredefKey(HKEY_CURRENT_USER, nullptr);
         if (software) RegCloseKey(software);
-        if (isolated) RegCloseKey(isolated);
-        if (created) RegDeleteTreeW(user, key.c_str());
-        if (user) RegCloseKey(user);
         if (changed) SetEnvironmentVariableW(L"LOCALAPPDATA", original.empty() ? nullptr : original.c_str());
     }
 };
 
 void DataDirectoryRegression(const fs::path& root, LocalSettingsFileStore& files, const IsolatedProfile& profile) {
-    const auto program = root / "program", legacy = root / "appdata" / "Lume";
+    const auto program = root / "program", legacy = root / "appdata" / "silent0flame.verse";
     const auto target = root / L"新位置", staging = root / L"新位置.moving";
     const auto write = [&](const fs::path& path, const std::string& value) {
         fs::create_directories(path.parent_path());
@@ -70,11 +60,11 @@ void DataDirectoryRegression(const fs::path& root, LocalSettingsFileStore& files
     const auto choose = [&](const fs::path& path) { return SetDataDirectoryChoice(path.u8string(), pending); };
     write(legacy / "WebView2" / "cache", "browser");
     write(legacy / "shell-items" / "bin.lnk", "shortcut");
-    Expect(start() && error.empty() && GetUserDataRootPath() == (program / "Data").u8string(),
+    Expect(start() && error.empty() && GetUserDataRootPath() == legacy.u8string(),
            "browser caches and shortcuts alone are not a previous installation's data");
-    Expect(GetWallpaperRootPathFor(program.wstring()) == (program / "Wallpapers").u8string(),
-           "new profile keeps a separate program-side wallpaper folder");
-    const auto fresh = program / "Data";
+    Expect(GetWallpaperRootPathFor(program.wstring()) == (legacy / "Wallpapers").u8string(),
+           "wallpapers use the independent per-user folder");
+    const auto fresh = legacy;
     write(fresh / "ui-preferences.json", "first user");
     Expect(start() && GetUserDataRootPath() == fresh.u8string(), "the first user retains the default profile");
     const auto account = GetAccountRootPath();
@@ -92,7 +82,7 @@ void DataDirectoryRegression(const fs::path& root, LocalSettingsFileStore& files
            contains(fresh / "ui-preferences.json", "first user"), "the original profile returns when its drive is back");
 
     profile.ResetChoice();
-    Expect(start() && GetUserDataRootPath() == legacy.u8string(), "a second Windows profile does not adopt the first user's data");
+    Expect(start() && GetUserDataRootPath() == legacy.u8string(), "a reset path uses only the independent per-user profile");
     write(legacy / "todo-data" / "local" / "todo-data.json.corrupt", "quarantine");
     write(legacy / "application-settings.json", "{}");
     write(legacy / "dock-preferences.json.bak", "backup");
@@ -187,40 +177,39 @@ void Run(const fs::path& root) {
     const auto program = root / "program";
     std::filesystem::create_directories(program);
     const auto wallpaperRoot = GetWallpaperRootPathFor(program.wstring());
-    Expect(wallpaperRoot == (program / "Wallpapers").u8string(),
-           "wallpaper storage sits beside the installed program");
-    Expect(std::filesystem::is_directory(std::filesystem::u8path(wallpaperRoot)),
-           "wallpaper storage root is created independently of clock preferences");
-    // A library from an earlier version in the per-user folder moves over once, whole.
-    const auto legacy = appData / "Lume" / "Wallpapers";
-    std::filesystem::create_directories(legacy / "media");
-    Expect(files.Write((legacy / "library.json").u8string(), "{\"items\":[]}") &&
-           files.Write((legacy / "media" / "a.apk").u8string(), "media"), "prepare an old library");
-    const auto moved = root / "moved";
-    std::filesystem::create_directories(moved);
-    std::string media;
-    Expect(GetWallpaperRootPathFor(moved.wstring()) == (moved / "Wallpapers").u8string() &&
-           files.Read((moved / "Wallpapers" / "media" / "a.apk").u8string(), media) && media == "media" &&
-           !std::filesystem::exists(legacy / "library.json"), "old library moved beside the program");
-    Expect(GetWallpaperRootPathFor(moved.wstring()) == (moved / "Wallpapers").u8string(),
-           "a moved library is not moved again");
-    // A program folder that cannot hold the library keeps the per-user folder.
-    const auto blocked = root / "blocked";
-    std::filesystem::create_directories(blocked);
-    Expect(files.Write((blocked / "Wallpapers").u8string(), "occupied"), "block the program-side folder");
-    Expect(GetWallpaperRootPathFor(blocked.wstring()) == legacy.u8string(),
-           "unwritable program folder falls back to the per-user folder");
+    const auto library = appData / "silent0flame.verse" / "Wallpapers";
+    Expect(wallpaperRoot == library.u8string() && fs::is_directory(library),
+           "wallpapers use the independent per-user folder");
+    const auto upstream = appData / "Lume" / "Wallpapers";
+    fs::create_directories(upstream);
+    const auto unrelated = appData / "verse";
+    fs::create_directories(unrelated);
+    Expect(files.Write((unrelated / "ui-preferences.json").u8string(), "other verse") &&
+           files.Write((upstream.parent_path() / "ui-preferences.json").u8string(), "other Lume"),
+           "prepare same-name and upstream profiles");
+    fs::create_directories(program / "Data");
+    fs::create_directories(program / "Wallpapers");
+    for (const auto& foreign : {upstream, program / "Wallpapers"})
+        Expect(files.Write((foreign / "library.json").u8string(), "foreign"), "seed foreign library");
+    Expect(files.Write((program / "Data" / "ui-preferences.json").u8string(), "foreign"), "seed foreign data");
+    Expect(GetWallpaperRootPathFor(program.wstring()) == library.u8string() &&
+           !fs::exists(library / "library.json") && fs::exists(upstream / "library.json") &&
+           fs::exists(program / "Wallpapers" / "library.json"), "foreign libraries stay untouched");
     DataDirectoryRegression(root, files, isolated);
+    std::string untouched;
+    Expect(files.Read((unrelated / "ui-preferences.json").u8string(), untouched) && untouched == "other verse" &&
+           files.Read((upstream.parent_path() / "ui-preferences.json").u8string(), untouched) && untouched == "other Lume" &&
+           files.Read((program / "Data" / "ui-preferences.json").u8string(), untouched) && untouched == "foreign",
+           "profile changes leave unrelated and adjacent data untouched");
     isolated.ResetChoice();
     const auto profile = root / "profile";
     std::filesystem::create_directories(profile);
-    Expect(files.Write((profile / "Lume").u8string(), "occupied"), "prepare blocked preferences directory");
+    Expect(files.Write((profile / "silent0flame.verse").u8string(), "occupied"), "prepare blocked preferences directory");
     Expect(SetEnvironmentVariableW(L"LOCALAPPDATA", profile.c_str()) != FALSE, "use the isolated blocked profile");
     std::string error;
     const auto newProgram = root / "new-program";
-    Expect(ApplyPendingDataMoveFor(newProgram.wstring(), error) &&
-           GetUiPreferencesPath() == (newProgram / "Data" / "ui-preferences.json").u8string(),
-           "a blocked profile still allows the program-side data folder");
+    Expect(!ApplyPendingDataMoveFor(newProgram.wstring(), error) && !fs::exists(newProgram),
+           "a blocked profile never falls back to an installation directory");
 }
 }
 

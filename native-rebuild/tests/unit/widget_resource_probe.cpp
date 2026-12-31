@@ -209,7 +209,7 @@ int Run(const std::filesystem::path& phase,int rounds,DWORD dwell,
     Check(!std::filesystem::exists(config),"fresh private probe configuration required");
     Check(std::filesystem::create_directory(config),"private configuration directory");
     ProcessTreeAccounting processTree;
-    HMODULE glass=LoadLibraryW(L"LumeGlass.dll");
+    HMODULE glass=LoadLibraryW(L"verseGlass.dll");
     Check(glass!=nullptr,"shared material library");
     LumeMaterialStatisticsFn statistics=nullptr;
     const auto entry=GetProcAddress(glass,"LumeMaterialStatistics");

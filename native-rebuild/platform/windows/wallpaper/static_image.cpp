@@ -18,6 +18,7 @@ namespace {
 using Microsoft::WRL::ComPtr;
 constexpr std::uint64_t MaximumPixels = 64ull * 1024 * 1024;
 constexpr std::size_t MaximumRead = 65536;
+constexpr unsigned BandBytes = 1024 * 1024;
 
 bool Cancelled(const std::atomic<bool>* cancellation) {
     return cancellation && cancellation->load(std::memory_order_relaxed);
@@ -227,17 +228,39 @@ void ScatterOrientedRows(const std::uint32_t* band, unsigned top, unsigned rows,
     }
 }
 
-// Copies the cropped source into `output` in displayed orientation. Reoriented
-// images are pulled in bounded top-down bands and scattered directly, so the
-// peak stays at one output frame plus about 1 MiB instead of two full frames.
-bool CopyOriented(IWICBitmapSource* source, unsigned orientation, unsigned width,
-    unsigned height, std::vector<std::uint32_t>& output, const std::atomic<bool>* cancellation) {
+unsigned BgrStride(unsigned width) {
+    return (width * 3u + 3u) & ~3u;
+}
+
+bool ValidBitmap(const StaticImage& image) {
+    if (!ValidPixels(image.width, image.height)) return false;
+    if (image.bgr.empty()) return image.pixels.size() == image.width * image.height;
+    return image.pixels.empty() && image.bgr.size() == BgrStride(image.width) * image.height;
+}
+
+bool CanPackBgr(IWICBitmapFrameDecode* frame, unsigned orientation, unsigned width) {
+    // Keep the original path for rotation, rows too wide for the scratch
+    // buffer, and tiny rows where DWORD padding would erase the savings.
+    if (orientation != 1 || width * 4u > BandBytes || BgrStride(width) >= width * 4u)
+        return false;
+    // Only explicitly opaque formats qualify. Never infer opacity from a
+    // filename, a palette, or a sample of the decoded image.
+    WICPixelFormatGUID format{};
+    return SUCCEEDED(frame->GetPixelFormat(&format)) &&
+        (format == GUID_WICPixelFormat24bppBGR || format == GUID_WICPixelFormat24bppRGB ||
+         format == GUID_WICPixelFormat32bppBGR);
+}
+
+// Reorientation and packing both consume bounded bands from the same PBGRA
+// scaler. Neither needs a second full-sized frame.
+bool CopyOriented(IWICBitmapSource* source, unsigned orientation, StaticImage& image,
+    const std::atomic<bool>* cancellation) {
+    const auto width = image.width, height = image.height;
     const auto stride = width * 4u;  // width <= 64M pixels, so this fits UINT.
-    if (orientation < 2 || orientation > 8)
+    if (image.bgr.empty() && orientation == 1)
         return SUCCEEDED(source->CopyPixels(nullptr, stride,
-            static_cast<UINT>(output.size() * sizeof(std::uint32_t)),
-            reinterpret_cast<BYTE*>(output.data())));
-    constexpr unsigned BandBytes = 1024 * 1024;
+            static_cast<UINT>(image.pixels.size() * sizeof(std::uint32_t)),
+            reinterpret_cast<BYTE*>(image.pixels.data())));
     const auto rows = (std::max)(1u, (std::min)(height, BandBytes / stride));
     std::vector<std::uint32_t> band(static_cast<std::size_t>(rows) * width);
     for (unsigned top = 0; top < height; top += rows) {
@@ -247,14 +270,26 @@ bool CopyOriented(IWICBitmapSource* source, unsigned orientation, unsigned width
         if (FAILED(source->CopyPixels(&rect, stride, count * stride,
                                       reinterpret_cast<BYTE*>(band.data()))))
             return false;
-        ScatterOrientedRows(band.data(), top, count, width, height, orientation, output.data());
+        if (image.bgr.empty()) {
+            ScatterOrientedRows(band.data(), top, count, width, height, orientation, image.pixels.data());
+        } else {
+            for (unsigned row = 0; row < count; ++row) {
+                const auto* src = band.data() + row * width;
+                auto* dst = image.bgr.data() + (top + row) * BgrStride(width);
+                for (unsigned x = 0; x < width; ++x)
+                    std::memcpy(dst + x * 3, src + x, 3);
+            }
+        }
     }
     return true;
 }
 
+enum class Purpose { Pixels, Host, Preview };
+
 StaticImageLoad Decode(const std::wstring& localPath, const StaticImageSource* source,
     int width, int height, bool cover, const std::atomic<bool>* cancellation,
-    StaticImage& output, std::string& error, bool preview = false) {
+    StaticImage& output, std::string& error, Purpose purpose) {
+    const bool preview = purpose == Purpose::Preview;
     const auto fail = [&](const char* message) {
         error = Cancelled(cancellation) ? "Static image loading was cancelled" : message;
         return StaticImageLoad::Failed;
@@ -419,9 +454,11 @@ StaticImageLoad Decode(const std::wstring& localPath, const StaticImageSource* s
         FAILED(clipper->Initialize(scaler.Get(), &crop)))
         return fail("Cannot crop static image pixels");
     if (Cancelled(cancellation)) return fail("Static image loading was cancelled");
-    image.pixels.resize(static_cast<std::size_t>(pixelCount));
-    if (!CopyOriented(clipper.Get(), orientation, image.width, image.height, image.pixels,
-                      cancellation) ||
+    if (purpose == Purpose::Host && CanPackBgr(frame.Get(), orientation, image.width))
+        image.bgr.resize(static_cast<std::size_t>(BgrStride(image.width)) * image.height);
+    else
+        image.pixels.resize(static_cast<std::size_t>(pixelCount));
+    if (!CopyOriented(clipper.Get(), orientation, image, cancellation) ||
         state->failed.load(std::memory_order_relaxed))
         return fail("Cannot decode static image pixels");
     if (swapAxes) std::swap(image.width, image.height);
@@ -436,17 +473,30 @@ StaticImageLoad Decode(const std::wstring& localPath, const StaticImageSource* s
     error.clear();
     return StaticImageLoad::Loaded;
 }
-}  // namespace
 
-StaticImageLoad LoadStaticImage(const std::wstring& localPath, const StaticImageSource* source,
+StaticImageLoad Load(const std::wstring& localPath, const StaticImageSource* source,
     int width, int height, bool cover, const std::atomic<bool>* cancellation,
-    StaticImage& output, std::string& error) {
-    try { return Decode(localPath, source, width, height, cover, cancellation, output, error); }
+    StaticImage& output, std::string& error, Purpose purpose) {
+    try { return Decode(localPath, source, width, height, cover, cancellation, output, error, purpose); }
     catch (...) {
         error = Cancelled(cancellation) ? "Static image loading was cancelled" :
                                         "Static image decoder failed or exhausted memory";
         return StaticImageLoad::Failed;
     }
+}
+
+}  // namespace
+
+StaticImageLoad LoadStaticImage(const std::wstring& localPath, const StaticImageSource* source,
+    int width, int height, bool cover, const std::atomic<bool>* cancellation,
+    StaticImage& output, std::string& error) {
+    return Load(localPath, source, width, height, cover, cancellation, output, error, Purpose::Pixels);
+}
+
+StaticImageLoad LoadStaticHostImage(const std::wstring& localPath, const StaticImageSource* source,
+    int width, int height, bool cover, const std::atomic<bool>* cancellation,
+    StaticImage& output, std::string& error) {
+    return Load(localPath, source, width, height, cover, cancellation, output, error, Purpose::Host);
 }
 
 std::optional<unsigned> SampleWallpaperAccent(const std::wstring& source,
@@ -465,7 +515,7 @@ std::optional<unsigned> SampleWallpaperAccent(const std::wstring& source,
             FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS))) return {};
         StaticImage image;
         std::string error;
-        if (Decode(path, nullptr, 64, 64, false, cancellation, image, error, true) !=
+        if (Decode(path, nullptr, 64, 64, false, cancellation, image, error, Purpose::Preview) !=
             StaticImageLoad::Loaded) return {};
         // Same 3-bit RGB histogram and chroma weighting as the folder preview.
         // Only average the winning bin, keeping contrasting hues distinct.
@@ -496,11 +546,10 @@ void PaintStaticImage(HDC dc, const RECT& bounds, const StaticImage& image) {
     const auto width = static_cast<std::int64_t>(bounds.right) - bounds.left;
     const auto height = static_cast<std::int64_t>(bounds.bottom) - bounds.top;
     if (width <= 0 || height <= 0 || width > (std::numeric_limits<int>::max)() ||
-        height > (std::numeric_limits<int>::max)() || !ValidPixels(image.width, image.height) ||
+        height > (std::numeric_limits<int>::max)() || !ValidBitmap(image) ||
         image.canvasWidth <= 0 || image.canvasHeight <= 0 ||
         image.width > static_cast<unsigned>(image.canvasWidth) ||
-        image.height > static_cast<unsigned>(image.canvasHeight) ||
-        image.pixels.size() != static_cast<std::uint64_t>(image.width) * image.height) {
+        image.height > static_cast<unsigned>(image.canvasHeight)) {
         FillRect(dc, &bounds, black);
         return;
     }
@@ -521,7 +570,8 @@ void PaintStaticImage(HDC dc, const RECT& bounds, const StaticImage& image) {
     bitmap.bmiHeader.biWidth = static_cast<LONG>(image.width);
     bitmap.bmiHeader.biHeight = -static_cast<LONG>(image.height);
     bitmap.bmiHeader.biPlanes = 1;
-    bitmap.bmiHeader.biBitCount = 32;
+    bitmap.bmiHeader.biBitCount = image.bgr.empty() ? 32 : 24;
+    const void* pixels = image.bgr.empty() ? static_cast<const void*>(image.pixels.data()) : image.bgr.data();
     bitmap.bmiHeader.biCompression = BI_RGB;
     int copied = 0;
     if (drawWidth == static_cast<std::int64_t>(image.width) &&
@@ -529,11 +579,11 @@ void PaintStaticImage(HDC dc, const RECT& bounds, const StaticImage& image) {
         // Cover/contain bitmaps are prepared at the target size, so the common
         // repaint is a direct copy without GDI's stretching path.
         copied = SetDIBitsToDevice(dc, x, y, image.width, image.height, 0, 0, 0, image.height,
-                                   image.pixels.data(), &bitmap, DIB_RGB_COLORS);
+                                   pixels, &bitmap, DIB_RGB_COLORS);
     } else {
         const auto previousMode = SetStretchBltMode(dc, COLORONCOLOR);
         copied = StretchDIBits(dc, x, y, static_cast<int>(drawWidth), static_cast<int>(drawHeight),
-            0, 0, static_cast<int>(image.width), static_cast<int>(image.height), image.pixels.data(),
+            0, 0, static_cast<int>(image.width), static_cast<int>(image.height), pixels,
             &bitmap, DIB_RGB_COLORS, SRCCOPY);
         if (previousMode) SetStretchBltMode(dc, previousMode);
     }
@@ -543,7 +593,11 @@ void PaintStaticImage(HDC dc, const RECT& bounds, const StaticImage& image) {
     }
 }
 bool SaveStaticImageJpeg(const StaticImage& image, const std::wstring& path) {
-    if (!image.width || !image.height || image.pixels.size() < static_cast<std::size_t>(image.width) * image.height) return false;
+    const bool packed = !image.bgr.empty();
+    if (packed) {
+        if (!ValidBitmap(image)) return false;
+    } else if (!image.width || !image.height ||
+        image.pixels.size() < static_cast<std::size_t>(image.width) * image.height) return false;
     Apartment apartment;
     if (FAILED(apartment.result) && apartment.result != RPC_E_CHANGED_MODE) return false;
     ComPtr<IWICImagingFactory> factory;
@@ -553,9 +607,10 @@ bool SaveStaticImageJpeg(const StaticImage& image, const std::wstring& path) {
     ComPtr<IWICBitmapFrameEncode> frame;
     ComPtr<IPropertyBag2> options;
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))) ||
-        FAILED(factory->CreateBitmapFromMemory(image.width, image.height, GUID_WICPixelFormat32bppBGR, image.width * 4,
+        (!packed && FAILED(factory->CreateBitmapFromMemory(
+            image.width, image.height, GUID_WICPixelFormat32bppBGR, image.width * 4,
             static_cast<UINT>(image.pixels.size() * sizeof(std::uint32_t)),
-            reinterpret_cast<BYTE*>(const_cast<std::uint32_t*>(image.pixels.data())), &bitmap)) ||
+            reinterpret_cast<BYTE*>(const_cast<std::uint32_t*>(image.pixels.data())), &bitmap))) ||
         FAILED(factory->CreateStream(&stream)) || FAILED(stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE)) ||
         FAILED(factory->CreateEncoder(GUID_ContainerFormatJpeg, nullptr, &encoder)) ||
         FAILED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache)) ||
@@ -567,8 +622,14 @@ bool SaveStaticImageJpeg(const StaticImage& image, const std::wstring& path) {
     value.fltVal = 0.92f;
     if (options) options->Write(1, &quality, &value);
     WICPixelFormatGUID format = GUID_WICPixelFormat24bppBGR;
-    return SUCCEEDED(frame->Initialize(options.Get())) && SUCCEEDED(frame->SetSize(image.width, image.height)) &&
-           SUCCEEDED(frame->SetPixelFormat(&format)) && SUCCEEDED(frame->WriteSource(bitmap.Get(), nullptr)) &&
-           SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit());
+    if (FAILED(frame->Initialize(options.Get())) || FAILED(frame->SetSize(image.width, image.height)) ||
+        FAILED(frame->SetPixelFormat(&format))) return false;
+    if (packed) {
+        // Feed the encoder directly without allocating a second WIC bitmap.
+        if (format != GUID_WICPixelFormat24bppBGR ||
+            FAILED(frame->WritePixels(image.height, BgrStride(image.width),
+                static_cast<UINT>(image.bgr.size()), const_cast<BYTE*>(image.bgr.data())))) return false;
+    } else if (FAILED(frame->WriteSource(bitmap.Get(), nullptr))) return false;
+    return SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit());
 }
 }  // namespace lume::platform::windows::wallpaper

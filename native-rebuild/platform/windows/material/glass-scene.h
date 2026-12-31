@@ -54,6 +54,7 @@ class GlassScene {
   RECT previousLens{};
   bool pendingScene = false;
   bool presentable = false;
+  lume_glass::DesktopBackdrop wallpaper;
 
   static bool Bounds(HWND hwnd, RECT* bounds) {
     if (FAILED(DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, bounds, sizeof(*bounds))))
@@ -105,16 +106,14 @@ class GlassScene {
       if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) continue;
       wchar_t name[128]{};
       GetClassNameW(hwnd, name, ARRAYSIZE(name));
-      if (wcscmp(name, L"LumeNativeGlassSurfaceV3") == 0 && !surfaceOwner) continue;
+      if (wcscmp(name, L"silent0flame.verse.NativeGlassSurfaceV3") == 0 && !surfaceOwner) continue;
       const bool nativeSurface = surfaceOwner != nullptr;
-      const auto surface = nativeSurface ? g_glassCaptureRegistry.Surface(hwnd) : nullptr;
-      // Native surfaces are composited from their shared output, not captured
-      // through WGC. Until published, use the transparent owner temporarily.
-      if (nativeSurface && (!surface || !surface->view)) continue;
+      // Discover by owner even if the producer skipped its last copy. Read
+      // the image and its exact bounds together after the WGC calls below.
+      const auto feed = nativeSurface ? g_glassCaptureRegistry.Surface(hwnd, surfaceOwner, graphics->identity) : nullptr;
+      if (nativeSurface && !feed) continue;
       RECT bounds{}, overlap{};
-      if (nativeSurface) bounds = surface->bounds;
-      else if (!Bounds(hwnd, &bounds) || IsRectEmpty(&bounds)) continue;
-      if (IsRectEmpty(&bounds)) continue;
+      if (!nativeSurface && (!Bounds(hwnd, &bounds) || IsRectEmpty(&bounds))) continue;
       RECT coverage = bounds;
       if (surfaceOwner) {
         if (!Bounds(surfaceOwner, &coverage)) continue;
@@ -126,7 +125,7 @@ class GlassScene {
       }
       if (!visible) continue;
       sources.push_back({hwnd, bounds, IntersectRect(&overlap, &coverage, &lens) != FALSE,
-          false, false, nativeSurface, surface, surface ? surface->revision.load() : 0});
+          false, false, nativeSurface, feed, 0});
       // Preserve a border for rounded corners and shadows over lower windows.
       if (!glassOwner && !surfaceOwner && !(extended & WS_EX_LAYERED)) {
         RECT interior = bounds;
@@ -232,18 +231,8 @@ public:
 
   template<class BindPipeline>
   bool Render(HWND owner, HWND surface, const RECT& lens, ID3D11Device* device, ID3D11DeviceContext* context,
-      std::unique_lock<lume::material::ContextMutex>& contextLock,BindPipeline&& bindPipeline) {
-    const auto visible = SourcesBelow(owner, surface, lens);
-    const unsigned beforeFrames = captureFrames;
-    bool changed = pendingScene || !texture || !EqualRect(&lens, &previousLens) || visible.size() != previousSources.size();
-    if (!changed) {
-      for (size_t i = 0; i < visible.size(); ++i) {
-        if (visible[i].window != previousSources[i].window ||
-            !EqualRect(&visible[i].bounds, &previousSources[i].bounds) ||
-            visible[i].surface != previousSources[i].surface ||
-            visible[i].surfaceRevision != previousSources[i].surfaceRevision) { changed = true; break; }
-      }
-    }
+      std::unique_lock<lume::material::ContextMutex>& contextLock,BindPipeline&& bindPipeline, std::uint64_t displayGeneration = 0) {
+    auto visible = SourcesBelow(owner, surface, lens);
     for (auto it = feedSubscriptions.begin(); it != feedSubscriptions.end();) {
       if (std::none_of(visible.begin(), visible.end(), [&](const Source& source) { return source.surface == it->first; }))
         it = feedSubscriptions.erase(it);
@@ -252,68 +241,131 @@ public:
     for (const auto& source : visible) {
       if (!source.surface || !wake) continue;
       auto& subscription = feedSubscriptions[source.surface];
-      if (!subscription) subscription = source.surface->notifications->Subscribe(wake);
+      if (!subscription) subscription = source.surface->Subscribe(wake);
     }
     // WGC dequeue/Close/Recreate and first-session startup can enter the OS.
     // Keep these out of the shared immediate-context lock so a slow capture
     // does not stall every other material worker.
-    context->ClearState();contextLock.unlock();
-    try {
-      for(const auto& source:visible) {
-        if(source.nativeSurface)continue;
-        if(auto* layer=OpenLayer(source.window)) {
-          layer->lastUsed=GetTickCount64();
-          g_glassCaptureRegistry.Update(layer->capture,graphics);
-        }
-      }
-    }catch(...){contextLock.lock();bindPipeline();throw;}
-    contextLock.lock();bindPipeline();
-    const unsigned beforeReady = readyCount;
-    bool waitingForFirstFrame = false;
-    sourceCount = readyCount = desktopIconSources = desktopIconReady = 0;
+    const auto checkedAt = GetTickCount64();
+    lume_glass::DesktopBackdrop::Host desktop{};
+    bool retryingDesktop = false;
     for (const auto& source : visible) {
-      if (source.needed) ++sourceCount;
-      if (source.desktopIconView) ++desktopIconSources;
-      if (source.nativeSurface) {
-        if (source.needed && source.surface && source.surface->view) {
-          ++readyCount;
+      if (source.nativeSurface) continue;
+      if (auto* layer = OpenLayer(source.window)) {
+        layer->lastUsed = checkedAt;
+        g_glassCaptureRegistry.Update(layer->capture, graphics);
+        // With split Explorer hosts, Progman can enter the ordinary window
+        // walk before the explicit icon host. Verify both by class and PID.
+        const auto& capture = *layer->capture;
+        const bool rejected = capture.failed && capture.rejectedWindow;
+        const HWND hwnd = source.window;
+        if (!source.needed || (!rejected && hwnd != wallpaper.rejected.window) ||
+            !lume::IsDesktopHost(hwnd) || !IsWindowVisible(hwnd) || IsIconic(hwnd)) continue;
+        DWORD cloaked = 0, affinity = 0;
+        if ((SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) ||
+            (GetWindowDisplayAffinity(hwnd, &affinity) && affinity != WDA_NONE)) continue;
+        lume_glass::DesktopBackdrop::Host candidate{hwnd};
+        candidate.thread = GetWindowThreadProcessId(hwnd, &candidate.process);
+        if (rejected || (!desktop.window && wallpaper.CanWait(candidate, capture.started, capture.failed))) {
+          desktop = candidate;
+          retryingDesktop = !rejected;
         }
-        continue;
       }
-      const auto found=layers.find(source.window);
-      auto* layer=found==layers.end()?nullptr:found->second.get();
-      if (!layer) continue;
-      layer->lastUsed = GetTickCount64();
-      if (!UpdateLayer(layer)) { layers.erase(source.window); continue; }
-      if (source.needed && layer->capture && layer->capture->view) {
-        ++readyCount;
-        if (source.desktopIconView) ++desktopIconReady;
-      }
-      else if (source.needed && GetTickCount64() - layer->openedAt < 250) waitingForFirstFrame = true;
     }
     for (auto it = layers.begin(); it != layers.end();) {
-      if (!IsWindow(it->first) || GetTickCount64() - it->second->lastUsed > 500) it = layers.erase(it);
+      if (!IsWindow(it->first) || checkedAt - it->second->lastUsed > 500) it = layers.erase(it);
       else ++it;
     }
     for (auto it = retryAfter.begin(); it != retryAfter.end();) {
       if (!IsWindow(it->first)) it = retryAfter.erase(it);
       else ++it;
     }
-    // Retirement only enqueues the unused captures. The cleanup worker closes
-    // them and flushes/trims after their COM resources have actually released.
     g_glassCaptureRegistry.Prune();
+
+    // Only a rejected Explorer HWND qualifies. Never read a monitor or
+    // synthesize a failed application window. Resolve outside the GPU lock.
+    MONITORINFO info{sizeof(MONITORINFO)};
+    const HMONITOR monitor = desktop.window ? MonitorFromRect(&lens, MONITOR_DEFAULTTONEAREST) : nullptr;
+    const bool hadWallpaper = wallpaper.view != nullptr;
+    if (hadWallpaper && !wallpaper.rejected.Matches(desktop)) wallpaper.view.Reset();
+    bool wallpaperChanged = wallpaper.Update(monitor && GetMonitorInfoW(monitor, &info) ? &info.rcMonitor : nullptr,
+        displayGeneration, checkedAt, [&](const RECT& bounds) {
+          auto image = LoadMonitorWallpaper(device, bounds);
+          LogNative(image ? "DesktopWallpaperFallback" : "DesktopWallpaperUnavailable", image ? S_OK : E_FAIL);
+          return image;
+        });
+    // Keep SRV, revision and placement coherent until Compose has consumed
+    // them. No pipeline state is touched if the scene is unchanged or pending.
+    lume::material::LockDispatching(contextLock, lume::window_ids::GlassRestackMessage);
+    // Check the published view under the same lock as composition. A lease
+    // alone is not a real frame; the first live image wins on this very draw.
+    if (retryingDesktop) {
+      const auto found = layers.find(desktop.window);
+      if (found == layers.end() || found->second->capture->failed || found->second->capture->view ||
+          found->second->capture->revision != 0) wallpaper.view.Reset();
+    }
+    wallpaper.rejected = wallpaper.view ? desktop : lume_glass::DesktopBackdrop::Host{};
+    const bool lostWallpaper = hadWallpaper && !wallpaper.view;
+    wallpaperChanged |= lostWallpaper;
+    const unsigned beforeFrames = captureFrames;
+    const unsigned beforeReady = readyCount;
+    const auto now = GetTickCount64();
+    bool waitingForFirstFrame = false;
+    sourceCount = readyCount = desktopIconSources = desktopIconReady = 0;
+    for (auto& source : visible) {
+      if (source.needed) ++sourceCount;
+      if (source.desktopIconView) ++desktopIconSources;
+      if (source.nativeSurface) {
+        if (!source.needed) continue;
+        const auto status = source.surface->Read(now, source.bounds, source.surfaceRevision);
+        using Status = GlassCaptureRegistry::SurfaceFeed::Status;
+        if (status == Status::Retired) {
+          // A canvas switched during collection. Re-enumerate immediately
+          // without committing a scene with the old glass missing.
+          pendingScene = true;
+          ++deferredScenes;
+          wake->Notify();
+          return false;
+        }
+        if (status == Status::Pending) waitingForFirstFrame = true;
+        if (status == Status::Ready) ++readyCount;
+        continue;
+      }
+      const auto found=layers.find(source.window);
+      auto* layer=found==layers.end()?nullptr:found->second.get();
+      if (!layer) continue;
+      if (!UpdateLayer(layer)) { layers.erase(source.window); continue; }
+      if (source.needed && layer->capture && layer->capture->view) {
+        ++readyCount;
+        if (source.desktopIconView) ++desktopIconReady;
+      }
+      else if (source.needed && now - layer->openedAt < 250 && source.window != wallpaper.rejected.window)
+        waitingForFirstFrame = true;
+    }
     // A new WGC session has no pixels until its first asynchronous frame.
     // Keep the committed scene intact during that handoff; clearing it or
     // hiding the surface makes the entire material flash at contact. A broken
     // source must not indefinitely freeze otherwise healthy background feeds.
-    if (waitingForFirstFrame) {
+    if (waitingForFirstFrame && !lostWallpaper) {
       pendingScene = true;
       ++deferredScenes;
       return false;
     }
+    // This supplies the bottom layer only. Real sources, including any
+    // other live desktop layer, still composite over it in their usual order.
+    const bool useWallpaper = wallpaper.view != nullptr;
+    if (useWallpaper) ++readyCount;
+    if (!pendingScene && !wallpaperChanged &&
+        texture && EqualRect(&lens, &previousLens) &&
+        captureFrames == beforeFrames && readyCount == beforeReady &&
+        std::equal(visible.begin(), visible.end(), previousSources.begin(), previousSources.end(),
+            [](const Source& a, const Source& b) {
+              return a.window == b.window && EqualRect(&a.bounds, &b.bounds) &&
+                  a.surface == b.surface && a.surfaceRevision == b.surfaceRevision;
+            })) return false;
     pendingScene = false;
-    if (!changed && captureFrames == beforeFrames && readyCount == beforeReady) return false;
-    previousSources = visible;
+    previousSources = std::move(visible);
+    bindPipeline();
     previousLens = lens;
     left = lens.left; top = lens.top;
     const int nextWidth = ((lens.right - lens.left + 63) / 64) * 64;
@@ -348,22 +400,34 @@ public:
     context->Draw(3, 0);
     context->OMSetBlendState(blend.Get(), nullptr, 0xffffffff);
     context->PSSetShader(blit.Get(), nullptr, 0);
-    for (auto it = visible.rbegin(); it != visible.rend(); ++it) {
-      auto found = layers.find(it->window);
+    if (useWallpaper) {
+      D3D11_VIEWPORT viewport = {static_cast<float>(wallpaper.bounds.left - left),
+          static_cast<float>(wallpaper.bounds.top - top),
+          static_cast<float>(wallpaper.bounds.right - wallpaper.bounds.left),
+          static_cast<float>(wallpaper.bounds.bottom - wallpaper.bounds.top), 0, 1};
+      context->RSSetViewports(1, &viewport);
+      context->PSSetShaderResources(0, 1, wallpaper.view.GetAddressOf());
+      context->Draw(3, 0);
+      ID3D11ShaderResourceView* empty = nullptr;
+      context->PSSetShaderResources(0, 1, &empty);
+    }
+    for (auto it = previousSources.rbegin(); it != previousSources.rend(); ++it) {
       if (!it->needed) continue;
       if (it->nativeSurface) {
-        if (!it->surface || !it->surface->view) continue;
+        auto* image = it->surface->View();
+        if (!image) continue;
         D3D11_VIEWPORT viewport = {
           static_cast<float>(it->bounds.left - left), static_cast<float>(it->bounds.top - top),
           static_cast<float>(it->bounds.right - it->bounds.left),
           static_cast<float>(it->bounds.bottom - it->bounds.top), 0, 1};
         context->RSSetViewports(1, &viewport);
-        context->PSSetShaderResources(0, 1, it->surface->view.GetAddressOf());
+        context->PSSetShaderResources(0, 1, &image);
         context->Draw(3, 0);
         ID3D11ShaderResourceView* empty = nullptr;
         context->PSSetShaderResources(0, 1, &empty);
         continue;
       }
+      auto found = layers.find(it->window);
       if (found == layers.end() || !found->second->capture || !found->second->capture->view) continue;
       const auto& rect = it->bounds;
       D3D11_VIEWPORT viewport = {static_cast<float>(rect.left - left), static_cast<float>(rect.top - top),

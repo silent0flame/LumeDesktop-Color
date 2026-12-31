@@ -164,7 +164,7 @@ LRESULT CALLBACK ObserveFirstShow(int code,WPARAM wp,LPARAM lp) {
         const auto& message=*reinterpret_cast<const CWPSTRUCT*>(lp);
         if(message.message==WM_CREATE||(message.message==WM_SHOWWINDOW&&message.wParam)) {
             wchar_t name[64]{};GetClassNameW(message.hwnd,name,64);
-            if(std::wstring(name)==L"LumeOriginalPageWindow") {
+            if(std::wstring(name)==L"silent0flame.verse.OriginalPageWindow") {
                 if(message.message==WM_CREATE) {
                     // Run initializes WebView2 only after CreateWindowEx
                     // returns. Prepare the fixture before any page loading,

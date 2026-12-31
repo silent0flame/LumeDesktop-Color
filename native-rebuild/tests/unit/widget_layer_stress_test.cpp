@@ -44,7 +44,7 @@ HWND Surface(HWND owner) {
         DWORD process = 0;
         GetWindowThreadProcessId(window, &process);
         if (process == GetCurrentProcessId() &&
-            GetPropW(window, L"LumeGlassSurfaceOwner") == value.owner) {
+            GetPropW(window, L"silent0flame.verse.GlassSurfaceOwner") == value.owner) {
             value.result = window;
             return FALSE;
         }
@@ -79,7 +79,7 @@ LRESULT CALLBACK FixtureProcedure(HWND window, UINT message, WPARAM w, LPARAM l)
     }
     wchar_t className[64]{};
     const bool manager = GetClassNameW(window, className, 64) &&
-                         wcscmp(className, L"LumeOriginalPageWindow") == 0;
+                         wcscmp(className, L"silent0flame.verse.OriginalPageWindow") == 0;
     if (manager && (message == WM_MOUSEACTIVATE ||
         (message == WM_ACTIVATE && LOWORD(w) != WA_INACTIVE)))
         desktop_level::ManagerSelected();
@@ -226,7 +226,7 @@ void CheckLayer(const std::array<HWND, 3>& owners, HWND manager, const char* sta
     };
     const auto fixedSurface = [&](HWND owner) -> HWND {
         for (const auto candidate : fixedOrder)
-            if (GetPropW(candidate, L"LumeGlassSurfaceOwner") == owner) return candidate;
+            if (GetPropW(candidate, L"silent0flame.verse.GlassSurfaceOwner") == owner) return candidate;
         return nullptr;
     };
     const auto managerGlass = syntheticManagerGlass ? fixedSurface(manager) : nullptr;
@@ -256,7 +256,7 @@ void CheckLayer(const std::array<HWND, 3>& owners, HWND manager, const char* sta
                 wchar_t name[96]{}; GetClassNameW(actual, name, 96); ++listed;
                 std::wcerr << L"fixed z: rank=" << fixedRank(actual) << L" hwnd=" << actual << L" class=" << name
                            << L" owner=" << GetWindow(actual, GW_OWNER)
-                           << L" materialOwner=" << GetPropW(actual, L"LumeGlassSurfaceOwner") << L'\n';
+                           << L" materialOwner=" << GetPropW(actual, L"silent0flame.verse.GlassSurfaceOwner") << L'\n';
             }
             if (omitted) std::cerr << "fixed z: omitted visible own windows=" << omitted << '\n';
             std::cerr << "layer violation at " << stage << ": widget=" << owner
@@ -281,7 +281,7 @@ void CheckLayer(const std::array<HWND, 3>& owners, HWND manager, const char* sta
                 wchar_t name[96]{}; GetClassNameW(actual, name, 96);
                 std::wcerr << L"z " << actual << L" " << name << L" visible=" << IsWindowVisible(actual)
                            << L" owner=" << GetWindow(actual, GW_OWNER)
-                           << L" materialOwner=" << GetPropW(actual, L"LumeGlassSurfaceOwner") << L'\n';
+                           << L" materialOwner=" << GetPropW(actual, L"silent0flame.verse.GlassSurfaceOwner") << L'\n';
             }
             throw std::runtime_error("a delayed widget or real glass surface crossed the manager");
         }
@@ -296,7 +296,7 @@ void Run() {
     const auto instance = GetModuleHandleW(nullptr);
     Register(instance, L"LumeWidgetStressDesktopHost");
     Register(instance, L"SHELLDLL_DefView");
-    Register(instance, L"LumeOriginalPageWindow");
+    Register(instance, L"silent0flame.verse.OriginalPageWindow");
     FixtureWindow host{CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         L"LumeWidgetStressDesktopHost", L"Isolated desktop host", WS_POPUP | WS_VISIBLE,
         80, 80, 1000, 680, nullptr, nullptr, instance, nullptr)};
@@ -342,7 +342,7 @@ void Run() {
                Surface(calendar.Handle()) && IsWindowVisible(Surface(calendar.Handle()));
     }, 10000), "real LumeGlass surfaces become ready and visible");
 
-    FixtureWindow manager{CreateWindowExW(WS_EX_APPWINDOW, L"LumeOriginalPageWindow",
+    FixtureWindow manager{CreateWindowExW(WS_EX_APPWINDOW, L"silent0flame.verse.OriginalPageWindow",
         L"Isolated manager", WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX | WS_VISIBLE,
         100, 100, 900, 560, nullptr, nullptr, instance, nullptr)};
     Check(manager.handle != nullptr, "create isolated manager");

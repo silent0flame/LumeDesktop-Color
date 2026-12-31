@@ -22,7 +22,7 @@ MusicSnapshot Sample() {
     snapshot.session = 42; snapshot.revision = 1; snapshot.status = PlaybackStatus::Playing;
     snapshot.playing = true;
     lume::music::Track track;
-    track.id = "native-track"; track.title = "Lume Music - \xe4\xb8\xad\xe6\x96\x87\xe6\xb5\x8b\xe8\xaf\x95";
+    track.id = "native-track"; track.title = "verse Music - \xe4\xb8\xad\xe6\x96\x87\xe6\xb5\x8b\xe8\xaf\x95";
     track.artist = "Artist"; track.album = "Album"; track.duration = 180;
     track.source = "must-not-open.wav";
     snapshot.current = track; snapshot.queue.push_back(track); snapshot.position = 25;
@@ -32,7 +32,7 @@ HWND OwnedMediaHost() {
     HWND found = nullptr;
     EnumThreadWindows(GetCurrentThreadId(), [](HWND hwnd, LPARAM value) -> BOOL {
         wchar_t name[64]{};
-        if (GetClassNameW(hwnd, name, 64) && std::wstring(name) == L"LumeMusicMediaDispatch" &&
+        if (GetClassNameW(hwnd, name, 64) && std::wstring(name) == L"silent0flame.verse.MusicMediaDispatch" &&
             GetPropW(hwnd, kMediaOwner)) {
             *reinterpret_cast<HWND*>(value) = hwnd; return FALSE;
         }
@@ -306,6 +306,10 @@ int main(int argc, char** argv) {
         Expect(!ArtworkBytes(png).empty(), "合法 base64 被拒绝");
         const auto image = DecodeCover(ArtworkBytes(png));
         Expect(image && image->width == 1, "内存 PNG 解码失败");
+        MusicDesktopCover shared;
+        const auto first = shared.Resolve(png);
+        Expect(first && shared.Resolve(png) == first, "external widgets share the decoded cover");
+        Expect(!shared.Resolve({}) && shared.Resolve(png) != first, "clearing an external cover invalidates the cache");
         const auto bytes = ArtworkBytes(png);
         for (const auto& [url, provider] : {
                  std::pair{"https://p1.music.126.net/song.jpg?param=256y256", lume::music::auth::Provider::Netease},

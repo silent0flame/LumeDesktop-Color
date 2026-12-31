@@ -60,8 +60,8 @@ public:
     std::string LastError() const;
     bool SetVolume(std::uint64_t displayId, int volume);
     bool SetFit(std::uint64_t displayId, bool cover);
-    // Actor-only, transactional across active displays; later starts/recovery
-    // inherit the last successful value. Each IPC phase has a shared deadline.
+    // Compatibility entry point. The session owns fullscreen pause policy.
+    // Only checks actor ownership and cancellation. Neither value changes mpv.
     bool SetBalancedMode(bool enabled);
     // Only the in-process protected-media server may register this capability.
     // The prefix must be an exact numeric loopback origin and opaque path.

@@ -21,7 +21,7 @@ HWND Menu(DWORD thread, HWND owner) {
     EnumThreadWindows(thread,[](HWND window,LPARAM context) -> BOOL {
         auto& state = *reinterpret_cast<Search*>(context);
         wchar_t name[64]{}; GetClassNameW(window,name,64);
-        if (std::wstring(name) != L"LumeWidgetMenuWindow" ||
+        if (std::wstring(name) != L"silent0flame.verse.WidgetMenuWindow" ||
             GetWindow(window,GW_OWNER) != state.owner) return TRUE;
         state.result = window; return FALSE;
     },reinterpret_cast<LPARAM>(&search));

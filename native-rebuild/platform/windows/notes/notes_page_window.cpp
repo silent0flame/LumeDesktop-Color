@@ -24,9 +24,9 @@
 namespace lume::platform::windows {
 using namespace webview_detail;
 namespace {
-constexpr wchar_t kClass[] = L"LumeNotesWindow";
-constexpr wchar_t kStickyClass[] = L"LumeStickyNoteWindow";
-constexpr wchar_t kAcrylicClass[] = L"LumeNotesAcrylicSurface";
+constexpr wchar_t kClass[] = L"silent0flame.verse.NotesWindow";
+constexpr wchar_t kStickyClass[] = L"silent0flame.verse.StickyNoteWindow";
+constexpr wchar_t kAcrylicClass[] = L"silent0flame.verse.NotesAcrylicSurface";
 constexpr int kContextMenu = -20;
 constexpr wchar_t kPageUrl[] = L"https://lume.local/notes.html";
 constexpr UINT kDeliver = WM_APP + 0x6e1;
@@ -49,7 +49,7 @@ std::filesystem::path ProfileDirectory() {
     PWSTR local = nullptr;
     if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local)))
         return {};
-    const auto path = std::filesystem::path(local) / L"Lume" / L"WebView2";
+    const auto path = std::filesystem::path(local) / L"silent0flame.verse" / L"WebView2";
     CoTaskMemFree(local);
     return path;
 }
@@ -380,7 +380,7 @@ struct NotesPageWindow::State : std::enable_shared_from_this<State> {
     }
     void Fail() {
         if (hwnd && !closing)
-            MessageBoxW(hwnd, L"便签页面无法加载，请检查 WebView2 Runtime 与安装包内的界面资源。", L"Lume 便签",
+            MessageBoxW(hwnd, L"便签页面无法加载，请检查 WebView2 Runtime 与安装包内的界面资源。", L"verse 便签",
                         MB_OK | MB_ICONWARNING);
         if (hwnd)
             DestroyWindow(hwnd);
@@ -681,7 +681,7 @@ bool NotesPageWindow::Open(HINSTANCE instance, MessageHandler onMessage, std::fu
     const int width = std::min(MulDiv(state->Compact() ? preferences.width : 1100, static_cast<int>(dpiX), 96), static_cast<int>(area.right - area.left));
     const int height = std::min(MulDiv(state->Compact() ? preferences.height : 720, static_cast<int>(dpiX), 96), static_cast<int>(area.bottom - area.top));
     const bool placed = state->Compact() && preferences.placed;
-    const HWND hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"Lume 便签", WS_POPUP,
+    const HWND hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"verse 便签", WS_POPUP,
                                       placed ? std::clamp(preferences.x, static_cast<int>(area.left), static_cast<int>(area.right) - width) : area.left + (area.right - area.left - width) / 2,
                                       placed ? std::clamp(preferences.y, static_cast<int>(area.top), static_cast<int>(area.bottom) - height) : area.top + (area.bottom - area.top - height) / 2, width, height, nullptr, nullptr,
                                       instance, state.get());

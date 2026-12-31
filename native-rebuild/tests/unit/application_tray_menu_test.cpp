@@ -95,10 +95,9 @@ void Scenario() {
     HHOOK activation = SetWindowsHookExW(WH_CBT, PreventActivation, nullptr, GetCurrentThreadId());
     Check(trace && activation, "install isolated menu observation and activation hooks");
     std::vector<TrayAction> actions;
-    ApplicationTray tray;
-    // Explorer is absent on the isolated desktop. The actual callback HWND is
-    // enough to test the production menu without adding an icon to the user's tray.
-    tray.Create(GetModuleHandleW(nullptr), [&](TrayAction action) { actions.push_back(action); });
+    ApplicationTray tray(ApplicationTray::VerificationBackend());
+    Check(tray.Create(GetModuleHandleW(nullptr), [&](TrayAction action) { actions.push_back(action); }),
+          "register the real callback HWND with the isolated tray backend");
     Check(tray.Window() && !IsWindowVisible(tray.Window()), "real tray callback owner remains hidden");
     if (!tray.Window()) return;
     const auto callback = [&](UINT message, int down, Operation operation, TrayAction expected) {

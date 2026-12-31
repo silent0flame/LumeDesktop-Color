@@ -108,25 +108,18 @@ try {
     assert.equal(await page.evaluate(()=>harness.commands.filter(command=>
       command?.scope==='account' && command.action==='logout').length),2,'退出失败后可以再次点击重试');
     await page.evaluate(()=>harness.accountSnapshot({status:'signed-out',profile:null,error:'local-logout'}));
-    assert.equal(await page.locator('[data-lume-account-label]').textContent(),'登录');
+    assert.equal(await page.locator('[data-lume-account-label]').textContent(),'账户');
     await page.evaluate(()=>harness.accountSnapshot({status:'signed-in',error:'',
       profile:{id:'test-user',displayName:'测试用户',avatarUrl:'',vip:true,vipExpiresAt:'2030-01-01T00:00:00Z'}}));
     assert.deepEqual(await page.locator('link[rel="stylesheet"]').evaluateAll(links=>links.map(link=>link.getAttribute('href'))),
       ['reference.css','titlebar.css','app.css','clock.css','calendar.css','radial.css','settings-frame.css','dynamic-island.css',
-        'island-notifications.css','island-tools.css','todo-board.css','lume-icons.css','application-settings.css','music.css','interaction-motion.css','settings-choice.css','theme.css']);
+        'island-notifications.css','island-tools.css','todo-board.css','lume-icons.css','application-settings.css','music.css','interaction-motion.css','settings-choice.css','theme.css','beauty-catalog.css','wallpaper-accent.css','wallpaper-folders.css']);
     await page.locator('[data-titlebar-settings]').click();
-    const updateReminders=page.getByRole('switch',{name:'更新提醒'});
-    assert.equal(await updateReminders.isChecked(),true,'旧快照默认开启更新提醒');
-    assert.equal(await updateReminders.locator('xpath=ancestor::div[contains(@class,"application-settings__field")]/preceding-sibling::div[1]//input').getAttribute('data-setting'),
-      'autostart','更新提醒紧跟开机启动');
-    await updateReminders.click();
-    assert.ok(await page.evaluate(()=>harness.commands.some(command=>command?.action==='updateReminders'&&command.value===false)));
-    await page.evaluate(()=>harness.settingsSnapshot({updateReminders:false}));
-    assert.equal(await updateReminders.isChecked(),false,'采用宿主确认的关闭状态');
+    assert.equal(await page.locator('[data-setting="updateReminders"]').isVisible(),false);
     await page.evaluate(()=>harness.settingsSnapshot({gamePrograms:['C:/Games/Example.exe']}));
     assert.equal(await page.locator('[data-game-settings]').count(),0);
     await page.locator('[data-settings-section="performance"]').click();
-    assert.equal(await page.locator('[data-performance-setting="fullscreenBehavior"]').isVisible(),true);
+    assert.equal(await page.locator('[data-performance-setting="fullscreenBehavior"] + [data-settings-choice-trigger]').isVisible(),true);
     await page.locator('[data-settings-section="general"]').click();
     await page.evaluate(()=>harness.settingsSnapshot({gamePrograms:[]}));
     for(const section of ['general','user',...(DIAGNOSTICS_ENABLED?['diagnostics']:[]),'support','about']) {
@@ -147,17 +140,17 @@ try {
       if(section==='general') {
         const surface=await page.locator(`[data-settings-panel="${section}"]`).evaluate(panel=>({
           descriptions:panel.querySelectorAll('.application-settings__description').length,
-          cards:[...panel.querySelectorAll('.application-settings__field')].map(card=>{
+          cards:[...panel.querySelectorAll('.application-settings__field:not([hidden])')].map(card=>{
             const box=card.getBoundingClientRect(),style=getComputedStyle(card);
             return {width:box.width,radius:parseFloat(style.borderRadius),background:style.backgroundColor};
           }),
           width:panel.clientWidth,
-          switches:[...panel.querySelectorAll('[role="switch"]')].map(control=>{
+          switches:[...panel.querySelectorAll('[role="switch"]')].filter(c=>!c.closest('[hidden]')).map(control=>{
             const box=control.getBoundingClientRect();return {width:box.width,height:box.height};
           }),
         }));
-        assert.equal(surface.descriptions,0,'general omits the explanatory small text');
-        assert.equal(surface.cards.length,7);
+        assert.equal(surface.descriptions,2,'data and wallpaper folder descriptions');
+        assert.equal(surface.cards.length,5);
         for(const card of surface.cards){assert.ok(Math.abs(card.width-surface.width)<1);assert.equal(card.radius,viewport.width<=820?22:26);assert.equal(card.background,'rgb(25, 27, 32)');}
         for(const control of surface.switches){assert.equal(control.width,34);assert.equal(control.height,20);}
         geometry.surface=surface;
@@ -169,10 +162,10 @@ try {
         assert.ok(geometry.avatar.x-5>=geometry.panel.x,
           `${viewport.width}：头像外侧 5px VIP 圆框不能被左侧滚动边界裁切`);
         await page.waitForFunction(()=>[...document.querySelectorAll('.application-account__avatar-badge img,.lume-titlebar__vip-badge img')].every(img=>img.complete&&img.naturalWidth===48));
-        const avatarGeometry=await page.locator('[data-lume-avatar-fallback] svg').boundingBox();
+        const avatarGeometry=await page.locator('[data-lume-avatar-fallback] .verse-logo').boundingBox();
         assert.equal(avatarGeometry.width,18);assert.equal(avatarGeometry.height,18);
         assert.equal(await page.locator('[data-lume-avatar-fallback]').innerHTML(),
-          await page.locator('[data-account-avatar-fallback]').innerHTML(),'顶部和设置页共用 Lume 图标');
+          await page.locator('[data-account-avatar-fallback]').innerHTML(),'顶部和设置页共用 verse 图标');
         await page.locator('.lume-titlebar__login').click();
         await page.screenshot({path:path.join(output,`${viewport.width}-account-menu.png`)});
         await page.keyboard.press('Escape');
@@ -302,7 +295,7 @@ try {
     });
     assert.equal(await page.locator('[data-settings-action="installUpdate"]').isVisible(),false);
     assert.equal(await page.locator('[data-settings-action="downloadUpdate"]').isVisible(),false);
-    assert.equal(await page.locator('[data-lume-account-label]').textContent(),'Sign in');
+    assert.equal(await page.locator('[data-lume-account-label]').textContent(),'Account');
     await page.screenshot({path:path.join(output,`${viewport.width}-en-incompatible.png`)});
     await page.close();
   }

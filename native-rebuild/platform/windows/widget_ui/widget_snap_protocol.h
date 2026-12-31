@@ -6,8 +6,8 @@ namespace lume::platform::windows::widget_snap {
 // Cross-widget edge highlighting only. No calendar/clock model dependency.
 inline constexpr UINT Message=WM_APP+0x6a4;
 inline constexpr UINT CancelMessage=Message+1;
-inline constexpr wchar_t Capability[]=L"LumeWidgetSnapProtocol";
-inline constexpr wchar_t ActiveEdges[]=L"LumeWidgetSnapEdges";
+inline constexpr wchar_t Capability[]=L"silent0flame.verse.WidgetSnapProtocol";
+inline constexpr wchar_t ActiveEdges[]=L"silent0flame.verse.WidgetSnapEdges";
 inline constexpr unsigned Left=1,Right=2,Top=4,Bottom=8,Linger=16;
 inline bool Compatible(HWND window) {return GetPropW(window,Capability)!=nullptr;}
 inline void BeginInteraction(HWND owner) {

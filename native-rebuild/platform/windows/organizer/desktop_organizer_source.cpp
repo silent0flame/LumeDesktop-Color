@@ -116,7 +116,7 @@ struct DesktopOrganizerSource::Impl {
     }
     bool Start(){
         if(window)return true;
-        WNDCLASSEXW cls{};cls.cbSize=sizeof(cls);cls.hInstance=instance;cls.lpfnWndProc=Procedure;cls.lpszClassName=L"LumeDesktopOrganizerSource";
+        WNDCLASSEXW cls{};cls.cbSize=sizeof(cls);cls.hInstance=instance;cls.lpfnWndProc=Procedure;cls.lpszClassName=L"silent0flame.verse.DesktopOrganizerSource";
         if(!RegisterClassExW(&cls)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return false;
         window=CreateWindowExW(0,cls.lpszClassName,L"",0,0,0,0,0,HWND_MESSAGE,nullptr,instance,this);
         if(!window)return false;

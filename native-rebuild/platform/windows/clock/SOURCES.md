@@ -1,10 +1,7 @@
-# Native clock typography
+# verse clock styles · 2026-12-31
 
-Clock typography, positioning, colors, and format follow the original Welfare,
-Mond, and Inside Dream Clock.ini files. Original font files and skin provenance
-are staged under `ui/assets/fonts` and `ui/assets/sources` respectively. DirectWrite
-loads those files into a private collection, including the original OTF fonts.
-
-The original native menus and editors are reused through the independent
-`lume-widget-ui` library in `../widget_ui`. Their source attribution and GPL license
-are retained in that directory rather than owned by the clock implementation.
+Daybreak, Shoreline and Beacon are new compositions using Windows system fonts
+via DirectWrite. No font binary or external skin is required. The serialized
+IDs `welfare`, `mond` and `insideDream` and their enum values are retained solely
+for saved preferences and the WebView bridge. The 400 × 190 strip, legacy size,
+DPI scaling, hit surface, material, tint and opacity remain host-controlled.

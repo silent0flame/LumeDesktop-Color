@@ -814,7 +814,7 @@ struct DynamicIslandSession::Impl {
     bool EnsureToolsWake(){
         if(toolsWakeWindow)return true;
         WNDCLASSW type{};type.hInstance=instance;type.lpfnWndProc=ToolsWakeProcedure;
-        type.lpszClassName=L"LumeIslandToolsDispatch";
+        type.lpszClassName=L"silent0flame.verse.IslandToolsDispatch";
         if(!RegisterClassW(&type)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return false;
         toolsWakeWindow=CreateWindowExW(0,type.lpszClassName,L"",0,0,0,0,0,HWND_MESSAGE,nullptr,instance,this);
         return toolsWakeWindow!=nullptr;
@@ -966,7 +966,7 @@ struct DynamicIslandSession::Impl {
             return;
         }
         WNDCLASSW type{};type.hInstance=instance;type.lpfnWndProc=NotificationWakeProcedure;
-        type.lpszClassName=L"LumeIslandNotificationDispatch";
+        type.lpszClassName=L"silent0flame.verse.IslandNotificationDispatch";
         if(!RegisterClassW(&type)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return;
         static std::atomic<WPARAM> nextCookie{1};
         notificationWakeCookie=nextCookie.fetch_add(1,std::memory_order_relaxed);
@@ -1037,7 +1037,7 @@ struct DynamicIslandSession::Impl {
             if(reminder.kind==IslandReminderKind::OffWork&&reminder.style=="squidward"){
                 auto voice=std::make_shared<ReminderVoice>();voice->playback=options.reminderVoice;voice->level=options.reminderVoiceLevel;
                 voice->position=options.reminderVoicePosition;
-                notice.icon="off-work-squidward";notice.immediate=true;notice.durationMs=18000;
+                notice.icon="off-work-squidward";notice.immediate=true;notice.durationMs=NotificationAudio::DurationMilliseconds;
                 notice.presented=[voice](bool visible){voice->Present(visible);};
                 notice.audioLevel=[voice]{return voice->Level();};
                 notice.audioPlaying=[voice]{return voice->Playing();};
@@ -1571,7 +1571,7 @@ bool DynamicIslandSession::ShowUpdateNotice(const std::string& version) {
     const auto displayVersion = lume::text::Wide(version);
     if (displayVersion.empty()) return false;
     IslandNotification notice{"update-" + version,
-        impl_->english ? L"LumeDesktop update available" : L"LumeDesktop 有新版本",
+        impl_->english ? L"verse update available" : L"verse 有新版本",
         impl_->english ? L"Version " + displayVersion + L" · Click for details" : L"版本 " + displayVersion + L" · 点击查看更新",
         impl_->options.openUpdateSettings, "update", "lume-update"};
     // The scheduling ledger counts only a popup actually shown. If the island

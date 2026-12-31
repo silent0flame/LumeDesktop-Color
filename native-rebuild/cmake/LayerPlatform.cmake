@@ -132,13 +132,13 @@ find_program(LUME_POWERSHELL NAMES pwsh powershell REQUIRED)
 file(GLOB_RECURSE LUME_MATERIAL_SOURCES CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/platform/windows/material/*")
 list(FILTER LUME_MATERIAL_SOURCES EXCLUDE REGEX "/acrylic_background\\.(cpp|h)$")
-add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/LumeGlass.dll" "${CMAKE_BINARY_DIR}/LumeGlass.NOTICE"
+add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/verseGlass.dll" "${CMAKE_BINARY_DIR}/verseGlass.NOTICE"
   BYPRODUCTS "${CMAKE_BINARY_DIR}/material-shader-bytecode.h"
   COMMAND "${LUME_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File
     "${CMAKE_CURRENT_SOURCE_DIR}/platform/windows/material/build-material.ps1" -OutputDirectory "${CMAKE_BINARY_DIR}"
-  DEPENDS ${LUME_MATERIAL_SOURCES}
+  DEPENDS ${LUME_MATERIAL_SOURCES} platform/windows/wallpaper/static_image.cpp platform/windows/wallpaper/static_image.h
   VERBATIM)
-add_custom_target(lume-material-dll ALL DEPENDS "${CMAKE_BINARY_DIR}/LumeGlass.dll" "${CMAKE_BINARY_DIR}/LumeGlass.NOTICE")
+add_custom_target(lume-material-dll ALL DEPENDS "${CMAKE_BINARY_DIR}/verseGlass.dll" "${CMAKE_BINARY_DIR}/verseGlass.NOTICE")
 
 add_library(lume-widget-material STATIC platform/windows/material/widget_material_runtime.cpp)
 target_include_directories(lume-widget-material PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

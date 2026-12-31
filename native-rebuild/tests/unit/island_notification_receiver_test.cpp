@@ -189,7 +189,7 @@ int main(int argc, char** argv) {
                      __LINE__, 12000);
         Check(receiver.Snapshot().wechat == "disabled");
         if (receiver.Snapshot().qq == "attention") {
-            const auto hook = FindWindowForProcess(GetCurrentProcessId(), L"LumeIslandNotificationReceiver");
+            const auto hook = FindWindowForProcess(GetCurrentProcessId(), L"silent0flame.verse.IslandNotificationReceiver");
             Check(hook != nullptr);
             SendAttention(hook, hook);
             Check(receiver.Drain().empty());
@@ -203,12 +203,12 @@ int main(int argc, char** argv) {
         Eventually([&] { return receiver.Snapshot().wechat == "listening"; });
         Check(receiver.Snapshot().qq == "disabled");
         Check(!receiver.Snapshot().qqRealtime);
-        const auto hook = FindWindowForProcess(GetCurrentProcessId(), L"LumeIslandNotificationReceiver");
+        const auto hook = FindWindowForProcess(GetCurrentProcessId(), L"silent0flame.verse.IslandNotificationReceiver");
         Check(hook != nullptr);
         SendAttention(hook, fixture.window);
         Check(receiver.Drain().empty());
         receiver.Configure({});
-        Eventually([&] { return FindWindowForProcess(GetCurrentProcessId(), L"LumeIslandNotificationReceiver") == nullptr; });
+        Eventually([&] { return FindWindowForProcess(GetCurrentProcessId(), L"silent0flame.verse.IslandNotificationReceiver") == nullptr; });
         Check(receiver.Snapshot().qq == "disabled" && receiver.Snapshot().wechat == "disabled");
     }
     {
@@ -219,7 +219,7 @@ int main(int argc, char** argv) {
         receiver.SetWakeTarget(probe.window, ReceiverWakeMessage, 17);
         receiver.Configure({true, false, true, false});
         Eventually([&] { return receiver.Snapshot().wechat == "listening"; });
-        auto hook = FindWindowForProcess(GetCurrentProcessId(), L"LumeIslandNotificationReceiver");
+        auto hook = FindWindowForProcess(GetCurrentProcessId(), L"silent0flame.verse.IslandNotificationReceiver");
         Check(hook != nullptr);
         SendAttention(hook, fixture.window);
         Eventually([&] { return probe.count == 1; });
@@ -234,7 +234,7 @@ int main(int argc, char** argv) {
         receiver.Configure({});
         receiver.Configure({true, false, true, false});
         Eventually([&] { return receiver.Snapshot().wechat == "listening"; });
-        hook = FindWindowForProcess(GetCurrentProcessId(), L"LumeIslandNotificationReceiver");
+        hook = FindWindowForProcess(GetCurrentProcessId(), L"silent0flame.verse.IslandNotificationReceiver");
         Check(hook != nullptr);
         SendAttention(hook, fixture.window);
         PumpMessages(); Check(probe.count == 1);
@@ -253,7 +253,7 @@ int main(int argc, char** argv) {
         receiver.SetWakeTarget(probe.window, ReceiverWakeMessage, 41);
         receiver.Configure({true, false, true, false});
         PumpMessages(); Check(probe.count == 2);
-        Check(FindWindowForProcess(GetCurrentProcessId(), L"LumeIslandNotificationReceiver") == nullptr);
+        Check(FindWindowForProcess(GetCurrentProcessId(), L"silent0flame.verse.IslandNotificationReceiver") == nullptr);
     }
     receiver.Shutdown();
     Check(receiver.Drain().empty());

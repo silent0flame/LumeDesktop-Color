@@ -23,6 +23,18 @@ namespace lume::platform::windows {
 namespace {
 using namespace winrt::Windows::Media::Control;
 std::wstring Safe(winrt::hstring value) { return value.c_str() ? std::wstring(value.c_str()) : std::wstring{}; }
+
+// An empty key means there is no readable track. Keep the current thumbnail
+// across pause/resume and repeated polls, including its late-artwork backoff.
+void SelectThumbnail(ThumbnailRetry& retry, std::string& artwork, const std::wstring& key = {}) {
+    if (key == retry.key) return;
+    if (key.empty()) retry = {};
+    else retry.Select(key);
+    // Thumbnail returns a new string, so the previous allocation cannot be
+    // reused. clear() would keep it while stopped or awaiting a control poll.
+    std::string{}.swap(artwork);
+}
+
 std::string Thumbnail(GlobalSystemMediaTransportControlsSessionMediaProperties const& properties) {
     try {
         auto reference = properties.Thumbnail();
@@ -79,7 +91,7 @@ struct SystemMediaSession::Impl {
             using Manager = GlobalSystemMediaTransportControlsSessionManager;
             MediaSessionCache<Manager> sessions;
             CloudMusicProgress progress;
-            std::wstring artworkKey;
+            ThumbnailRetry thumbnail;
             std::string artwork;
             for (;;) {
                 std::deque<dynamic_island::Action> pending;
@@ -105,7 +117,8 @@ struct SystemMediaSession::Impl {
                         else if (action == dynamic_island::Action::Next) session.TrySkipNextAsync().get();
                     }
                     GlobalSystemMediaTransportControlsSessionPlaybackInfo info{nullptr};
-                    auto media = Read(session, artworkKey, artwork, info, intent.has_value());
+                    auto media = Read(session, thumbnail, artwork, info, intent.has_value());
+                    if (!media) SelectThumbnail(thumbnail, artwork);
                     bool canToggle = false, canSet = false;
                     if (intent && media && info) {
                         const auto buttons = info.Controls();
@@ -152,6 +165,7 @@ struct SystemMediaSession::Impl {
                     }
                 } catch (...) {
                     sessions.Reset();
+                    SelectThumbnail(thumbnail, artwork);
                     if (intent) diag::Log("media", "Playback session query failed");
                     std::lock_guard lock(mutex);
                     latest.reset();
@@ -163,7 +177,7 @@ struct SystemMediaSession::Impl {
     }
 
     static std::optional<dynamic_island::Media> Read(const GlobalSystemMediaTransportControlsSession& session,
-            std::wstring& artworkKey, std::string& artwork, GlobalSystemMediaTransportControlsSessionPlaybackInfo& info,
+            ThumbnailRetry& thumbnail, std::string& artwork, GlobalSystemMediaTransportControlsSessionPlaybackInfo& info,
             bool controlling) {
         if (!session) return {};
         using Status = GlobalSystemMediaTransportControlsSessionPlaybackStatus;
@@ -191,8 +205,11 @@ struct SystemMediaSession::Impl {
         const auto key = app + L"\n" + media.title + L"\n" + media.artist;
         // Missing artwork can take much longer to open than a transport
         // request. Retry on the first ordinary poll instead of blocking it.
-        if (key != artworkKey) { artworkKey = key; artwork.clear(); }
-        if (artwork.empty() && !controlling) artwork = Thumbnail(properties);
+        SelectThumbnail(thumbnail, artwork, key);
+        if (artwork.empty() && !controlling && thumbnail.Due(key, GetTickCount64())) {
+            artwork = Thumbnail(properties);
+            if (artwork.empty()) thumbnail.Miss(key, GetTickCount64());
+        }
         media.artwork = artwork;
         media.playing = status == Status::Playing;
         const auto reading = ReadMediaTimeline(

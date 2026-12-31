@@ -2,7 +2,10 @@
 
 namespace lume::platform::windows::taskbar_visibility {
 namespace {
-constexpr wchar_t OwnerMark[] = L"Lume.Taskbar.FullyHidden.v1";
+constexpr wchar_t OwnerMark[] = L"silent0flame.verse.Taskbar.FullyHidden.v1";
+// A legacy instance may still have a recovery journal even after a crash.
+// Never claim its marker or record its hidden state as our own original.
+constexpr wchar_t LegacyMark[] = L"Lume.Taskbar.FullyHidden.v1";
 bool SetStyle(HWND window, LONG_PTR style) {
     SetLastError(ERROR_SUCCESS);
     return SetWindowLongPtrW(window, GWL_EXSTYLE, style) != 0 || GetLastError() == ERROR_SUCCESS;
@@ -16,7 +19,7 @@ bool LooksHidden(HWND window) {
     return GetLayeredWindowAttributes(window, &key, &alpha, &flags) && (flags & LWA_ALPHA) && alpha == 0;
 }
 bool Capture(HWND window, taskbar::Visibility& out) {
-    if (!IsWindow(window)) return false;
+    if (!IsWindow(window) || GetPropW(window, LegacyMark)) return false;
     out.extendedStyle = static_cast<std::uint32_t>(GetWindowLongPtrW(window, GWL_EXSTYLE));
     out.visible = IsWindowVisible(window) != FALSE;
     if (GetPropW(window, OwnerMark) && LooksHidden(window)) {
@@ -34,7 +37,7 @@ bool Capture(HWND window, taskbar::Visibility& out) {
     return true;
 }
 bool Hide(HWND window) {
-    if (!IsWindow(window)) return false;
+    if (!IsWindow(window) || GetPropW(window, LegacyMark)) return false;
     const auto style = GetWindowLongPtrW(window, GWL_EXSTYLE);
     const auto hiddenStyle = style | WS_EX_LAYERED | WS_EX_TRANSPARENT;
     if (!GetPropW(window, OwnerMark) && !LooksHidden(window) &&
@@ -49,7 +52,7 @@ bool Hide(HWND window) {
     return !IsWindowVisible(window) || ShowWindowAsync(window, SW_HIDE) != FALSE;
 }
 bool Restore(HWND window, const taskbar::Visibility& original) {
-    if (!IsWindow(window)) return false;
+    if (!IsWindow(window) || GetPropW(window, LegacyMark)) return false;
     constexpr LONG_PTR mask = WS_EX_LAYERED | WS_EX_TRANSPARENT;
     const auto style = GetWindowLongPtrW(window, GWL_EXSTYLE);
     if (!SetStyle(window, (style & ~mask) | (original.extendedStyle & mask))) return false;

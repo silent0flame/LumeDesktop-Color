@@ -65,7 +65,8 @@ LPARAM DockAt(const DockWindow& dock, float x, float y) {
     RECT layer{};
     GetWindowRect(dock.Handle(), &layer);
     const RECT& bar = restBar;
-    const float scale = Scale(dock.Handle());
+    // The Dock fits to its monitor. Its effective scale can differ from the HWND's DPI.
+    const float scale = (bar.bottom - bar.top) / DockWindow::BarHeight;
     return MAKELPARAM(static_cast<int>(std::lround(bar.left - layer.left + x * scale)),
                       static_cast<int>(std::lround(bar.top - layer.top + y * scale)));
 }
@@ -73,6 +74,53 @@ LPARAM IconAt(const DockWindow& dock, std::size_t index, int dx = 0) {
     RECT icon = dock.IconBounds(index), layer{};
     GetWindowRect(dock.Handle(), &layer);
     return MAKELPARAM((icon.left + icon.right) / 2 - layer.left + dx, (icon.top + icon.bottom) / 2 - layer.top);
+}
+void HoverEntry(DockWindow& dock, const std::vector<Item>& items, const unsigned& reads) {
+    // Dispatch only the queued redraw, before allowing any clock tick through.
+    // This tests scheduling without a wall-clock threshold on busy machines.
+    const auto redraw = [&] {
+        constexpr UINT paint = WM_APP + 0x7c3;  // DockWindow's PaintMessage
+        MSG message{};
+        if (!PeekMessageW(&message, dock.Handle(), paint, paint, PM_REMOVE)) return false;
+        DispatchMessageW(&message);
+        return true;
+    };
+    const auto enter = [&](std::size_t i) { SendMessageW(dock.Handle(), WM_MOUSEMOVE, 0, IconAt(dock, i)); };
+    const auto leave = [&] { SendMessageW(dock.Handle(), WM_MOUSELEAVE, 0, 0); };
+    leave();
+    Pump(700);
+    Check(!dock.Animating(), "hover entry starts with a paused clock");
+    const auto before = reads;
+    enter(4);
+    leave();
+    Check(redraw() && dock.ScaleOf(4) == 1.f, "leaving before dispatch never paints a magnified icon");
+    const auto single = reads - before;
+    Pump(100);
+    enter(4);
+    SendMessageW(dock.Handle(), WM_CANCELMODE, 0, 0);
+    Check(redraw() && !dock.Animating() && dock.ScaleOf(4) == 1.f, "cancel invalidates a queued hover");
+    enter(4);
+    dock.Stop();
+    Check(dock.Show(items, false), "recreate Dock with a hover redraw outstanding");
+    Pump(100);
+    Check(!dock.Animating() && dock.ScaleOf(4) == 1.f, "recreated Dock has no stale hover");
+
+    const auto idle = reads;
+    Pump(80);
+    Check(reads == idle, "idle Dock has no recurring hover redraw");
+    dock.RequestPaint();
+    enter(0);
+    for (int i = 0; i < 32; ++i) enter(4);
+    Check(reads == idle && dock.ScaleOf(4) == 1.f, "pointer moves do not synchronously render");
+    const auto rest = dock.IconBounds(4);
+    Check(redraw() && single && reads - idle == single && !redraw(), "hover and pending icon changes share one redraw");
+    Check(dock.ScaleOf(0) == 1.f && dock.ScaleOf(4) > 1.f && dock.IconBounds(4).top < rest.top,
+          "first queued redraw grows the latest target before a clock tick");
+    enter(2);
+    Check(!redraw(), "follow-up movement stays on the frame clock");
+    leave();
+    Pump(700);
+    Check(!dock.Animating() && dock.ScaleOf(4) == 1.f, "hover exit settles and pauses the clock");
 }
 // Drags items[index] horizontally by `pixels` in small steps.
 void DragBy(const DockWindow& dock, std::size_t index, int pixels) {
@@ -218,7 +266,7 @@ int IsolatedOrganizerDrag() {
 }
 void SystemItemDrops() {
     const std::string binPath = "C:/Lume/bin.lnk";
-    const std::vector<Item> binItems{{Kind::Launchpad, {}, "Launchpad", false}, {Kind::Lume, {}, "Lume", true, 0},
+    const std::vector<Item> binItems{{Kind::Launchpad, {}, "Launchpad", false}, {Kind::Lume, {}, "verse", true, 0},
                                      {Kind::Pinned, "C:/Apps/a.exe", "A", false, 0}, {Kind::Pinned, binPath, "Bin", false, 1}};
     std::vector<std::string> recycled,pinned;std::string discarded;std::size_t placed=99;
     DockWindowPorts binPorts;
@@ -314,7 +362,7 @@ int main(int argc, char** argv) {
     const bool hoverOnly = argc == 2 && std::string_view(argv[1]) == "--hover-only";
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    {   // The Recycle Bin shortcut accepts dropped files; other shortcuts do not.
+    if (!hoverOnly) { // The hover fixture needs no shell shortcuts in the user's profile.
         using namespace lume::platform::windows;
         const auto bin=ShellLocationShortcut(L"::{645FF040-5081-101B-9F08-00AA002F954E}");
         const auto pc=ShellLocationShortcut(L"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}");
@@ -326,7 +374,7 @@ int main(int argc, char** argv) {
         CoUninitialize();
         return failures ? 1 : 0;
     }
-    const std::vector<Item> items{{Kind::Launchpad, {}, "Launchpad", false}, {Kind::Lume, {}, "Lume", true, 0},
+    const std::vector<Item> items{{Kind::Launchpad, {}, "Launchpad", false}, {Kind::Lume, {}, "verse", true, 0},
                                   {Kind::Pinned, "C:\\Apps\\a.exe", "A", true, 0}, {Kind::Pinned, "C:\\Apps\\b.exe", "B", false, 1},
                                   {Kind::Pinned, "C:\\Apps\\c.exe", "C", false, 2}, {Kind::Separator, {}, {}, false},
                                   {Kind::Running, "C:\\Apps\\d.exe", "D", true}};
@@ -350,18 +398,23 @@ int main(int argc, char** argv) {
     std::size_t activated = DockWindow::None, context = 99;
     std::tuple<std::size_t, std::size_t, std::size_t> moved{99, 99, 99};
     unsigned iconReads=0;
-    DockWindow dock(GetModuleHandleW(nullptr), {[&](const Item&)->std::shared_ptr<const WidgetBitmap>{++iconReads;return {};}, [&](std::size_t i) { activated = i; },
-                                                [&](std::size_t i, POINT) { context = i; },
-                                                [&](std::size_t index, std::size_t pinnedSlot, std::size_t lumePosition) {
-                                                    moved = {index, pinnedSlot, lumePosition};
-                                                }, {}});
+    DockWindowPorts ports;
+    ports.icon = [&](const Item&) -> std::shared_ptr<const WidgetBitmap> { ++iconReads; return {}; };
+    ports.activate = [&](std::size_t i) { activated = i; };
+    ports.context = [&](std::size_t i, POINT) { context = i; };
+    ports.place = [&](std::size_t index, std::size_t pinnedSlot, std::size_t lumePosition) {
+        moved = {index, pinnedSlot, lumePosition};
+    };
+    if (hoverOnly) ports.publishSlots = false;
+    DockWindow dock(GetModuleHandleW(nullptr), std::move(ports));
     Check(dock.Show(items, false), "dock shows");
     MONITORINFO monitor{};
     monitor.cbSize = sizeof(monitor);
     GetMonitorInfoW(MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY), &monitor);
     const RECT bounds = dock.ScreenBounds();
     restBar = bounds;
-    const int margin = MulDiv(static_cast<int>(DockWindow::BottomMargin), static_cast<int>(GetDpiForWindow(dock.Handle())), 96);
+    const int margin = MulDiv(static_cast<int>(DockWindow::BottomMargin), bounds.bottom - bounds.top,
+                              static_cast<int>(DockWindow::BarHeight));
     Check(std::abs(bounds.bottom - (monitor.rcWork.bottom - margin)) <= 1, "bar sits just above the work area bottom");
     Check(std::abs((bounds.left + bounds.right) / 2 - (monitor.rcWork.left + monitor.rcWork.right) / 2) <= 1, "bar is centred");
     Check(!(GetWindowLongPtrW(dock.Handle(), GWL_EXSTYLE) & WS_EX_TOPMOST), "dock is not topmost");
@@ -389,6 +442,7 @@ int main(int argc, char** argv) {
     implicit.hwnd = dock.BarHandle();
     SendMessageW(dock.BarHandle(), WM_WINDOWPOSCHANGING, 0, reinterpret_cast<LPARAM>(&implicit));
     Check((implicit.flags & SWP_NOZORDER) != 0, "glass bar rejects implicit z-order changes");
+    HoverEntry(dock, items, iconReads);
     // Hover magnifies the icon under the pointer more than its neighbours.
     SendMessageW(dock.Handle(), WM_MOUSEMOVE, 0, DockAt(dock, third.x + third.width / 2, 40));
     Pump(500);
@@ -524,7 +578,7 @@ int main(int argc, char** argv) {
     // context hit must remain independent of the visible array index.
     const std::vector<Item> movedItems{{Kind::Launchpad, {}, "Launchpad", false},
                                        {Kind::Pinned, "C:\\Apps\\a.exe", "A", false, 0},
-                                       {Kind::Lume, {}, "Lume", true, 1},
+                                       {Kind::Lume, {}, "verse", true, 1},
                                        {Kind::Pinned, "C:\\Apps\\b.exe", "B", false, 1}};
     Check(dock.Show(movedItems, appearance), "dock shows Lume in a non-fixed slot");Pump(800);
     SendMessageW(dock.Handle(), WM_LBUTTONDOWN, MK_LBUTTON, IconAt(dock, 1));
@@ -552,7 +606,7 @@ int main(int argc, char** argv) {
     // icon must not leave Lume in front of that icon after commit.
     const std::vector<Item> crossItems{{Kind::Launchpad, {}, "Launchpad", false},
                                        {Kind::Pinned, "C:\\Apps\\a.exe", "A", false, 0},
-                                       {Kind::Lume, {}, "Lume", true, 1},
+                                       {Kind::Lume, {}, "verse", true, 1},
                                        {Kind::Pinned, "C:\\Apps\\b.exe", "B", false, 1}};
     const auto centreOf = [&](std::size_t index) {
         const auto r = dock.IconBounds(index);
@@ -614,7 +668,7 @@ int main(int argc, char** argv) {
     Check(!dock.Handle() && !dock.BarHandle(), "stop destroys both windows");
     {
         const std::vector<Item> trayItems{{Kind::Launchpad, {}, "Launchpad", false},
-            {Kind::Lume, {}, "Lume", true, 0}, {Kind::Separator, {}, {}, false},
+            {Kind::Lume, {}, "verse", true, 0}, {Kind::Separator, {}, {}, false},
             {Kind::SystemTray, {}, "控制中心", false}};
         std::size_t trayActivated = DockWindow::None;
         DockWindowPorts trayPorts;
@@ -659,7 +713,7 @@ int main(int argc, char** argv) {
         };
         const int away = static_cast<int>(160 * Scale(out.Handle()));
         Check(dragUp(1, away, false), "a pinned icon dragged above the Dock is marked for removal");
-        HWND ghost = FixtureWindow(L"LumeNativeDockDragIcon");
+        HWND ghost = FixtureWindow(L"silent0flame.verse.NativeDockDragIcon");
         Check(ghost && IsWindowVisible(ghost), "the dragged icon follows the pointer outside the Dock");
         RECT ghostRect{};GetWindowRect(ghost, &ghostRect);RECT layer{};GetWindowRect(out.Handle(), &layer);
         Check(ghostRect.top < layer.top, "the dragged icon is drawn above the Dock's own window");
@@ -679,7 +733,7 @@ int main(int argc, char** argv) {
         out.Stop();
     }
     {   // A minimized window sits at the end of the Dock as a live thumbnail.
-        WNDCLASSW wc{};wc.lpfnWndProc=DefWindowProcW;wc.lpszClassName=L"LumeDockThumbnailFixture";wc.hbrBackground=static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH));
+        WNDCLASSW wc{};wc.lpfnWndProc=DefWindowProcW;wc.lpszClassName=L"silent0flame.verse.DockThumbnailFixture";wc.hbrBackground=static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH));
         RegisterClassW(&wc);
         HWND source = CreateWindowExW(0, wc.lpszClassName, L"Fixture", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 80, 80, 640, 400,
                                       nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
@@ -692,7 +746,7 @@ int main(int argc, char** argv) {
         Check(withWindow.size() == 4 && withWindow[2].kind == Kind::Separator && withWindow[3].kind == Kind::Window,
               "minimized windows follow a separator");
         DockWindowPorts thumbPorts;
-        thumbPorts.slotsName = L"Local\\Lume.Dock.Slots.test." + std::to_wstring(GetCurrentProcessId());
+        thumbPorts.slotsName = L"Local\\silent0flame.verse.Dock.Slots.test." + std::to_wstring(GetCurrentProcessId());
         DockWindow thumbs(GetModuleHandleW(nullptr), thumbPorts);
         DockAppearance thumbLook;thumbLook.frosted = true;
         if (std::getenv("LUME_DOCK_HOLD_MS")) thumbLook.bottomOffset = 160;  // above another dock, for screenshots
@@ -711,7 +765,7 @@ int main(int argc, char** argv) {
         if (const char* hold = std::getenv("LUME_DOCK_HOLD_MS")) Pump(static_cast<DWORD>(std::atoi(hold)));
         {   // Resting the pointer on it shows a larger live preview above the Dock.
             SendMessageW(thumbs.Handle(), WM_MOUSEMOVE, 0, IconAt(thumbs, 3));Pump(700);
-            HWND preview = FixtureWindow(L"LumeNativeDockPreview");
+            HWND preview = FixtureWindow(L"silent0flame.verse.NativeDockPreview");
             RECT previewRect{}, barRect{};
             if (preview) GetWindowRect(preview, &previewRect);
             GetWindowRect(thumbs.BarHandle(), &barRect);
@@ -721,7 +775,7 @@ int main(int argc, char** argv) {
             // Passing over it quickly and leaving the Dock never leaves a preview behind.
             SendMessageW(thumbs.Handle(), WM_MOUSEMOVE, 0, IconAt(thumbs, 3));Pump(60);
             SendMessageW(thumbs.Handle(), WM_MOUSELEAVE, 0, 0);Pump(700);
-            preview = FixtureWindow(L"LumeNativeDockPreview");
+            preview = FixtureWindow(L"silent0flame.verse.NativeDockPreview");
             Check(!preview || !IsWindowVisible(preview), "a preview never appears after the pointer has left");
         }
         withWindow.pop_back();withWindow.pop_back();

@@ -89,7 +89,7 @@ struct ProbePipe {
     ~ProbePipe() { if (pipe != INVALID_HANDLE_VALUE) CloseHandle(pipe); }
     bool Open(DWORD processId) {
         WIN32_FIND_DATAW entry{};
-        const auto search = FindFirstFileW(L"\\\\.\\pipe\\lume-native-mpv-*", &entry);
+        const auto search = FindFirstFileW(L"\\\\.\\pipe\\silent0flame.verse.mpv-*", &entry);
         if (search == INVALID_HANDLE_VALUE) return false;
         do {
             const auto name = L"\\\\.\\pipe\\" + std::wstring(entry.cFileName);

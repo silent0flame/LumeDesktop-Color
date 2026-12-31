@@ -44,7 +44,7 @@ HWND OwnPicker(HWND owner) {
     struct Search { HWND owner, found=nullptr; } search{owner};
     EnumThreadWindows(GetCurrentThreadId(),[](HWND hwnd,LPARAM data)->BOOL {
         auto& s=*reinterpret_cast<Search*>(data); wchar_t name[80]{}; GetClassNameW(hwnd,name,80);
-        if(std::wstring(name)==L"LumeWidgetColorPickerWindow" && GetWindow(hwnd,GW_OWNER)==s.owner) { s.found=hwnd;return FALSE; }return TRUE;
+        if(std::wstring(name)==L"silent0flame.verse.WidgetColorPickerWindow" && GetWindow(hwnd,GW_OWNER)==s.owner) { s.found=hwnd;return FALSE; }return TRUE;
     },reinterpret_cast<LPARAM>(&search)); return search.found;
 }
 std::function<void(HWND)> editorAction;
@@ -211,8 +211,8 @@ int main() {
         session.HandlePage(P::CalendarEnable,nullptr);session.Shutdown();
         Check(weatherRequests==std::vector<bool>({true,false,true,false,true,false}),"shutdown releases island weather");
     }
-    Check(platform::windows::GetCalendarPreferencesPath()==(local/L"Lume"/L"calendar-preferences.json").u8string(),"calendar path isolated from unchanged clock path");
-    Check(platform::windows::GetUiPreferencesPath()==(local/L"Lume"/L"ui-preferences.json").u8string(),"clock filename unchanged");
+    Check(platform::windows::GetCalendarPreferencesPath()==(local/L"silent0flame.verse"/L"calendar-preferences.json").u8string(),"calendar path isolated from unchanged clock path");
+    Check(platform::windows::GetUiPreferencesPath()==(local/L"silent0flame.verse"/L"ui-preferences.json").u8string(),"clock filename unchanged");
     std::cout<<"calendar_session_test artifacts="<<root.u8string()<<" result="<<(passed?"passed":"failed")<<'\n';
     return passed?0:1;
 }

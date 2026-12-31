@@ -193,7 +193,7 @@ int main() {
     WNDCLASSW wc{};
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.lpfnWndProc = Background;
-    wc.lpszClassName = L"LumeLaunchpadOpenProbeHost";
+    wc.lpszClassName = L"silent0flame.verse.LaunchpadOpenProbeHost";
     RegisterClassW(&wc);
     WNDCLASSW view{};
     view.hInstance = wc.hInstance; view.lpfnWndProc = DefWindowProcW; view.lpszClassName = L"SHELLDLL_DefView";
@@ -226,7 +226,7 @@ int main() {
     static LaunchpadWindow* iconTarget = nullptr;
     WNDCLASSW helperClass{};
     helperClass.hInstance = wc.hInstance;
-    helperClass.lpszClassName = L"LumeLaunchpadOpenProbeIcons";
+    helperClass.lpszClassName = L"silent0flame.verse.LaunchpadOpenProbeIcons";
     helperClass.lpfnWndProc = [](HWND h, UINT m, WPARAM w, LPARAM l) -> LRESULT {
         if (m == WM_APP + 1 && iconTarget) {
             const double start = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();

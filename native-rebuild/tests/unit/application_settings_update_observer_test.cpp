@@ -64,7 +64,7 @@ template<class Session> void Verify() {
               "future manifest fixture is newer than the compiled project version");
         ApplicationSettingsOptions options;
         options.verification = true;
-        options.testPorts = {std::make_shared<File>(), std::make_shared<Startup>(), transport, L"C:\\Lume\\LumeShell.exe"};
+        options.testPorts = {std::make_shared<File>(), std::make_shared<Startup>(), transport, L"C:\\verse\\verse.exe"};
         std::vector<std::pair<bool, ManifestResult>> observed;
         const auto owner = GetCurrentThreadId();
         Session session(GetModuleHandleW(nullptr), options, {}, [](bool) { return false; });
@@ -86,7 +86,7 @@ template<class Session> void Verify() {
         Check(Pump([&] { return !session.HasWork(); }) && observed.size() == 1, "one result per completed fetch");
         Check(observed[0].first && observed[0].second.update.version == transport->futureVersion &&
               observed[0].second.error == "update-incompatible", "manual source and raw manifest result survive unrelated runtime error");
-        Check(session.State().find(L"balanced-runtime") != std::wstring::npos, "update observation does not clear runtime failure");
+        Check(session.State().find(L"performance-runtime") != std::wstring::npos, "update observation does not clear runtime failure");
         transport->current = true;
         Check(session.RequestUpdateCheck(false) && Pump([&] { return !session.HasWork(); }), "background check completes");
         Check(observed.size() == 2 && !observed[1].first && observed[1].second.update.status == "current" &&

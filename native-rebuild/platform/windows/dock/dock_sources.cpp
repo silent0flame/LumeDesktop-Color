@@ -1,4 +1,5 @@
 #include "platform/windows/dock/dock_sources.h"
+#include "platform/windows/dock/dock_explorer.h"
 #include "platform/windows/dock/dock_animation_targets.h"
 #include "platform/windows/lume_window_ids.h"
 #include "platform/windows/organizer/organizer_drop_target.h"
@@ -107,20 +108,61 @@ bool TaskbarWindow(HWND window) {
     return pid && pid != GetCurrentProcessId();
 }
 using Microsoft::WRL::ComPtr;
-struct Window { HWND handle; std::string key, target, name; bool explorer; };
+bool ExplorerTarget(const std::string& executable) {
+    const auto path = OrganizerWide(executable);
+    return DockShellLocation(path) || !_wcsicmp(std::filesystem::path(path).filename().c_str(), L"explorer.exe");
+}
+// The main Dock groups by executable. Keep the per-window AppUserModelID
+// separately so a reused frame cannot redirect a stale preview or close.
+std::wstring FrameAppId(HWND window) {
+    ComPtr<IPropertyStore> properties;
+    if (FAILED(SHGetPropertyStoreForWindow(window, IID_PPV_ARGS(&properties)))) return {};
+    PROPVARIANT id{};
+    std::wstring result;
+    if (SUCCEEDED(properties->GetValue(PKEY_AppUserModel_ID, &id)) && id.vt == VT_LPWSTR && id.pwszVal)
+        result = id.pwszVal;
+    PropVariantClear(&id);
+    return result;
+}
+struct Window {
+    HWND handle;
+    std::string key, target, name;
+    bool explorer;
+    DWORD process, thread;
+    std::wstring appId;
+    std::uint64_t sequence = 0;
+    std::optional<explorer::Location> location;
+    bool Current() const {
+        DWORD pid = 0;
+        return thread && GetWindowThreadProcessId(handle, &pid) == thread && pid == process &&
+               TaskbarWindow(handle) && (!location || location->Current(handle));
+    }
+    // A hosted application can change without replacing
+    // the frame. Re-read identities only for the requested group.
+    bool SameApplication() const {
+        if (!Current()) return false;
+        if (explorer) return location.has_value();
+        if (FrameAppId(handle) != appId) return false;
+        const auto image = ImagePath(process);
+        if (image.empty()) return false;
+        const auto file = std::filesystem::path(image).filename();
+        const bool hosted = !_wcsicmp(file.c_str(), L"ApplicationFrameHost.exe");
+        const auto actual = organizer::NormalizeLocalPath(OrganizerUtf8(hosted ? HostedSettings(handle, process) : image));
+        return actual && PathKey(*actual) == key && Current();
+    }
+};
 
-void ResolveExplorerLocations(std::vector<Window>& windows) {
-    std::map<HWND, Window*> explorer;
-    for (auto& window : windows)
-        if (window.explorer) explorer.emplace(window.handle, &window);
-    if (explorer.empty()) return;
+explorer::Locations ResolveExplorerLocations(const explorer::Request& request) {
+    const auto& frames = request.frames;
     ComPtr<IShellWindows> shell;
     if (FAILED(CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_INPROC_SERVER | CLSCTX_LOCAL_SERVER,
-                               IID_PPV_ARGS(&shell)))) return;
+                               IID_PPV_ARGS(&shell)))) return {};
     long count = 0;
-    if (FAILED(shell->get_Count(&count))) return;
-    std::map<HWND, std::pair<const wchar_t*, std::string>> locations;
+    if (request.Expired() || FAILED(shell->get_Count(&count))) return {};
+    explorer::Locations locations;
+    std::set<HWND> seen;
     for (long index = 0; index < count; ++index) {
+        if (request.Expired()) return {};
         VARIANT item{};
         item.vt = VT_I4;
         item.lVal = index;
@@ -130,17 +172,17 @@ void ResolveExplorerLocations(std::vector<Window>& windows) {
         if (shell->Item(item, &entry) != S_OK || !entry || FAILED(entry.As(&browser)) ||
             FAILED(browser->get_HWND(&handle))) continue;
         const HWND frame = GetAncestor(reinterpret_cast<HWND>(handle), GA_ROOT);
-        const auto found = explorer.find(frame);
-        if (found == explorer.end()) continue;
+        const auto found = frames.find(frame);
+        if (found == frames.end() || request.Expired()) continue;
         ComPtr<IServiceProvider> services;
         ComPtr<IShellBrowser> shellBrowser;
         HWND tab = nullptr;
-        if (SUCCEEDED(entry.As(&services)) &&
-            SUCCEEDED(services->QueryService(SID_STopLevelBrowser, IID_PPV_ARGS(&shellBrowser))) &&
-            SUCCEEDED(shellBrowser->GetWindow(&tab)) && tab && !IsWindowVisible(tab)) continue;
-        auto [candidate, unique] = locations.try_emplace(frame);
-        if (!unique) {
-            candidate->second = {};
+        if (FAILED(entry.As(&services)) ||
+            FAILED(services->QueryService(SID_STopLevelBrowser, IID_PPV_ARGS(&shellBrowser))) ||
+            FAILED(shellBrowser->GetWindow(&tab)) || !tab || !IsWindowVisible(tab)) continue;
+        if (request.Expired()) return {};
+        if (!seen.insert(frame).second) {
+            locations.erase(frame);
             continue;
         }
         ComPtr<IDispatch> document;
@@ -150,24 +192,24 @@ void ResolveExplorerLocations(std::vector<Window>& windows) {
         ComPtr<FolderItem> location;
         if (FAILED(browser->get_Document(&document)) || !document || FAILED(document.As(&view)) ||
             FAILED(view->get_Folder(&folder)) || !folder || FAILED(folder.As(&folderDetails)) ||
-            FAILED(folderDetails->get_Self(&location)) || !location) continue;
+            FAILED(folderDetails->get_Self(&location)) || !location || request.Expired()) continue;
         BSTR path = nullptr;
-        location->get_Path(&path);
-        const auto* system = path ? DockShellLocation(path) : nullptr;
+        const bool known = SUCCEEDED(location->get_Path(&path)) && path && *path;
+        const auto* system = known ? DockShellLocation(path) : nullptr;
         SysFreeString(path);
-        if (!system) continue;
-        BSTR name = nullptr;
-        location->get_Name(&name);
-        candidate->second = {system, name ? OrganizerUtf8(name) : std::string{}};
-        SysFreeString(name);
+        if (!known) continue;
+        explorer::Location current{found->second, tab, {}, {}};
+        if (system) {
+            BSTR name = nullptr;
+            location->get_Name(&name);
+            current.name = name ? OrganizerUtf8(name) : std::string{};
+            SysFreeString(name);
+            if (current.name.empty()) continue;
+            current.target = OrganizerUtf8(system);
+        }
+        locations.emplace(frame, std::move(current));
     }
-    for (auto& [frame, location] : locations) {
-        if (!location.first || location.second.empty()) continue;
-        auto& window = *explorer.at(frame);
-        window.target = OrganizerUtf8(location.first);
-        window.key = PathKey(window.target);
-        window.name = std::move(location.second);
-    }
+    return locations;
 }
 
 std::vector<Window> Windows() {
@@ -178,7 +220,8 @@ std::vector<Window> Windows() {
         auto& state = *reinterpret_cast<std::pair<std::vector<Window>*, std::map<DWORD, std::wstring>*>*>(data);
         if (!TaskbarWindow(window)) return TRUE;
         DWORD pid = 0;
-        GetWindowThreadProcessId(window, &pid);
+        const auto thread = GetWindowThreadProcessId(window, &pid);
+        if (!thread) return TRUE;
         auto found = state.second->find(pid);
         if (found == state.second->end()) found = state.second->emplace(pid, ImagePath(pid)).first;
         const auto& process = found->second;
@@ -190,14 +233,102 @@ std::vector<Window> Windows() {
         const bool explorer = _wcsicmp(std::filesystem::path(image).filename().c_str(), L"explorer.exe") == 0;
         wchar_t name[64]{};
         if (explorer) GetClassNameW(window, name, ARRAYSIZE(name));
-        state.first->push_back({window, PathKey(*normalized), *normalized, {},
-                                explorer && (wcscmp(name, L"CabinetWClass") == 0 || wcscmp(name, L"ExploreWClass") == 0)});
+        const bool folder = explorer && (wcscmp(name, L"CabinetWClass") == 0 || wcscmp(name, L"ExploreWClass") == 0);
+        state.first->push_back({window, PathKey(*normalized), *normalized, {}, folder,
+                                pid, thread, folder ? std::wstring{} : FrameAppId(window), 0, {}});
         return TRUE;
     }, reinterpret_cast<LPARAM>(&context));
-    ResolveExplorerLocations(windows);
     return windows;
 }
 }  // namespace
+
+struct WindowInventory::Impl {
+    static constexpr ULONGLONG CacheLifetime = 5000;
+    std::vector<Window> windows;
+    std::map<std::string, std::uint64_t> firstSeen;
+    std::map<std::string, std::wstring> descriptions;
+    std::uint64_t nextSequence = 1, nextWindow = 1;
+    explorer::Lookup lookup{ResolveExplorerLocations};
+    explorer::Locations locations;
+    ULONGLONG resolvedAt = 0;
+
+    // Unknown or ambiguous tabs must not match a generic explorer.exe action.
+    // Keep a copy of the identity for revalidation after another window reacts.
+    bool ApplyLocation(Window& window) const {
+        if (!window.explorer) return true;
+        const auto found = locations.find(window.handle);
+        if (found == locations.end() || GetTickCount64() - resolvedAt >= CacheLifetime ||
+            found->second.frame.process != window.process || found->second.frame.thread != window.thread ||
+            !found->second.Current(window.handle)) return false;
+        window.location = found->second;
+        if (!found->second.target.empty()) {
+            window.target = found->second.target;
+            window.key = PathKey(window.target);
+            window.name = found->second.name;
+        }
+        return true;
+    }
+};
+WindowInventory::WindowInventory() : impl_(std::make_unique<Impl>()) {}
+WindowInventory::~WindowInventory() = default;
+void WindowInventory::Clear() {
+    impl_->lookup.Stop();
+    impl_->locations.clear();
+    impl_->resolvedAt = 0;
+    impl_->windows.clear();
+    impl_->firstSeen.clear();
+    impl_->descriptions.clear();
+    impl_->nextSequence = impl_->nextWindow = 1;
+}
+void WindowInventory::Scan(HWND notify, UINT message) {
+    auto windows = Windows();
+    std::map<HWND, const Window*> previous;
+    for (const auto& window : impl_->windows) previous.emplace(window.handle, &window);
+    explorer::Frames frames;
+    for (auto& window : windows) {
+        const auto found = previous.find(window.handle);
+        window.sequence = found != previous.end() && found->second->process == window.process &&
+            found->second->thread == window.thread ? found->second->sequence : impl_->nextWindow++;
+        if (window.explorer) {
+            auto frame = explorer::Frame::Read(window.handle);
+            if (frame.thread == window.thread && frame.process == window.process)
+                frames.emplace(window.handle, std::move(frame));
+        }
+    }
+    impl_->windows = std::move(windows);
+    const auto age = GetTickCount64() - impl_->resolvedAt;
+    bool invalidated = false;
+    for (auto it = impl_->locations.begin(); it != impl_->locations.end();) {
+        const auto found = frames.find(it->first);
+        if (age >= Impl::CacheLifetime || found == frames.end() ||
+            !(found->second == it->second.frame) || !it->second.Selected(it->first)) {
+            invalidated = true;
+            it = impl_->locations.erase(it);
+        } else ++it;
+    }
+    // Standalone inspection helpers have no message pump or lifetime across
+    // calls. Only those helpers still need a synchronous Explorer snapshot.
+    if (!notify && !frames.empty()) {
+        explorer::Request request(std::move(frames), nullptr, 0);
+        impl_->locations = ResolveExplorerLocations(request);
+        impl_->resolvedAt = request.started;
+        return;
+    }
+    impl_->lookup.Submit(std::move(frames), notify, message, invalidated);
+}
+bool WindowInventory::AcceptLocations() {
+    auto result = impl_->lookup.Take();
+    if (!result) return false;
+    auto& locations = result->locations;
+    for (auto it = locations.begin(); it != locations.end();) {
+        if (!it->second.Current(it->first)) it = locations.erase(it);
+        else ++it;
+    }
+    impl_->resolvedAt = result->started;
+    if (impl_->locations == locations) return false;
+    impl_->locations = std::move(locations);
+    return true;
+}
 
 std::string PathKey(std::string_view path) { return OrganizerPathKey(path); }
 std::string SearchKey(std::string_view text) { return OrganizerSearchKey(text); }
@@ -251,16 +382,16 @@ std::string ShortcutTarget(const std::string& path) {
     return result;
 }
 
-std::vector<dock::RunningApp> RunningApps() {
+std::vector<dock::RunningApp> WindowInventory::RunningApps() const {
     // Windows() is top-down Z-order and changes whenever a window is
     // activated. Assign each executable a stable first-seen sequence instead,
     // so the Dock does not reshuffle running icons on every foreground change.
-    static std::map<std::string, std::uint64_t> firstSeen;
-    static std::uint64_t nextSequence = 1;
+    auto& firstSeen = impl_->firstSeen;
+    auto& nextSequence = impl_->nextSequence;
     std::vector<std::pair<std::uint64_t, dock::RunningApp>> ordered;
     std::map<std::string, std::size_t> seen;
-    const auto windows = Windows();
-    for (const auto& window : windows) {
+    for (auto window : impl_->windows) {
+        if (!window.Current() || !impl_->ApplyLocation(window)) continue;
         const auto [entry, first] = seen.emplace(window.key, ordered.size());
         if (!first) {
             ordered[entry->second].second.windows.push_back(reinterpret_cast<std::uint64_t>(window.handle));
@@ -280,7 +411,7 @@ std::vector<dock::RunningApp> RunningApps() {
             continue;
         }
         // Version resources are file reads; the Dock refreshes every few seconds.
-        static std::map<std::string, std::wstring> descriptions;
+        auto& descriptions = impl_->descriptions;
         auto cached = descriptions.find(window.target);
         if (cached == descriptions.end()) {
             if (descriptions.size() > 512) descriptions.clear();
@@ -298,34 +429,40 @@ std::vector<dock::RunningApp> RunningApps() {
     return apps;
 }
 
-std::vector<dock::ProgramWindow> ProgramWindowsFor(const std::string& executable) {
+std::vector<dock::ProgramWindow> WindowInventory::ProgramWindowsFor(const std::string& executable) const {
     const auto key = PathKey(executable);
-    // Each window keeps the place it first appeared in while it exists, so
-    // thumbnails do not reshuffle when windows are activated.
-    static std::map<HWND, std::uint64_t> since;
-    static std::uint64_t nextSequence = 1;
+    const bool shell = executable.empty() || ExplorerTarget(executable);
     std::vector<std::pair<std::uint64_t, dock::ProgramWindow>> ordered;
-    std::map<HWND, std::uint64_t> still;
-    for (const auto& window : Windows()) {
-        const auto found = since.find(window.handle);
-        const auto sequence = found != since.end() ? found->second : nextSequence++;
-        still[window.handle] = sequence;
-        if ((!executable.empty() && window.key != key) || ordered.size() >= 48) continue;
+    auto windows = impl_->windows;
+    for (auto& window : windows) {
+        if (ordered.size() >= 48) break;
+        if (window.explorer && !shell) continue;
+        if (!impl_->ApplyLocation(window) || (!executable.empty() && window.key != key) || !window.SameApplication()) continue;
         wchar_t title[256]{};
         GetWindowTextW(window.handle, title, 256);
-        ordered.push_back({sequence, {window.target, OrganizerUtf8(title), reinterpret_cast<std::uint64_t>(window.handle),
-                                      IsIconic(window.handle) != FALSE}});
+        ordered.push_back({window.sequence, {window.target, OrganizerUtf8(title),
+            reinterpret_cast<std::uint64_t>(window.handle), IsIconic(window.handle) != FALSE}});
     }
-    since = std::move(still);
     std::sort(ordered.begin(), ordered.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     std::vector<dock::ProgramWindow> result;
     for (auto& entry : ordered) result.push_back(std::move(entry.second));
     return result;
 }
+
+std::vector<dock::RunningApp> RunningApps() {
+    WindowInventory inventory;
+    inventory.Scan(nullptr, 0);
+    return inventory.RunningApps();
+}
+std::vector<dock::ProgramWindow> ProgramWindowsFor(const std::string& executable) {
+    WindowInventory inventory;
+    inventory.Scan(nullptr, 0);
+    return inventory.ProgramWindowsFor(executable);
+}
 std::vector<dock::ProgramWindow> ProgramWindows() { return ProgramWindowsFor({}); }
 
 namespace {
-bool BringForward(HWND window, bool animateActivation = false);
+bool BringForward(HWND window, bool animateActivation = false, const Window* expected = nullptr);
 bool MinimizeFromDock(HWND window, bool animate) {
     // A foreign-thread ShowWindow can minimize without a transition on the window's GUI thread.
     if (animate && PostMessageW(window, WM_SYSCOMMAND, SC_MINIMIZE, 0)) return true;
@@ -350,27 +487,32 @@ namespace {
 // launcher's real UI is often an owned window). Returns whether the window
 // is now on screen; false means it could not even be restored (for example
 // an elevated program), so the caller may start the program instead.
-bool BringForward(HWND window, bool animateActivation) {
+bool BringForward(HWND window, bool animateActivation, const Window* expected) {
+    const auto current = [&] { return !expected || expected->SameApplication(); };
+    if (!current()) return false;
     HWND target = GetLastActivePopup(window);
     if (!target || !IsWindowVisible(target) || !IsWindowEnabled(target)) target = window;
     if (animateActivation && (IsIconic(window) || IsIconic(target) || GetForegroundWindow() != target)) {
         // Prepare both minimized and background windows before their native activation.
         SendMessageTimeoutW(window, dock_animation::ActivatedMessage(), 0, 0, SMTO_ABORTIFHUNG, 200, nullptr);
     }
-    const auto restore = [animateActivation](HWND hwnd) {
+    const auto restore = [&](HWND hwnd) {
+        if (!current()) return;
         if (!IsIconic(hwnd)) return;
         // Let the app's own UI thread perform its restore, as with a title-bar command.
         if (animateActivation) {
             SendMessageTimeoutW(hwnd, WM_SYSCOMMAND, SC_RESTORE, 0, SMTO_ABORTIFHUNG, 250, nullptr);
             if (!IsIconic(hwnd)) return;
         }
-        ShowWindow(hwnd, SW_RESTORE);
+        if (current()) ShowWindow(hwnd, SW_RESTORE);
     };
     restore(window);
     if (target != window) restore(target);
+    if (!current()) return false;
     if (SetForegroundWindow(target) || GetForegroundWindow() == target) return true;
     // The foreground lock can refuse a request that came from the Dock click;
     // join the input queue of the current foreground thread and retry once.
+    if (!current()) return false;
     const DWORD self = GetCurrentThreadId();
     const DWORD foreground = GetWindowThreadProcessId(GetForegroundWindow(), nullptr);
     const bool attached = foreground && foreground != self && AttachThreadInput(self, foreground, TRUE);
@@ -382,29 +524,67 @@ bool BringForward(HWND window, bool animateActivation) {
 }
 }  // namespace
 
-bool ActivateProgram(const std::string& executable, bool animateActivation) {
+bool WindowInventory::ActivateWindow(std::uint64_t handle, const std::string& executable, bool animateActivation) {
     const auto key = PathKey(executable);
-    std::vector<HWND> mine;
-    for (const auto& window : Windows())
-        if (window.key == key) mine.push_back(window.handle);
-    if (mine.empty()) return false;
-    const HWND foreground = GetForegroundWindow();
-    const auto current = std::find(mine.begin(), mine.end(), foreground);
-    HWND target = mine.front();
-    if (current != mine.end()) {
-        if (mine.size() == 1) return MinimizeFromDock(foreground, animateActivation);
-        // EnumWindows is top-down: the next window is the one behind the current.
-        target = std::next(current) == mine.end() ? mine.front() : *std::next(current);
+    for (auto window : impl_->windows) {
+        if (window.handle != reinterpret_cast<HWND>(handle)) continue;
+        if (!impl_->ApplyLocation(window) || window.key != key || !window.SameApplication()) return false;
+        if (!IsIconic(window.handle) && GetForegroundWindow() == window.handle)
+            return MinimizeFromDock(window.handle, animateActivation);
+        return BringForward(window.handle, animateActivation, &window);
     }
-    return BringForward(target, animateActivation);
+    return false;
 }
 
-bool CloseProgram(const std::string& executable) {
+bool WindowInventory::ActivateProgram(const std::string& executable, bool animateActivation, bool pinned) {
+    // Pins may start a process on a miss. Take a fresh inventory for those,
+    // but never make a blocking Shell COM call from a click handler.
+    auto windows = pinned ? Windows() : impl_->windows;
     const auto key = PathKey(executable);
+    const bool shell = ExplorerTarget(executable);
+    bool unknown = false;
+    std::vector<const Window*> mine;
+    for (auto& window : windows) {
+        if (window.explorer && !shell) continue;
+        if (!impl_->ApplyLocation(window)) { unknown = true; continue; }
+        if (window.key != key) continue;
+        if (window.SameApplication()) mine.push_back(&window);
+        else unknown = true;
+    }
+    if (mine.empty()) return unknown;
+    const HWND foreground = GetForegroundWindow();
+    const auto current = std::find_if(mine.begin(), mine.end(),
+        [&](const Window* entry) { return entry->handle == foreground; });
+    const Window* target = mine.front();
+    if (current != mine.end()) {
+        if (mine.size() == 1) return !target->SameApplication() || MinimizeFromDock(foreground, animateActivation);
+        target = std::next(current) == mine.end() ? mine.front() : *std::next(current);
+    }
+    return BringForward(target->handle, animateActivation, target) || !target->SameApplication();
+}
+
+bool WindowInventory::CloseProgram(const std::string& executable) {
+    const auto key = PathKey(executable);
+    const bool shell = ExplorerTarget(executable);
     bool closed = false;
-    for (const auto& window : Windows())
-        if (window.key == key) closed = PostMessageW(window.handle, WM_CLOSE, 0, 0) != FALSE || closed;
+    auto windows = impl_->windows;
+    for (auto& window : windows)
+        if ((!window.explorer || shell) && impl_->ApplyLocation(window) && window.key == key &&
+            IsWindowEnabled(window.handle) && !(GetClassLongPtrW(window.handle, GCL_STYLE) & CS_NOCLOSE) &&
+            window.SameApplication())
+            closed = PostMessageW(window.handle, WM_CLOSE, 0, 0) != FALSE || closed;
     return closed;
+}
+
+bool ActivateProgram(const std::string& executable, bool animateActivation) {
+    WindowInventory inventory;
+    inventory.Scan(nullptr, 0);
+    return inventory.ActivateProgram(executable, animateActivation);
+}
+bool CloseProgram(const std::string& executable) {
+    WindowInventory inventory;
+    inventory.Scan(nullptr, 0);
+    return inventory.CloseProgram(executable);
 }
 
 bool IsRecycleBin(const std::string& path) {

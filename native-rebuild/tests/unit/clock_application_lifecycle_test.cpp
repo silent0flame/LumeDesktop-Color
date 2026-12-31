@@ -57,7 +57,7 @@ void CALLBACK CheckLifecycle(HWND, UINT, UINT_PTR, DWORD) {
     if (!probe) return;
     ++probe->polls;
     if (!probe->controller->Running() || !IsWindow(probe->clockWindow) ||
-        FindOwnWindow(L"LumeNativeDesktopClock") != probe->clockWindow) {
+        FindOwnWindow(L"silent0flame.verse.NativeDesktopClock") != probe->clockWindow) {
         probe->continuous = false;
         probe->manager->RequestClose();
     }
@@ -88,7 +88,7 @@ int RunLifecycleTest() {
     if (!Expect(controller.Restore(), "restore disabled native runtime") ||
         !Expect(controller.Handle({lume::clock::ActionType::Enable, 1}), "enable native clock")) return 1;
 
-    const HWND clockWindow = FindOwnWindow(L"LumeNativeDesktopClock");
+    const HWND clockWindow = FindOwnWindow(L"silent0flame.verse.NativeDesktopClock");
     if (!Expect(clockWindow && controller.Running(), "native clock HWND exists before manager opens")) return 1;
     WebViewPageWindow manager;
     LifecycleProbe probe{&controller, &manager, clockWindow, GetTickCount64() + 40000};
@@ -111,7 +111,7 @@ int RunLifecycleTest() {
                 ++readyCount;
                 ++totalReady;
                 probe.continuous = probe.continuous && controller.Running() && IsWindow(clockWindow) &&
-                    FindOwnWindow(L"LumeNativeDesktopClock") == clockWindow;
+                    FindOwnWindow(L"silent0flame.verse.NativeDesktopClock") == clockWindow;
                 probe.closeAt = GetTickCount64() + 100;
             }
             return lume::ui::ClockPageState(controller);
@@ -119,9 +119,9 @@ int RunLifecycleTest() {
         passed = Expect(result == 0 && readyCount == 1, "each manager opens, reaches ready, and closes cleanly") && passed;
         passed = Expect(probe.polls > priorPolls && probe.continuous && !probe.timedOut,
             "clock remains alive while the manager message loop runs") && passed;
-        passed = Expect(!FindOwnWindow(L"LumeOriginalPageWindow"), "manager HWND is destroyed after close") && passed;
+        passed = Expect(!FindOwnWindow(L"silent0flame.verse.OriginalPageWindow"), "manager HWND is destroyed after close") && passed;
         passed = Expect(controller.Running() && IsWindow(clockWindow) &&
-            FindOwnWindow(L"LumeNativeDesktopClock") == clockWindow,
+            FindOwnWindow(L"silent0flame.verse.NativeDesktopClock") == clockWindow,
             "the same native clock HWND survives manager close") && passed;
     }
     KillTimer(nullptr, timer);
@@ -131,7 +131,7 @@ int RunLifecycleTest() {
     controller.Shutdown();
     actionController = nullptr;
     passed = Expect(!controller.Running() && !IsWindow(clockWindow) &&
-        !FindOwnWindow(L"LumeNativeDesktopClock"), "shutdown destroys the native clock HWND") && passed;
+        !FindOwnWindow(L"silent0flame.verse.NativeDesktopClock"), "shutdown destroys the native clock HWND") && passed;
     if (passed) std::cout << "Three real WebView lifetimes preserve the native clock; shutdown releases its HWND\n";
     return passed ? 0 : 1;
 }

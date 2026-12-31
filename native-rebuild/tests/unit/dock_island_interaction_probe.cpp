@@ -159,7 +159,7 @@ Json Run(const IslandMonitor& monitor, const std::string& mode, unsigned rounds)
     const auto icon = Icon();
     DockWindowPorts ports;
     ports.icon = [icon](const dock::Item&) { return icon; };
-    ports.slotsName = L"Local\\LumeDockIslandProbeSlots-" + std::to_wstring(GetCurrentProcessId());
+    ports.slotsName = L"Local\\silent0flame.verse.DockIslandProbeSlots-" + std::to_wstring(GetCurrentProcessId());
     DockWindow dockWindow(module, std::move(ports));
     std::unique_ptr<LaunchpadWindow> preparedLaunchpad;
     Metrics warmup;

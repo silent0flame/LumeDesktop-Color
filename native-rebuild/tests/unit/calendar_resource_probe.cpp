@@ -50,7 +50,7 @@ HWND OwnPicker(HWND owner) {
         wchar_t name[80]{};
         GetClassNameW(window, name, 80);
         if (GetWindow(window, GW_OWNER) == search.owner &&
-            std::wstring(name) == L"LumeNativeCalendarMonthPicker") {
+            std::wstring(name) == L"silent0flame.verse.NativeCalendarMonthPicker") {
             search.found = window;
             return FALSE;
         }

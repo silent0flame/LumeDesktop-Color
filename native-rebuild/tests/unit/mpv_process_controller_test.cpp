@@ -32,7 +32,8 @@ struct TemporaryMedia {
         (L"lume-mpv-controller-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
          std::to_wstring(GetTickCount64()));
     std::filesystem::path executable = root / L"not-a-player.exe";
-    std::filesystem::path media = root / L"wallpaper.mp4";
+    // Exercise UTF-8 IPC paths and their sidecar files even under an ASCII TEMP.
+    std::filesystem::path media = root / L"壁纸.mp4";
 
     TemporaryMedia() {
         std::filesystem::create_directories(root);
@@ -101,8 +102,8 @@ int RunControlledPlayer(const std::vector<std::string>& arguments) {
     bool hostVisibleBeforeFrame=IsWindowVisible(parent)!=FALSE;
     bool firstFrameReported=false;
     bool hostVisibleAtPlaybackProgress=false;
-    if (const auto* output = std::getenv("LUME_TEST_MPV_ARGUMENTS"); output && *output)
-        std::ofstream(std::filesystem::u8path(output)) << Json(arguments).dump();
+    if (const auto* output = _wgetenv(L"LUME_TEST_MPV_ARGUMENTS"); output && *output)
+        std::ofstream(std::filesystem::path(output)) << Json(arguments).dump();
     const auto child = CreateWindowExW(0, L"STATIC", L"Controlled mpv",
                                       WS_CHILD | WS_VISIBLE, 0, 0, 320, 180,
                                       parent, nullptr, GetModuleHandleW(nullptr), nullptr);
@@ -157,7 +158,7 @@ int RunControlledPlayer(const std::vector<std::string>& arguments) {
             if (!pause && !timelineFrozen) timelineSeconds += static_cast<double>(now - timelineTick) / 1000;
             timelineTick = now;
             if (!media.empty() && media.find("http://") != 0) {
-                const auto control = std::filesystem::path(media + ".control.json");
+                const auto control = std::filesystem::u8path(media + ".control.json");
                 if (std::filesystem::is_regular_file(control)) {
                     std::ifstream source(control);
                     const auto injected = Json::parse(source, nullptr, false);
@@ -171,7 +172,8 @@ int RunControlledPlayer(const std::vector<std::string>& arguments) {
             bool quit = false;
             bool reject = false;
             bool finishLoad = false;
-            if (!media.empty() && media.find("http://") != 0 && (name == "vf" || name == "set")) {
+            if (!media.empty() && media.find("http://") != 0 &&
+                (name == "vf" || name == "set" || name == "set_property" || name == "loadfile")) {
                 const auto root = std::filesystem::u8path(media).parent_path();
                 const auto failure = std::filesystem::u8path(media + ".reject-command.json");
                 if (std::filesystem::is_regular_file(failure)) {
@@ -187,17 +189,18 @@ int RunControlledPlayer(const std::vector<std::string>& arguments) {
                         } else std::filesystem::remove(failure);
                     }
                 }
-                const auto delay = root / "delay-balanced";
-                if (std::filesystem::is_regular_file(delay)) {
+                const bool pauseWrite = name == "set_property" && command.at(1) == "pause";
+                const auto delay = pauseWrite ? std::filesystem::u8path(media + ".delay-pause") : root / "delay-balanced";
+                if ((pauseWrite || name == "vf" || name == "set") && std::filesystem::is_regular_file(delay)) {
                     std::ifstream source(delay);
                     unsigned millis = 0; source >> millis; source.close();
                     std::filesystem::remove(delay);
-                    std::ofstream(root / "balanced-entered") << "entered";
+                    if (!pauseWrite) std::ofstream(root / "balanced-entered") << "entered";
                     Sleep((std::min)(millis, 3000u));
                 }
             }
             if (reject) {
-                response["error"] = "controlled balanced failure";
+                response["error"] = "controlled command failure";
             } else if (name == "loadfile") {
                 const bool firstLoad = media.empty();
                 const auto previousMedia = media;
@@ -232,7 +235,7 @@ int RunControlledPlayer(const std::vector<std::string>& arguments) {
                     finishLoad = !pendingMedia.empty();
                 }
                 else if (property == "pause") {
-                    const auto failure = std::filesystem::path(media + ".reject-pause-read");
+                    const auto failure = std::filesystem::u8path(media + ".reject-pause-read");
                     if (std::filesystem::is_regular_file(failure)) {
                         std::filesystem::remove(failure);
                         response["error"] = "controlled pause read failure";
@@ -319,11 +322,16 @@ Json PlayerState(const std::filesystem::path& media) {
     return Json::parse(source, nullptr, false);
 }
 
-bool HasBalanced(const Json& state) {
-    if (!state.is_object() || !state.contains("vf")) return false;
-    return std::count_if(state["vf"].begin(), state["vf"].end(), [](const auto& filter) {
-        return filter.value("label", "") == "lume-balanced";
-    }) == 1;
+// A per-media snapshot can outlive a switch. Check the last actual load when
+// testing rollback and recovery, and close the file before the next IPC.
+Json RuntimeState(const TemporaryMedia& files) {
+    std::ifstream source(files.root / "runtime-state.json");
+    return Json::parse(source, nullptr, false);
+}
+
+bool HasOnlyFixtureFilter(const Json& state) {
+    return state.is_object() && state.contains("vf") &&
+        state["vf"] == Json::array({{{"name", "hflip"}, {"label", "fixture-other"}}});
 }
 
 bool HasOriginalSampling(const Json& state) {
@@ -335,17 +343,55 @@ bool HasOriginalSampling(const Json& state) {
         properties.value("tscale", "") == "oversample";
 }
 
-bool HasUnbalancedLaunchOptions(const TemporaryMedia& files) {
-    std::ifstream source(files.root / "arguments.json");
-    const auto arguments = Json::parse(source, nullptr, false);
+bool HasOriginalLaunchOptions(const Json& arguments) {
     if (!arguments.is_array()) return false;
-    for (const auto* option : {"--scale=bilinear", "--cscale=bilinear",
-                              "--dscale=mitchell", "--tscale=oversample"}) {
-        if (std::count(arguments.begin(), arguments.end(), Json(option)) != 1) return false;
+    for (const std::string option : {"--scale=bilinear", "--cscale=bilinear",
+                                    "--dscale=mitchell", "--tscale=oversample"}) {
+        const auto prefix = option.substr(0, option.find('=') + 1);
+        if (std::count(arguments.begin(), arguments.end(), Json(option)) != 1 ||
+            std::count_if(arguments.begin(), arguments.end(), [&](const Json& argument) {
+                return argument.get<std::string>().find(prefix) == 0;
+            }) != 1) return false;
     }
     return std::none_of(arguments.begin(), arguments.end(), [](const auto& argument) {
-        return argument.template get<std::string>().find("fps=") != std::string::npos;
+        const auto value = argument.template get<std::string>();
+        return value.find("fps=") != std::string::npos || value.find("lume-balanced") != std::string::npos;
     });
+}
+
+bool HasOriginalLaunchOptions(const TemporaryMedia& files) {
+    std::ifstream source(files.root / "arguments.json");
+    return HasOriginalLaunchOptions(Json::parse(source, nullptr, false));
+}
+
+bool HasOriginalPolicy(const Json& state) {
+    return HasOnlyFixtureFilter(state) && HasOriginalSampling(state);
+}
+
+bool PlayingMedia(const Json& state, const std::filesystem::path& media) {
+    return HasOriginalPolicy(state) && state.value("running", false) &&
+        state.value("media", "") == media.u8string();
+}
+
+bool PlayingMedia(const TemporaryMedia& files, const std::filesystem::path& media) {
+    return PlayingMedia(RuntimeState(files), media);
+}
+
+bool HasNoSamplingCommands(const TemporaryMedia& files) {
+    std::ifstream log(files.root / "commands.jsonl");
+    if (!log || log.peek() == std::ifstream::traits_type::eof()) return false;
+    std::string line;
+    while (std::getline(log, line)) {
+        const auto command = Json::parse(line, nullptr, false);
+        if (!command.is_array() || command.empty() || command[0] == "vf") return false;
+        if (command.size() > 1 && (command[0] == "set" || command[0] == "set_property" ||
+                                   command[0] == "get_property")) {
+            for (const auto* property : {"vf", "scale", "cscale", "dscale", "tscale"}) {
+                if (command[1] == property) return false;
+            }
+        }
+    }
+    return log.eof();
 }
 
 void TestUnbalancedStartup() {
@@ -357,8 +403,8 @@ void TestUnbalancedStartup() {
     Expect(controller.Start(display, files.media.u8string()), "initial unbalanced player starts");
     const auto state = PlayerState(files.media);
     Expect(HasOriginalSampling(state), "initial unbalanced player applies original sampling instead of MPV defaults");
-    Expect(!HasBalanced(state), "initial unbalanced player has no balanced filter");
-    Expect(HasUnbalancedLaunchOptions(files), "initial unbalanced launch explicitly sets all four samplers without a frame cap");
+    Expect(HasOnlyFixtureFilter(state), "initial unbalanced player has no balanced filter");
+    Expect(HasOriginalLaunchOptions(files), "initial unbalanced launch explicitly sets all four samplers without a frame cap");
 }
 
 void TestUnbalancedRecoveryAndRestart() {
@@ -366,22 +412,23 @@ void TestUnbalancedRecoveryAndRestart() {
     VerificationWindow window;
     Controller controller(ThisExecutable(), window.handle);
     const auto display = Display();
-    Expect(controller.SetBalancedMode(true) && controller.Start(display, files.media.u8string()),
-        "balanced player starts for disabled-mode recovery");
+    Expect(controller.SetBalancedMode(true) && controller.Start(display, files.media.u8string()) &&
+        HasOriginalLaunchOptions(files) && PlayingMedia(files, files.media),
+        "legacy enable keeps the same launch options before disabled-mode recovery");
     Expect(controller.SetBalancedMode(false), "disable mode before recovery");
     const auto disabled = PlayerState(files.media);
-    Expect(HasOriginalSampling(disabled) && !HasBalanced(disabled), "disabled player confirms original sampling");
+    Expect(HasOriginalSampling(disabled) && HasOnlyFixtureFilter(disabled), "disabled player confirms original sampling");
     Expect(controller.Recover(display), "recover the disabled player");
     const auto recovered = PlayerState(files.media);
     Expect(HasOriginalSampling(recovered), "disabled recovery retains all four confirmed samplers");
-    Expect(!HasBalanced(recovered), "disabled recovery does not restore a frame cap");
-    Expect(HasUnbalancedLaunchOptions(files), "disabled recovery explicitly sets sampling before the first frame");
+    Expect(HasOnlyFixtureFilter(recovered), "disabled recovery does not restore a frame cap");
+    Expect(HasOriginalLaunchOptions(files), "disabled recovery explicitly sets sampling before the first frame");
     controller.Stop(display);
     Expect(controller.Start(display, files.media.u8string()), "start a new player after disabling and stopping");
     const auto restarted = PlayerState(files.media);
-    Expect(HasOriginalSampling(restarted) && !HasBalanced(restarted),
+    Expect(HasOriginalSampling(restarted) && HasOnlyFixtureFilter(restarted),
         "later unbalanced starts retain confirmed sampling without a frame cap");
-    Expect(HasUnbalancedLaunchOptions(files), "later unbalanced starts explicitly set all four samplers");
+    Expect(HasOriginalLaunchOptions(files), "later unbalanced starts explicitly set all four samplers");
 }
 
 void TestBalancedMode() {
@@ -393,47 +440,48 @@ void TestBalancedMode() {
     if (!controller.IsRunning(display)) return;
     Expect(controller.SetVolume(display, 27) && controller.SetFit(display, false) &&
         controller.Command(display, MpvCommand::Pause), "seed independent playback options");
-    Expect(controller.SetBalancedMode(true), "enable balanced runtime API");
-    auto state = PlayerState(files.media);
-    Expect(HasBalanced(state), "balanced adds exactly one labelled fps filter");
-    if (state.is_object()) {
-        Expect(state["vf"][0]["label"] == "fixture-other", "balanced preserves unrelated filters");
-        Expect(state["properties"]["scale"] == "bilinear" && state["properties"]["cscale"] == "bilinear" &&
-            state["properties"]["dscale"] == "bilinear" && state["properties"]["tscale"] == "linear",
-            "balanced uses the original four sampling settings");
-        Expect(state["pause"] == true && state["properties"]["volume"] == 27 &&
-            state["properties"]["panscan"] == 0.0, "balanced retains pause, volume and fit");
-    }
     const auto log = files.root / "commands.jsonl";
-    const auto length = std::filesystem::file_size(log);
-    Expect(controller.SetBalancedMode(true) && std::filesystem::file_size(log) == length,
-        "repeated enable is an IPC no-op");
-    Expect(controller.Recover(display) && HasBalanced(PlayerState(files.media)),
-        "recover applies balanced mode before the first frame");
-    std::ifstream source(files.root / "arguments.json");
-    const auto arguments = Json::parse(source, nullptr, false);
-    Expect(arguments.is_array() &&
-        std::find(arguments.begin(), arguments.end(), "--vf-add=@lume-balanced:fps=30") != arguments.end(),
-        "balanced filter is present in actual recovery launch arguments");
-    Expect(controller.SetBalancedMode(false), "disable balanced runtime API");
-    state = PlayerState(files.media);
-    Expect(!HasBalanced(state) && state["vf"].size() == 1 &&
-        state["vf"][0]["label"] == "fixture-other", "disable removes only the owned filter");
-    Expect(HasOriginalSampling(state),
-        "disable restores original sampling mode");
-    const auto disabledLength = std::filesystem::file_size(log);
-    Expect(controller.SetBalancedMode(false) && std::filesystem::file_size(log) == disabledLength,
-        "repeated disable is an IPC no-op");
+    const auto processes = ChildProcesses(window.handle);
+    const auto unchanged = [&](bool enabled) {
+        const auto length = std::filesystem::file_size(log);
+        Expect(controller.SetBalancedMode(enabled) && controller.LastError().empty(),
+            "legacy mode is accepted on the actor thread");
+        Expect(std::filesystem::file_size(log) == length, "mode changes and repeats send no IPC");
+        const auto state = PlayerState(files.media);
+        Expect(HasOriginalPolicy(state), "mode retains all four samplers and only the unrelated filter");
+        Expect(ChildProcesses(window.handle) == processes && state.is_object() && state["pause"] == true &&
+            state["properties"]["volume"] == 27 && state["properties"]["panscan"] == 0.0,
+            "mode leaves the active player, pause, volume and fit intact");
+    };
+    unchanged(true);
+    unchanged(true);
     bool wrongThread = true;
-    std::thread other([&] { wrongThread = controller.SetBalancedMode(true); });
+    const auto length = std::filesystem::file_size(log);
+    std::thread other([&] { wrongThread = controller.SetBalancedMode(false); });
     other.join();
-    Expect(!wrongThread && !HasBalanced(PlayerState(files.media)), "wrong-thread mode update cannot touch MPV");
+    Expect(!wrongThread && controller.LastError() == "MPV_WRONG_THREAD" &&
+        std::filesystem::file_size(log) == length && HasOriginalPolicy(PlayerState(files.media)),
+        "wrong-thread mode update cannot touch MPV");
+    unchanged(false);
+    unchanged(false);
     controller.Stop(display);
     Expect(controller.SetBalancedMode(true) && controller.Start(display, files.media.u8string()) &&
-        HasBalanced(PlayerState(files.media)), "mode set while idle applies to later starts");
+        HasOriginalLaunchOptions(files) && HasOriginalPolicy(PlayerState(files.media)),
+        "mode set while idle starts video with fixed sampling and no frame cap");
+    Expect(controller.SetVolume(display, 27) && controller.SetFit(display, false) &&
+        controller.Command(display, MpvCommand::Pause), "seed recovery options");
+    const auto previous = ChildProcesses(window.handle);
+    Expect(controller.Recover(display), "recover with the legacy flag enabled");
+    const auto restarted = ChildProcesses(window.handle);
+    const auto recovered = PlayerState(files.media);
+    Expect(restarted.size() == 1 && restarted != previous && HasOriginalLaunchOptions(files) &&
+        HasOriginalPolicy(recovered), "replacement player starts with fixed sampling and no frame cap");
+    Expect(recovered.is_object() && recovered["pause"] == true && recovered["properties"]["volume"] == 27 &&
+        recovered["properties"]["panscan"] == 0.0, "recovery reapplies pause, volume and fit");
+    Expect(HasNoSamplingCommands(files), "no runtime sampler or filter commands on start or recovery");
 }
 
-void TestBalancedRollback() {
+void TestDisplayIsolationAndRollback() {
     TemporaryMedia files;
     VerificationWindow window;
     const auto displays = lume::platform::windows::EnumerateMpvDisplays();
@@ -448,83 +496,101 @@ void TestBalancedRollback() {
         Expect(controller.Start(display.id, media.u8string()), "rollback display starts");
         started.push_back({display.id, media});
     }
+    Expect(!started.empty(), "display isolation requires an enumerated display");
     if (started.empty()) return;
-    std::sort(started.begin(), started.end());
-    const auto failure = std::filesystem::path(started.back().second.wstring() + L".reject-command.json");
-    std::ofstream(failure) << Json::array({"set", "tscale", "linear"}).dump();
-    Expect(!controller.SetBalancedMode(true), "last display's rejected sampler fails the mode transaction");
-    for (const auto& item : started) {
-        const auto state = PlayerState(item.second);
-        Expect(controller.IsRunning(item.first) && !HasBalanced(state) &&
-            state["vf"].size() == 1 && state["properties"]["scale"] == sampling["scale"] &&
-            state["properties"]["cscale"] == sampling["cscale"] &&
-            state["properties"]["dscale"] == sampling["dscale"] &&
-            state["properties"]["tscale"] == sampling["tscale"],
-            "failed enable restores exact prior samplers on every changed display");
+    const auto processes = ChildProcesses(window.handle);
+    const auto log = files.root / "commands.jsonl";
+    const auto& target = started.back();
+    for (const bool enabled : {true, false}) {
+        const auto before = std::filesystem::file_size(log);
+        Expect(controller.SetBalancedMode(enabled) && std::filesystem::file_size(log) == before,
+            "legacy mode sends no IPC to any display");
+        const auto failure = std::filesystem::path(files.media.wstring() + L".reject-command.json");
+        std::ofstream(failure) << Json::array({"set_property", "pause", false}).dump();
+        Expect(!controller.Start(target.first, files.media.u8string()) &&
+            controller.LastError() == "MPV_COMMAND_REJECTED" && !std::filesystem::exists(failure),
+            "last display rejects the post-load pause command");
+        const auto runtime = RuntimeState(files);
+        Expect(runtime.is_object() && runtime.value("running", false) &&
+            runtime.value("media", "") == target.second.u8string() &&
+            ChildProcesses(window.handle) == processes, "rollback restores the last display in place");
+        for (const auto& item : started) {
+            const auto state = PlayerState(item.second);
+            Expect(controller.IsRunning(item.first) && HasOnlyFixtureFilter(state) &&
+                state["properties"]["scale"] == sampling["scale"] &&
+                state["properties"]["cscale"] == sampling["cscale"] &&
+                state["properties"]["dscale"] == sampling["dscale"] &&
+                state["properties"]["tscale"] == sampling["tscale"],
+                "mode and failed switch preserve exact prior samplers on every display");
+        }
     }
     std::filesystem::remove(files.root / "sampling.json");
-    Expect(controller.SetBalancedMode(true), "mode can be retried after rollback");
-    std::ofstream(failure) << Json::array({"set", "tscale", "oversample"}).dump();
-    Expect(!controller.SetBalancedMode(false), "rejected disable fails without committing its boolean");
     for (const auto& item : started)
-        Expect(controller.IsRunning(item.first) && HasBalanced(PlayerState(item.second)),
-            "failed disable restores the previously enabled filter");
-    for (const auto& item : started)
-        Expect(controller.Recover(item.first) && HasBalanced(PlayerState(item.second)),
-            "recover retains the last successfully committed mode");
-    std::cout << "PASS: balanced rollback across " << started.size() << " display(s)\n";
+        Expect(controller.Recover(item.first) && PlayingMedia(files, item.second) &&
+            HasOriginalLaunchOptions(files), "each display recovers its own media with fixed launch options");
+    Expect(controller.Start(target.first, files.media.u8string()) && controller.LastError().empty() &&
+        PlayingMedia(files, files.media),
+        "last display can retry the switch after rollback");
+    controller.Stop(target.first);
+    Expect(!controller.IsRunning(target.first) && controller.ActiveDisplays().size() == started.size() - 1,
+        "explicit release stops only the selected display");
+    for (const auto& item : started) {
+        if (item.first != target.first)
+            Expect(controller.EnsureAttached(item.first), "other displays remain attached after release");
+    }
+    Expect(HasNoSamplingCommands(files), "switch, rollback and recovery leave display samplers alone");
+    std::cout << "Display isolation and rollback exercised on " << started.size() << " display(s)\n";
 }
 
 void TestBalancedCancellation() {
     TemporaryMedia files;
     VerificationWindow window;
+    std::atomic<bool> cancelled{false};
     Controller controller(ThisExecutable(), window.handle);
     const auto display = Display();
-    std::atomic<bool> cancelled{false};
     controller.SetCancellation(&cancelled);
     Expect(controller.Start(display, files.media.u8string()), "balanced cancellation fixture starts");
-    std::ofstream(files.root / "delay-balanced") << 200;
-    std::thread trigger([&] {
-        const auto until = GetTickCount64() + 2000;
-        while (!std::filesystem::is_regular_file(files.root / "balanced-entered") && GetTickCount64() < until)
-            Sleep(5);
-        cancelled = true;
-    });
+    const auto log = files.root / "commands.jsonl";
+    const auto length = std::filesystem::file_size(log);
+    const auto processes = ChildProcesses(window.handle);
+    cancelled = true;
     const auto before = GetTickCount64();
-    const auto result = controller.SetBalancedMode(true);
-    trigger.join();
-    Expect(!result && GetTickCount64() - before < 3000, "in-flight mode cancellation has a bounded rollback");
-    Expect(!controller.IsRunning(display) || !HasBalanced(PlayerState(files.media)),
-        "cancellation restores the old mode or stops the unresponsive owned player");
+    for (const bool enabled : {true, false})
+        Expect(!controller.SetBalancedMode(enabled) && controller.LastError() == "MPV_CANCELLED",
+            "cancelled actor rejects either legacy mode");
+    Expect(GetTickCount64() - before < 3000 && std::filesystem::file_size(log) == length &&
+        ChildProcesses(window.handle) == processes && HasOriginalPolicy(PlayerState(files.media)),
+        "cancelled mode returns promptly without touching the player");
     cancelled = false;
-    Expect(controller.Recover(display) && !HasBalanced(PlayerState(files.media)),
-        "cancelled mode cannot leak into recovery");
+    Expect(controller.SetBalancedMode(true) && controller.LastError().empty() &&
+        controller.Recover(display) && HasOriginalPolicy(PlayerState(files.media)) &&
+        HasOriginalLaunchOptions(files), "cancelled mode cannot leak into retry or recovery");
 }
 
-void TestBalancedTimeoutAndFailedRollback() {
+void TestFailedPauseConfirmationAndRollback() {
     TemporaryMedia files;
     VerificationWindow window;
     Controller controller(ThisExecutable(), window.handle);
     const auto display = Display();
-    Expect(controller.Start(display, files.media.u8string()), "balanced timeout fixture starts");
-    std::ofstream(files.root / "delay-balanced") << 1500;
+    const auto next = files.root / "next.mp4";
+    std::ofstream(next) << "video fixture";
+    Expect(controller.Start(display, files.media.u8string()) &&
+        controller.Command(display, MpvCommand::Pause), "paused video rollback fixture starts");
+    const auto rejectNext = std::filesystem::path(next.wstring() + L".reject-pause-read");
+    const auto rejectRestore = std::filesystem::path(files.media.wstring() + L".reject-pause-read");
+    std::ofstream(rejectNext) << "reject switch confirmation";
+    std::ofstream(rejectRestore) << "reject rollback confirmation";
     const auto before = GetTickCount64();
-    Expect(!controller.SetBalancedMode(true) && GetTickCount64() - before < 4000,
-        "timed-out filter command completes a bounded rollback before returning false");
-    Expect(!HasBalanced(PlayerState(files.media)), "late filter acknowledgement is compensated before failure returns");
-    Expect(controller.Recover(display) && !HasBalanced(PlayerState(files.media)),
-        "IPC timeout never changes the mode inherited by recovery");
-    const auto failure = std::filesystem::path(files.media.wstring() + L".reject-command.json");
-    std::ofstream(failure) << Json::array({
-        Json::array({"set", "tscale", "linear"}),
-        Json::array({"vf", "remove", "@lume-balanced"})
-    }).dump();
-    Expect(!controller.SetBalancedMode(true), "rollback rejection still returns a failed mode transaction");
+    Expect(!controller.Start(display, next.u8string()) && controller.LastError() == "MPV_COMMAND_REJECTED" &&
+        GetTickCount64() - before < 4000, "rejected pause confirmations bound the failed switch and rollback");
+    Expect(!std::filesystem::exists(rejectNext) && !std::filesystem::exists(rejectRestore) &&
+        PlayerState(next)["pause"] == true, "both confirmation failures occurred after the pause was applied");
     Expect(!controller.IsRunning(display) && controller.ActiveDisplays().empty() &&
         GetWindow(window.handle, GW_CHILD) == nullptr,
-        "a player refusing rollback is stopped instead of playing an inconsistent mode");
-    Expect(controller.Recover(display) && !HasBalanced(PlayerState(files.media)),
-        "failed rollback preserves remembered media and the previous committed mode");
+        "a player refusing rollback is stopped instead of playing inconsistent media");
+    Expect(controller.Recover(display) && PlayingMedia(files, files.media) &&
+        PlayerState(files.media)["pause"] == true,
+        "failed rollback preserves the last confirmed video and pause for recovery");
 }
 
 void TestUnavailableMpv() {
@@ -549,6 +615,17 @@ void TestExistingFileIsNotAPlayer() {
            "stopping twice must leave the player stopped");
     Expect(controller.ActiveDisplays().empty(), "failed startup owns no live display");
     Expect(GetWindow(window.handle, GW_CHILD) == nullptr, "failed startup destroys its native container");
+    const auto fake = files.root / L"mpv.exe";
+    std::ofstream(fake) << "untrusted";
+    std::ofstream(files.root / L"lume-mpv-stream.dll") << "fixture";
+    std::ofstream(files.root / L"d3dcompiler_43.dll") << "untrusted";
+    Controller tampered(fake.wstring(), window.handle);
+    Expect(!tampered.Start(display, files.media.u8string()) &&
+           tampered.LastError() == "MPV_EXECUTABLE_NOT_FOUND" && !GetWindow(window.handle, GW_CHILD),
+           "unverified runtime fails before creating any player window or process");
+    Controller relative(L"mpv.exe", window.handle);
+    Expect(!relative.Start(display, files.media.u8string()) &&
+           relative.LastError() == "MPV_EXECUTABLE_NOT_FOUND", "no current-directory player lookup");
 }
 
 void TestCommandRequiresStartedPlayer() {
@@ -604,7 +681,8 @@ void TestControlledPlayerLifecycle() {
     Expect(controller.SetFit(display, false), "contain fit is commandable");
     const auto second = files.root / L"second.mp4";
     std::ofstream(second) << "Another controlled media fixture.";
-    Expect(controller.Start(display, second.u8string()), "same display switches the loaded media");
+    Expect(controller.Start(display, second.u8string()) && PlayingMedia(files, second),
+        "same display switches the loaded media");
     Expect(ChildProcesses(window.handle) == processes, "switching media reuses the owned player process");
     Expect(controller.Command(display, MpvCommand::Resume), "resume response and actual pause state verified");
     Expect(!controller.SetVolume(display, 101), "invalid volume is rejected");
@@ -721,28 +799,44 @@ void TestFailuresAndRecovery() {
 void TestPlaybackHealthAndPauseDrift() {
     TemporaryMedia files;
     VerificationWindow window;
-    const auto display = Display();
+    const auto displays = lume::platform::windows::EnumerateMpvDisplays();
+    Expect(!displays.empty(), "playback health requires a display snapshot");
+    if (displays.empty()) return;
+    const auto& current = displays.front();
+    const auto display = current.id;
     Controller controller(ThisExecutable(), window.handle);
-    Expect(controller.Start(display, files.media.u8string()), "playback health fixture starts");
+    Expect(controller.Start(display, files.media.u8string()) && PlayingMedia(files, files.media),
+        "playback health fixture starts with the UTF-8 media path");
     if (!controller.IsRunning(display)) return;
     const auto processes = ChildProcesses(window.handle);
+    const auto control = std::filesystem::path(files.media.wstring() + L".control.json");
     const auto inject = [&](const Json& state) {
-        std::ofstream(std::filesystem::path(files.media.wstring() + L".control.json")) << state.dump();
+        std::ofstream(control) << state.dump();
+        Expect(std::filesystem::is_regular_file(control), "health control file created beside the video");
     };
-    Expect(controller.EnsurePlayback(display, false), "expected playback starts its health baseline");
+    auto wrong = current;
+    wrong.id ^= 1;
+    Expect(!controller.EnsurePlayback(display, true, &wrong) &&
+        controller.LastError() == "MPV_DISPLAY_NOT_FOUND" && PlayerState(files.media)["pause"] == false,
+        "an unrelated snapshot cannot reattach or pause this display");
+    Expect(controller.EnsurePlayback(display, false, &current), "snapshot check starts the playback health baseline");
     Sleep(80);
     Expect(controller.EnsurePlayback(display, false), "advancing playback remains healthy");
     inject({{"pause", true}});
-    Expect(controller.EnsurePlayback(display, false) && PlayerState(files.media)["pause"] == false,
+    Expect(controller.EnsurePlayback(display, false, &current) && !std::filesystem::exists(control) &&
+        PlayerState(files.media)["pause"] == false,
         "an external pause is corrected when desktop playback is expected");
     inject({{"pause", false}});
-    Expect(controller.EnsurePlayback(display, true) && PlayerState(files.media)["pause"] == true,
+    Expect(controller.EnsurePlayback(display, true, &current) && !std::filesystem::exists(control) &&
+        PlayerState(files.media)["pause"] == true,
         "manual pause remains authoritative when the player drifts to playing");
     Expect(controller.EnsurePlayback(display, false), "desktop return resumes expected playback");
     // mpv can apply set_property before the confirming read fails. Its actual
     // pause must still be reconciled even though the cached flag stayed false.
-    std::ofstream(std::filesystem::path(files.media.wstring() + L".reject-pause-read")) << "fail once";
-    Expect(!controller.Command(display, MpvCommand::Pause) && PlayerState(files.media)["pause"] == true,
+    const auto reject = std::filesystem::path(files.media.wstring() + L".reject-pause-read");
+    std::ofstream(reject) << "fail once";
+    Expect(!controller.Command(display, MpvCommand::Pause) && controller.LastError() == "MPV_COMMAND_REJECTED" &&
+        !std::filesystem::exists(reject) && PlayerState(files.media)["pause"] == true,
         "a rejected confirming read can leave the actual player paused");
     Expect(controller.EnsurePlayback(display, false) && PlayerState(files.media)["pause"] == false,
         "desktop playback recovers after a pause applied without acknowledgement");
@@ -750,7 +844,7 @@ void TestPlaybackHealthAndPauseDrift() {
     Expect(controller.EnsurePlayback(display, false), "a single stationary sample is not a stalled player");
     const auto before = GetTickCount64();
     while (GetTickCount64() - before < 12200) Sleep(20);
-    Expect(!controller.EnsurePlayback(display, false) && controller.LastError() == "MPV_PLAYBACK_STALLED",
+    Expect(!controller.EnsurePlayback(display, false, &current) && controller.LastError() == "MPV_PLAYBACK_STALLED",
         "a live IPC player with no timeline progress for twelve seconds is stalled");
     Expect(controller.IsRunning(display) && ChildProcesses(window.handle) == processes,
         "health detection reports the owned frozen player without creating duplicates");
@@ -815,20 +909,19 @@ void TestProtectedVideoUsesVideoPolicy() {
     const auto launchArguments = files.root / "protected-video-arguments.json";
     const auto prefix = "http://127.0.0.1:1234/abcdefghijklmnop/";
     const auto url = std::string(prefix) + "media.mp4";
-    _putenv_s("LUME_TEST_MPV_ARGUMENTS", launchArguments.u8string().c_str());
+    _wputenv_s(L"LUME_TEST_MPV_ARGUMENTS", launchArguments.c_str());
     Expect(controller.AllowMediaUrlPrefix(prefix), "protected video capability is accepted");
-    Expect(controller.SetBalancedMode(true), "balanced policy is enabled before protected video starts");
+    Expect(controller.SetBalancedMode(true), "legacy mode is accepted before protected video starts");
     Expect(controller.Start(display, url), "protected video starts through the controlled player");
     std::ifstream launchSource(launchArguments);
     const auto arguments = Json::parse(launchSource, nullptr, false);
-    Expect(arguments.is_array() &&
-        std::find(arguments.begin(), arguments.end(), "--vf-add=@lume-balanced:fps=30") != arguments.end(),
-        "protected video receives the balanced frame-rate filter");
+    Expect(HasOriginalLaunchOptions(arguments),
+        "protected video receives all four fixed samplers without a frame-rate filter");
     Expect(arguments.is_array() &&
         std::find(arguments.begin(), arguments.end(), "--d3d11va-zero-copy=yes") == arguments.end(),
         "protected video does not inherit the local-file zero-copy option");
     controller.Stop(display);
-    _putenv_s("LUME_TEST_MPV_ARGUMENTS", "");
+    _wputenv_s(L"LUME_TEST_MPV_ARGUMENTS", L"");
 }
 
 void TestFailedMediaSwitchKeepsPreviousPlayer() {
@@ -840,19 +933,19 @@ void TestFailedMediaSwitchKeepsPreviousPlayer() {
     const auto next = files.root / "next.mp4";
     std::ofstream(previous) << "previous static wallpaper";
     std::ofstream(next) << "next video wallpaper";
-    std::ofstream(std::filesystem::path(next.wstring() + L".reject-command.json"))
-        << Json::array({"vf", "add", "@lume-balanced:fps=30"}).dump();
-    Expect(controller.SetBalancedMode(true), "balanced policy is enabled before the switch");
-    Expect(controller.Start(display, previous.u8string()), "previous static wallpaper starts");
-    Expect(!controller.Start(display, next.u8string()), "a failed post-load filter command rejects the switch");
-    std::ifstream runtimeSource(files.root / "runtime-state.json");
-    const auto runtime = Json::parse(runtimeSource, nullptr, false);
-    Expect(controller.IsRunning(display), "failed media switch keeps the previous player alive");
+    const auto rejection = std::filesystem::path(next.wstring() + L".reject-command.json");
+    std::ofstream(rejection) << Json::array({"set_property", "pause", false}).dump();
+    Expect(controller.SetBalancedMode(true), "legacy mode is accepted before the switch");
+    Expect(controller.Start(display, previous.u8string()) && PlayingMedia(files, previous),
+        "previous static wallpaper starts");
+    const auto processes = ChildProcesses(window.handle);
+    Expect(!controller.Start(display, next.u8string()) && !std::filesystem::exists(rejection) &&
+        PlayingMedia(PlayerState(next), next), "the new video loads before its pause command rejects the switch");
+    Expect(controller.IsRunning(display) && ChildProcesses(window.handle) == processes,
+        "failed media switch keeps the previous player alive");
     Expect(controller.LastError() == "MPV_COMMAND_REJECTED",
         "failed media switch keeps the original switch error");
-    Expect(runtime.is_object() && runtime.value("running", false) &&
-        runtime.value("media", std::string{}) == std::filesystem::absolute(previous).lexically_normal().u8string(),
-        "failed media switch restores the previous wallpaper");
+    Expect(PlayingMedia(files, previous), "failed media switch restores the previous wallpaper");
     controller.Stop(display);
 }
 
@@ -863,24 +956,32 @@ void TestMediaKindSwitchesAndRecovery() {
     const auto display = Display();
     const auto image = files.root / "static.WEBP";
     std::ofstream(image) << "static fixture";
-    Expect(controller.Start(display, image.u8string()), "static policy fixture starts");
+    Expect(controller.Start(display, image.u8string()) && PlayingMedia(files, image), "static policy fixture starts");
     Expect(controller.SetVolume(display, 23) && controller.SetFit(display, false) &&
         controller.Command(display, MpvCommand::Pause), "seed media switch playback options");
     const auto processes = ChildProcesses(window.handle);
+    const auto checkPlayback = [&](const std::filesystem::path& expected, const char* message) {
+        const auto state = RuntimeState(files);
+        Expect(PlayingMedia(state, expected) && state["pause"] == true &&
+            state["properties"]["volume"] == 23 && state["properties"]["panscan"] == 0.0, message);
+    };
+    Expect(processes.size() == 1, "media switch fixture owns exactly one player");
     for (const bool enabled : {true, false, true}) {
-        Expect(controller.SetBalancedMode(enabled), "static media accepts either sampling policy");
-        Expect(!HasBalanced(PlayerState(image)), "static media never receives a frame-rate filter");
+        Expect(controller.SetBalancedMode(enabled), "static media accepts either legacy mode");
+        Expect(PlayingMedia(files, image), "mode changes keep the static image without a frame-rate filter");
         Expect(controller.Start(display, files.media.u8string()), "static media switches to video");
-        Expect(HasBalanced(PlayerState(files.media)) == enabled, "video receives the committed frame-rate policy");
+        checkPlayback(files.media, "player shows the requested video with fixed sampling, pause, volume and fit");
+        Expect(ChildProcesses(window.handle) == processes, "video switch reuses the existing player");
         Expect(controller.Start(display, image.u8string()), "video switches back to a static image");
-        const auto state = PlayerState(image);
-        Expect(!HasBalanced(state) && state["vf"].size() == 1 &&
-            state["pause"] == true && state["properties"]["volume"] == 23 &&
-            state["properties"]["panscan"] == 0.0, "switches retain independent player options");
-        Expect(ChildProcesses(window.handle) == processes, "media kind changes reuse the existing player");
+        checkPlayback(image, "player shows the requested image with fixed sampling, pause, volume and fit");
+        Expect(ChildProcesses(window.handle) == processes, "image switch reuses the existing player");
     }
-    Expect(controller.Recover(display) && !HasBalanced(PlayerState(image)),
-        "balanced static recovery does not reintroduce the video filter");
+    Expect(controller.Recover(display) && HasOriginalLaunchOptions(files),
+        "static recovery keeps fixed sampling without a frame cap");
+    const auto restarted = ChildProcesses(window.handle);
+    Expect(restarted.size() == 1 && restarted != processes, "recovery replaces the media switch player");
+    checkPlayback(image, "replacement player restores the image with pause, volume and fit");
+    Expect(HasNoSamplingCommands(files), "media kind switches send no sampler or filter IPC");
 }
 
 void TestMediaSwitchTimeoutAndFailedRestore() {
@@ -893,30 +994,30 @@ void TestMediaSwitchTimeoutAndFailedRestore() {
         std::ofstream(image) << "previous static fixture";
         Expect(controller.SetBalancedMode(true) && controller.Start(display, image.u8string()),
             "static timeout fixture starts");
-        std::ofstream(files.root / "delay-balanced") << 1500;
+        const auto delay = std::filesystem::path(files.media.wstring() + L".delay-pause");
+        const auto failure = std::filesystem::path(files.media.wstring() + L".reject-command.json");
+        std::ofstream(delay) << 1500;
         if (rejectRestore)
-            std::ofstream(std::filesystem::path(files.media.wstring() + L".reject-command.json"))
-                << Json::array({"vf", "remove", "@lume-balanced"}).dump();
+            std::ofstream(failure) << Json::array({"loadfile", image.u8string(), "replace"}).dump();
         const auto before = GetTickCount64();
         Expect(!controller.Start(display, files.media.u8string()) &&
-            GetTickCount64() - before < 4000, "late filter application has a bounded failed switch");
-        Expect(controller.LastError() == "MPV_IPC_TIMEOUT", "restore preserves the original filter timeout");
-        std::ifstream runtimeSource(files.root / "runtime-state.json");
-        const auto state = Json::parse(runtimeSource, nullptr, false);
+            GetTickCount64() - before < 4000, "late pause acknowledgement has a bounded failed switch");
+        Expect(controller.LastError() == "MPV_IPC_TIMEOUT" && !std::filesystem::exists(delay),
+            "restore preserves the original pause timeout");
         if (rejectRestore) {
-            Expect(!controller.IsRunning(display) && GetWindow(window.handle, GW_CHILD) == nullptr,
-                "rejected compensating removal stops the inconsistent player");
+            Expect(!std::filesystem::exists(failure) && !controller.IsRunning(display) &&
+                controller.ActiveDisplays().empty() && GetWindow(window.handle, GW_CHILD) == nullptr,
+                "rejected compensating load stops the inconsistent player");
         } else {
-            Expect(controller.IsRunning(display) && !HasBalanced(state) &&
-                state.value("media", std::string{}) == image.u8string(),
-                "late video filter is removed before restoring the previous static image");
+            Expect(controller.IsRunning(display) && PlayingMedia(files, image),
+                "late pause reply does not prevent restoring the previous static image");
         }
-        Expect(controller.Recover(display) && !HasBalanced(PlayerState(image)),
+        Expect(controller.Recover(display) && PlayingMedia(files, image) && HasOriginalLaunchOptions(files),
             "recovery remembers the old image even if a post-load switch rollback failed");
     }
 }
 
-void TestMediaSwitchRemovalAndCancellation() {
+void TestMediaSwitchLoadRejectionAndCancellation() {
     TemporaryMedia files;
     VerificationWindow window;
     Controller controller(ThisExecutable(), window.handle);
@@ -924,35 +1025,38 @@ void TestMediaSwitchRemovalAndCancellation() {
     const auto image = files.root / "next.webp";
     std::ofstream(image) << "next static fixture";
     Expect(controller.SetBalancedMode(true) && controller.Start(display, files.media.u8string()),
-        "video removal fixture starts");
-    std::ofstream(std::filesystem::path(files.media.wstring() + L".reject-command.json"))
-        << Json::array({"vf", "remove", "@lume-balanced"}).dump();
-    Expect(!controller.Start(display, image.u8string()) &&
-        controller.LastError() == "MPV_COMMAND_REJECTED", "rejected pre-load removal preserves its failure");
-    Expect(controller.IsRunning(display) && HasBalanced(PlayerState(files.media)),
-        "failed pre-load removal reconfirms the previous video policy");
+        "video load rejection fixture starts");
+    const auto processes = ChildProcesses(window.handle);
+    const auto failure = std::filesystem::path(files.media.wstring() + L".reject-command.json");
+    std::ofstream(failure) << Json::array({"loadfile", image.u8string(), "replace"}).dump();
+    Expect(!controller.Start(display, image.u8string()) && !std::filesystem::exists(failure) &&
+        controller.LastError() == "MPV_COMMAND_REJECTED", "rejected media load preserves its failure");
+    Expect(controller.IsRunning(display) && ChildProcesses(window.handle) == processes &&
+        PlayingMedia(files, files.media) && !std::filesystem::exists(image.wstring() + L".state.json"),
+        "failed load retains the previous video without presenting the image");
     std::atomic<bool> cancelled{false};
     controller.SetCancellation(&cancelled);
-    std::ofstream(files.root / "delay-balanced") << 1500;
+    const auto delay = std::filesystem::path(image.wstring() + L".delay-pause");
+    std::ofstream(delay) << 1500;
     std::thread trigger([&] {
         const auto until = GetTickCount64() + 3000;
-        while (!std::filesystem::is_regular_file(files.root / "balanced-entered") &&
-               GetTickCount64() < until) Sleep(5);
+        while (std::filesystem::is_regular_file(delay) && GetTickCount64() < until) Sleep(5);
         cancelled = true;
     });
     const auto before = GetTickCount64();
     const auto switched = controller.Start(display, image.u8string());
     trigger.join();
-    Expect(!switched && controller.LastError() == "MPV_CANCELLED" &&
+    Expect(!switched && !std::filesystem::exists(delay) && controller.LastError() == "MPV_CANCELLED" &&
         GetTickCount64() - before < 1200, "cancelled switch stops promptly without starting a long restoration");
-    Expect(!controller.IsRunning(display), "cancelled switch leaves no uncertain active media");
+    Expect(!controller.IsRunning(display) && controller.ActiveDisplays().empty() &&
+        GetWindow(window.handle, GW_CHILD) == nullptr, "cancelled switch leaves no uncertain active media");
     cancelled = false;
-    Expect(controller.Recover(display) && HasBalanced(PlayerState(files.media)),
+    Expect(controller.Recover(display) && PlayingMedia(files, files.media) && HasOriginalLaunchOptions(files),
         "cancelled switch retains the previously confirmed video for recovery");
     controller.SetCancellation(nullptr);
 }
 
-void TestDelayedRestoreAfterFilterTimeout() {
+void TestDelayedRestoreAfterPauseTimeout() {
     TemporaryMedia files;
     VerificationWindow window;
     Controller controller(ThisExecutable(), window.handle);
@@ -966,15 +1070,14 @@ void TestDelayedRestoreAfterFilterTimeout() {
         controller.Command(display, MpvCommand::Pause), "seed delayed restoration playback options");
     const auto processes = ChildProcesses(window.handle);
     std::ofstream(deferred) << "acknowledge before publishing the restored path";
-    std::ofstream(files.root / "delay-balanced") << 1500;
+    std::ofstream(std::filesystem::path(files.media.wstring() + L".delay-pause")) << 1500;
     Expect(!controller.Start(display, files.media.u8string()) &&
         controller.LastError() == "MPV_IPC_TIMEOUT", "delayed restoration retains the original switch timeout");
     Expect(!std::filesystem::exists(deferred), "restoration exercised the deferred load response");
     Expect(controller.IsRunning(display) && ChildProcesses(window.handle) == processes,
         "a pending restored path must not reuse the old timeout and stop the player");
-    std::ifstream runtimeSource(files.root / "runtime-state.json");
-    const auto state = Json::parse(runtimeSource, nullptr, false);
-    Expect(state.is_object() && state.value("running", false) && !HasBalanced(state) &&
+    const auto state = RuntimeState(files);
+    Expect(state.is_object() && state.value("running", false) && HasOriginalPolicy(state) &&
         state.value("media", std::string{}) == image.u8string() && state["pause"] == true &&
         state["properties"]["volume"] == 23 && state["properties"]["panscan"] == 0.0,
         "deferred restoration preserves the old image and independent playback options");
@@ -1106,7 +1209,7 @@ void TestWallpaperLayerOrder() {
         Expect(peer && SetLayeredWindowAttributes(peer, 0, 255, LWA_ALPHA), "layered sibling created");
         return peer;
     };
-    const auto host = [&] { return FindWindowExW(window.handle, nullptr, L"Lume.Native.WallpaperHost", nullptr); };
+    const auto host = [&] { return FindWindowExW(window.handle, nullptr, L"silent0flame.verse.WallpaperHost", nullptr); };
     const auto opaque = [&] {
         BYTE alpha = 0;
         DWORD flags = 0;
@@ -1129,7 +1232,7 @@ void TestWallpaperLayerOrder() {
         "a different display snapshot cannot move or change a live host");
     Expect(controller.EnsurePlayback(display, false, &displays.front()) && host() == firstHost && opaque() && CoverPixels(window.handle),
         "a peer below an existing GDI host still requires opaque layered composition");
-    const auto outgoing = CreateWindowExW(WS_EX_NOACTIVATE, L"Lume.Native.WallpaperHost", L"",
+    const auto outgoing = CreateWindowExW(WS_EX_NOACTIVATE, L"silent0flame.verse.WallpaperHost", L"",
         WS_CHILD | WS_VISIBLE, 0, 0, 320, 180, window.handle, nullptr, wc.hInstance, nullptr);
     place(outgoing, HWND_TOP, 0);
     Expect(outgoing && controller.EnsureAttached(display) && GetTopWindow(window.handle) == firstHost &&
@@ -1259,7 +1362,8 @@ void TestNativeAndPlayerSwitches() {
     const auto processes = ChildProcesses(window.handle);
     const auto state = PlayerState(files.media);
     Expect(processes.size() == 1 && state.is_object() && state["pause"] == true &&
-        state["properties"]["volume"] == 23 && state["properties"]["panscan"] == 0.0 && HasBalanced(state),
+        state["properties"]["volume"] == 23 && state["properties"]["panscan"] == 0.0 && HasOriginalPolicy(state) &&
+        HasOriginalLaunchOptions(files),
         "video inherits options remembered by the native image");
     const auto process = processes.empty() ? nullptr : OpenProcess(SYNCHRONIZE, FALSE, processes.front());
     Expect(controller.Start(display, image.u8string()) && ContainPixels(window.handle),
@@ -1274,7 +1378,7 @@ void TestNativeAndPlayerSwitches() {
     Expect(controller.Start(display, compat.u8string()) && ChildProcesses(window.handle).size() == 1,
         "images without a usable decoder keep the player compatibility path");
     const auto compatState = PlayerState(compat);
-    Expect(compatState.is_object() && !HasBalanced(compatState) && compatState["pause"] == true,
+    Expect(compatState.is_object() && HasOriginalPolicy(compatState) && compatState["pause"] == true,
         "compatibility image keeps static policy and remembered pause");
     controller.Stop(display);
     Expect(controller.ActiveDisplays().empty() && GetWindow(window.handle, GW_CHILD) == nullptr,
@@ -1297,6 +1401,12 @@ int main(int argc, char** argv) {
         std::cout<<"startup presentation gate: "<<failures<<" failure(s)\n";
         return failures?1:0;
     }
+    if(arguments==std::vector<std::string>{"--health-only"}){
+        TestPlaybackHealthAndPauseDrift();
+        TestNativeStaticWithoutPlayer();
+        std::cout<<"playback health: "<<failures<<" failure(s)\n";
+        return failures?1:0;
+    }
     TestStartupPresentationGate();
     TestUnavailableMpv();
     TestExistingFileIsNotAPlayer();
@@ -1309,8 +1419,8 @@ int main(int argc, char** argv) {
     TestFailedMediaSwitchKeepsPreviousPlayer();
     TestMediaKindSwitchesAndRecovery();
     TestMediaSwitchTimeoutAndFailedRestore();
-    TestMediaSwitchRemovalAndCancellation();
-    TestDelayedRestoreAfterFilterTimeout();
+    TestMediaSwitchLoadRejectionAndCancellation();
+    TestDelayedRestoreAfterPauseTimeout();
     TestCancellation();
     TestWallpaperLayerOrder();
     TestNativeStaticWithoutPlayer();
@@ -1319,9 +1429,9 @@ int main(int argc, char** argv) {
     TestUnbalancedStartup();
     TestUnbalancedRecoveryAndRestart();
     TestBalancedMode();
-    TestBalancedRollback();
+    TestDisplayIsolationAndRollback();
     TestBalancedCancellation();
-    TestBalancedTimeoutAndFailedRollback();
+    TestFailedPauseConfirmationAndRollback();
     std::cout << "mpv process controller tests: " << failures << " failure(s)\n";
     return failures == 0 ? 0 : 1;
 }

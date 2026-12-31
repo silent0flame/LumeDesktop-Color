@@ -8,7 +8,7 @@
 // becomes, for mpv,
 //     lume://<port>/<token>/media.<ext>
 // which the lume-mpv-stream plugin (inside mpv.exe) serves from the pipe
-// \\.\pipe\lume-wallpaper-<port>. The port is held exclusively by Lume's
+// \\.\pipe\silent0flame.verse.wallpaper-<port>. The port is held exclusively by the client's
 // media server, so the name is unique while it runs.
 //
 // Byte protocol, little endian:
@@ -21,7 +21,7 @@ constexpr std::uint32_t MaxPath = 512, MaxRead = 1u << 20;
 #pragma pack(push, 1)
 struct Request { std::uint64_t offset; std::uint32_t length; };
 #pragma pack(pop)
-inline std::wstring Name(unsigned port) { return L"\\\\.\\pipe\\lume-wallpaper-" + std::to_wstring(port); }
+inline std::wstring Name(unsigned port) { return L"\\\\.\\pipe\\silent0flame.verse.wallpaper-" + std::to_wstring(port); }
 // The mpv URL for a media server URL; empty when it is not one.
 inline std::string PlayerUrl(const std::string& url) {
     constexpr char origin[] = "http://127.0.0.1:";

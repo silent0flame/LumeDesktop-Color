@@ -128,7 +128,7 @@ HWND FindMaterialSurface(HWND owner) {
     struct Context { HWND owner, found = nullptr; } context{owner};
     EnumWindows([](HWND window, LPARAM value) -> BOOL {
         auto &data = *reinterpret_cast<Context *>(value);
-        if (reinterpret_cast<HWND>(GetPropW(window, L"LumeGlassSurfaceOwner")) == data.owner) {
+        if (reinterpret_cast<HWND>(GetPropW(window, L"silent0flame.verse.GlassSurfaceOwner")) == data.owner) {
             data.found = window;
             return FALSE;
         }
@@ -173,7 +173,7 @@ void ExerciseAcrylic(const std::filesystem::path &output) {
     GetWindowRect(window, &foreground);
     GetWindowRect(material, &backdrop);
     Require(EqualRect(&foreground, &backdrop), "acrylic fits the notes content");
-    Require(!FindMaterialSurface(window) && !GetModuleHandleW(L"LumeGlass.dll"), "acrylic opens without glass capture");
+    Require(!FindMaterialSurface(window) && !GetModuleHandleW(L"verseGlass.dll"), "acrylic opens without glass capture");
     SetWindowPos(window, nullptr, foreground.left + 10, foreground.top + 10,
         foreground.right - foreground.left + 20, foreground.bottom - foreground.top + 10, SWP_NOZORDER | SWP_NOACTIVATE);
     Pump(300);
@@ -189,7 +189,7 @@ HWND FindNotesWindow() {
     EnumThreadWindows(GetCurrentThreadId(), [](HWND window, LPARAM value) -> BOOL {
         wchar_t name[64]{};
         GetClassNameW(window, name, static_cast<int>(std::size(name)));
-        if (std::wstring(name) == L"LumeNotesWindow") {
+        if (std::wstring(name) == L"silent0flame.verse.NotesWindow") {
             *reinterpret_cast<HWND *>(value) = window;
             return FALSE;
         }
@@ -201,7 +201,7 @@ std::vector<HWND> StickyWindows() {
     std::vector<HWND> result;
     EnumThreadWindows(GetCurrentThreadId(), [](HWND window, LPARAM value) -> BOOL {
         wchar_t name[64]{}; GetClassNameW(window, name, 64);
-        if (std::wstring(name) == L"LumeStickyNoteWindow") reinterpret_cast<std::vector<HWND> *>(value)->push_back(window);
+        if (std::wstring(name) == L"silent0flame.verse.StickyNoteWindow") reinterpret_cast<std::vector<HWND> *>(value)->push_back(window);
         return TRUE;
     }, reinterpret_cast<LPARAM>(&result));
     return result;
@@ -235,7 +235,7 @@ void CALLBACK SelectNoteMenu(HWND, UINT, UINT_PTR, DWORD) {
     HWND menu = nullptr;
     EnumThreadWindows(GetCurrentThreadId(), [](HWND window, LPARAM value) -> BOOL {
         wchar_t name[64]{}; GetClassNameW(window, name, 64);
-        if (std::wstring(name) == L"LumeWidgetMenuWindow" && IsWindowVisible(window)) {
+        if (std::wstring(name) == L"silent0flame.verse.WidgetMenuWindow" && IsWindowVisible(window)) {
             *reinterpret_cast<HWND *>(value) = window; return FALSE;
         }
         return TRUE;
@@ -350,7 +350,7 @@ int wmain(int argc, wchar_t **argv) {
     options.widgetPath = (data / L"notes-widget.json").u8string();
     options.files = &files;
     options.webviewProfile = (output / L"webview").wstring();
-    const auto module = fallback ? nullptr : LoadLibraryW(L"LumeGlass.dll");
+    const auto module = fallback ? nullptr : LoadLibraryW(L"verseGlass.dll");
     Require(fallback || module, "production material module");
     const auto statistics = module ? Resolve<LumeMaterialStatisticsFn>(module, "LumeMaterialStatistics") : nullptr;
     Require(fallback || statistics, "material statistics export");
@@ -383,7 +383,7 @@ int wmain(int argc, wchar_t **argv) {
         GetWindowRect(window, &bounds);
         Require(SendMessageW(window, WM_NCHITTEST, 0, MAKELPARAM(bounds.left + 2, (bounds.top + bounds.bottom) / 2)) == HTLEFT,
                 "component left edge retains native resizing");
-        Require((GetPropW(window, L"LumeGlassOwner") != nullptr) == !fallback, "notes window material ownership matches availability");
+        Require((GetPropW(window, L"silent0flame.verse.GlassOwner") != nullptr) == !fallback, "notes window material ownership matches availability");
         Require((FindMaterialSurface(window) != nullptr) == !fallback, "notes material surface matches availability");
         SetForegroundWindow(window);
         Pump(800);
@@ -414,7 +414,7 @@ int wmain(int argc, wchar_t **argv) {
         Pump(2000);
         Require(session.Active(), "reopened notes stays open");
         reopened = FindNotesWindow();
-        Require(reopened != nullptr && (GetPropW(reopened, L"LumeGlassOwner") != nullptr) == !fallback,
+        Require(reopened != nullptr && (GetPropW(reopened, L"silent0flame.verse.GlassOwner") != nullptr) == !fallback,
                 "reopened notes material ownership matches availability");
         PostMessageW(reopened, WM_CLOSE, 0, 0);
         for (int i = 0; i < 300 && session.Active(); ++i)
@@ -445,7 +445,7 @@ int wmain(int argc, wchar_t **argv) {
         GetWindowRect(stickyWindow, &smallAfter);
         Require(EqualRect(&smallBefore, &smallAfter) && !FindNotesWindow(), "editing preserves HWND bounds without opening manager");
         Capture(stickyWindow, output / L"sticky-edited.bmp");
-        Require((GetPropW(stickyWindow, L"LumeGlassOwner") != nullptr) == !fallback, "compact note uses production glass material");
+        Require((GetPropW(stickyWindow, L"silent0flame.verse.GlassOwner") != nullptr) == !fallback, "compact note uses production glass material");
         ChooseNoteMenu(stickyWindow, 0);
         Pump(2000);
         Require(StickyWindows().size() == 2 && !FindNotesWindow(), "new desktop note coexists with the existing note");

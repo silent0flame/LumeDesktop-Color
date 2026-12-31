@@ -1,18 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="QQ Music alternative icon">
-  <defs>
-    <linearGradient id="music-gradient" x1="8" y1="7" x2="56" y2="58" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#2588FF"/>
-      <stop offset="1" stop-color="#8638F9"/>
-    </linearGradient>
-  </defs>
-  <rect x="4" y="4" width="56" height="56" rx="18" fill="url(#music-gradient)"/>
-
-  <g fill="#FFFFFF">
-    <circle cx="23.4" cy="43.0" r="6"/>
-    <circle cx="40.8" cy="39.6" r="6"/>
-  </g>
-
-  <g fill="none" stroke="#FFFFFF" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M26.8 43.0V18.9L44.2 14.5V39.6"/>
-  </g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100"><defs><linearGradient id="g" x1="0" y1="0" x2=".35" y2="1"><stop stop-color="#fff" stop-opacity=".25"/><stop offset="1" stop-opacity=".09"/></linearGradient></defs><rect x="3" y="3" width="94" height="94" rx="25" fill="#007f87"/><rect x="3" y="3" width="94" height="94" rx="25" fill="url(#g)"/><g transform="translate(12 12) scale(.76)"><path fill="none" stroke="#fff" stroke-linejoin="round" stroke-linecap="round" stroke-width="8" d="M39 69V27L79 17V59M39 38L79 28M39 69a11 9 0 1 1-22 0a11 9 0 1 1 22 0M79 59a11 9 0 1 1-22 0a11 9 0 1 1 22 0"/></g></svg>

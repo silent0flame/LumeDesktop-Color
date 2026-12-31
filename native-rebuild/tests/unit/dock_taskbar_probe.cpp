@@ -47,7 +47,7 @@ int main(int argc, char** argv) {
             session->HandlePage(lume::ui::ParsePageCommand(L"v1|dock|material|none"));
             session->HandlePage(lume::ui::ParsePageCommand(L"v1|dock|enabled|true"));
             if(!session->Running())return 4;
-            if(noPreload) for(HWND h=FindWindowExW(HWND_MESSAGE,nullptr,L"LumeDockSession",nullptr);h;h=FindWindowExW(HWND_MESSAGE,h,L"LumeDockSession",nullptr)) {
+            if(noPreload) for(HWND h=FindWindowExW(HWND_MESSAGE,nullptr,L"silent0flame.verse.DockSession",nullptr);h;h=FindWindowExW(HWND_MESSAGE,h,L"silent0flame.verse.DockSession",nullptr)) {
                 DWORD pid=0;GetWindowThreadProcessId(h,&pid);if(pid==GetCurrentProcessId())KillTimer(h,0x7b4);
             }
         } else if (!dock.Show({{lume::dock::Kind::Pinned,"C:/fixture-a.exe","Diagnostic A"},

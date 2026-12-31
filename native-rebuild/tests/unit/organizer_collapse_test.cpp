@@ -365,7 +365,7 @@ void ScrollPreservation(const std::filesystem::path& root){
     Check(afterScroll!=beforeScroll,"wheel input actually changes the visible item");
     Click(window,layout.search.x+layout.search.width/2,layout.search.y+layout.search.height/2);
     const auto editor=GetFocus();
-    Check(editor&&GetWindow(editor,GW_OWNER)==window&&GetPropW(editor,L"LumeOrganizerEditor"),
+    Check(editor&&GetWindow(editor,GW_OWNER)==window&&GetPropW(editor,L"silent0flame.verse.OrganizerEditor"),
         "scroll regression opens the real search editor");
     SetWindowTextW(editor,L"scroll-");Pump();
     SendMessageW(editor,WM_KEYDOWN,VK_ESCAPE,0);Pump();

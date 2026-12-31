@@ -130,7 +130,7 @@ struct Probe {
     ~Probe(){if(pipe!=INVALID_HANDLE_VALUE)CloseHandle(pipe);}
     bool Open(DWORD pid) {
         WIN32_FIND_DATAW entry{};
-        const auto pattern=L"\\\\.\\pipe\\lume-native-mpv-"+std::to_wstring(GetCurrentProcessId())+L"-*";
+        const auto pattern=L"\\\\.\\pipe\\silent0flame.verse.mpv-"+std::to_wstring(GetCurrentProcessId())+L"-*";
         const auto finder=FindFirstFileW(pattern.c_str(),&entry);
         if(finder==INVALID_HANDLE_VALUE)return false;
         do {

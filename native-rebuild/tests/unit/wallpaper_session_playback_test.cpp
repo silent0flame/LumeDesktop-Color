@@ -159,7 +159,7 @@ HWND SessionWindow() {
     EnumThreadWindows(GetCurrentThreadId(),[](HWND window,LPARAM context)->BOOL {
         wchar_t name[128]{};
         GetClassNameW(window,name,128);
-        if(wcscmp(name,L"LumeNativeWallpaperSession")==0) {
+        if(wcscmp(name,L"silent0flame.verse.NativeWallpaperSession")==0) {
             *reinterpret_cast<HWND*>(context)=window;return FALSE;
         }
         return TRUE;
@@ -176,7 +176,7 @@ struct Probe {
     bool Open(DWORD pid) {
         Close();
         WIN32_FIND_DATAW entry{};
-        const auto prefix=L"\\\\.\\pipe\\lume-native-mpv-"+std::to_wstring(GetCurrentProcessId())+L"-*";
+        const auto prefix=L"\\\\.\\pipe\\silent0flame.verse.mpv-"+std::to_wstring(GetCurrentProcessId())+L"-*";
         const auto finder=FindFirstFileW(prefix.c_str(),&entry);
         if(finder==INVALID_HANDLE_VALUE)return false;
         do {

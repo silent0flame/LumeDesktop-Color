@@ -1301,8 +1301,8 @@ void WriteSilence(const std::filesystem::path& path, std::uint32_t milliseconds)
 void TestRealHostQueueAndEof() {
     wchar_t module[32768]{};
     const auto length = GetModuleFileNameW(nullptr, module, static_cast<DWORD>(std::size(module)));
-    const auto executable = std::filesystem::path(std::wstring(module, length)).parent_path() / L"LumeMusicHost.exe";
-    Check(std::filesystem::exists(executable), "real queue integration requires sibling LumeMusicHost.exe");
+    const auto executable = std::filesystem::path(std::wstring(module, length)).parent_path() / L"verseMusicHost.exe";
+    Check(std::filesystem::exists(executable), "real queue integration requires sibling verseMusicHost.exe");
     if (!std::filesystem::exists(executable)) return;
     const auto root = std::filesystem::temp_directory_path() /
         ("lume-queue-" + std::to_string(GetCurrentProcessId()));
@@ -1551,7 +1551,7 @@ void TestQishuiResolveFailures() {
     session.Shutdown();
     Check(host->starts == 0, "rejected sources never start the playback host");
     if (!previous.empty()) diag::Initialize(previous);
-    std::ifstream input(root / "lume.log", std::ios::binary);
+    std::ifstream input(root / "verse.log", std::ios::binary);
     const std::string log((std::istreambuf_iterator<char>(input)), {});
     input.close();
     for (const auto* code : {"not-playable", "protected-audio", "preview-only", "service"})
@@ -1560,7 +1560,7 @@ void TestQishuiResolveFailures() {
     Check(log.find("sentinel") == log.npos && log.find("https://") == log.npos,
           "log excludes exception text and signed source URLs");
     std::error_code cleanup;
-    fs::remove(root / "lume.log", cleanup);
+    fs::remove(root / "verse.log", cleanup);
     fs::remove(root, cleanup);
 }
 

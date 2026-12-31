@@ -18,7 +18,6 @@
 bool InitializeCaptureCleanupApartment() noexcept;
 class GlassCaptureRegistry {
 public:
-  using ShaderViewPtr = Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>;
   using Item = winrt::Windows::Graphics::Capture::GraphicsCaptureItem;
   using Pool = winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool;
   using Session = winrt::Windows::Graphics::Capture::GraphicsCaptureSession;
@@ -26,6 +25,7 @@ public:
   using WinDevice = winrt::Windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 
   struct Graphics {
+    std::uint64_t identity = 0;
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
     WinDevice winDevice{nullptr};
@@ -71,7 +71,7 @@ public:
     std::atomic<ULONGLONG> lastUsed{0};
     std::atomic<ULONGLONG> retryAfter{0};
     uint64_t revision = 0;
-    std::atomic<bool> failed{false};
+    std::atomic<bool> failed{false}, rejectedWindow{false}, started{false};
     // WGC is serialized per HWND. Other consumers keep its last published
     // texture instead of waiting for an OS call on another glass worker.
     std::mutex operationMutex;
@@ -93,19 +93,7 @@ public:
     }
   };
 
-  // Publish native output directly to lower-to-upper scene composition. This
-  // avoids capturing glass as its own input without hiding it in screenshots.
-  struct SurfaceFeed {
-    HWND surface = nullptr;
-    HWND owner = nullptr;
-    RECT bounds{};
-    ShaderViewPtr view;
-    // Counts the owner's redraws. The texture behind `view` is redrawn in
-    // place, so this is the only sign that the picture changed; a glass above
-    // remembers the value it composed and is woken through `notifications`.
-    std::atomic<ULONGLONG> revision{0};
-    std::shared_ptr<lume_glass::FrameNotifications> notifications = std::make_shared<lume_glass::FrameNotifications>();
-  };
+  using SurfaceFeed = lume_glass::SurfaceFeed;
 
 private:
   static bool PinModule() noexcept {
@@ -156,6 +144,7 @@ private:
   }
   mutable std::mutex mutex_;
   std::shared_ptr<Graphics> graphics_;
+  std::uint64_t nextGraphicsIdentity_ = 1;
   unsigned users_ = 0;
   std::unordered_map<HWND, std::shared_ptr<Capture>> captures_;
   std::unordered_map<HWND, std::shared_ptr<SurfaceFeed>> surfaces_;
@@ -184,6 +173,7 @@ public:
       winrt::com_ptr<IInspectable> inspectable;
       winrt::check_hresult(CreateDirect3D11DeviceFromDXGIDevice(dxgi.Get(), inspectable.put()));
       graphics->winDevice = inspectable.as<WinDevice>();
+      graphics->identity = nextGraphicsIdentity_++;
       graphics_ = std::move(graphics);
     }
     ++users_;
@@ -200,38 +190,26 @@ public:
     }
   }
 
-  void RegisterSurface(HWND surface, HWND owner) {
-    if (!surface) return;
+  bool RegisterSurface(HWND surface, const std::shared_ptr<Graphics>& graphics,
+      const std::shared_ptr<SurfaceFeed>& feed) {
     std::lock_guard<std::mutex> lock(mutex_);
-    auto& feed = surfaces_[surface];
-    if (!feed) feed = std::make_shared<SurfaceFeed>();
-    feed->surface = surface;
-    feed->owner = owner;
+    // An old worker can finish a canvas replacement after device removal.
+    return graphics_ == graphics && surfaces_.emplace(surface, feed).second;
   }
 
-  void PublishSurface(HWND surface, const RECT& bounds, ID3D11ShaderResourceView* view) {
-    if (!surface || !view) return;
-    std::lock_guard<std::mutex> lock(mutex_);
-    auto& feed = surfaces_[surface];
-    if (!feed) feed = std::make_shared<SurfaceFeed>();
-    feed->surface = surface;
-    feed->bounds = bounds;
-    feed->view = view;
-    ++feed->revision;
-    feed->notifications->Notify();
+  void UnregisterSurface(HWND surface, const std::shared_ptr<SurfaceFeed>& feed) {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      const auto found = surfaces_.find(surface);
+      if (found != surfaces_.end() && found->second == feed) surfaces_.erase(found);
+    }
+    feed->Retire();
   }
 
-  void UnregisterSurface(HWND surface) {
-    if (!surface) return;
-    std::lock_guard<std::mutex> lock(mutex_);
-    surfaces_.erase(surface);
-  }
-
-  std::shared_ptr<SurfaceFeed> Surface(HWND surface) const {
-    if (!surface) return nullptr;
+  std::shared_ptr<SurfaceFeed> Surface(HWND surface, HWND owner, std::uint64_t device) const {
     std::lock_guard<std::mutex> lock(mutex_);
     const auto found = surfaces_.find(surface);
-    return found == surfaces_.end() ? nullptr : found->second;
+    return found != surfaces_.end() && found->second->Matches(owner, device) ? found->second : nullptr;
   }
 
   std::shared_ptr<Capture> AcquireCapture(HWND hwnd, const std::shared_ptr<Graphics>& graphics) {
@@ -271,7 +249,9 @@ public:
     const char* stage = "CreateForWindow";
     try {
       auto interop = winrt::get_activation_factory<Item, IGraphicsCaptureItemInterop>();
-      winrt::check_hresult(interop->CreateForWindow(hwnd, winrt::guid_of<Item>(), winrt::put_abi(capture->item)));
+      const HRESULT created = interop->CreateForWindow(hwnd, winrt::guid_of<Item>(), winrt::put_abi(capture->item));
+      capture->rejectedWindow = created == E_INVALIDARG;
+      winrt::check_hresult(created);
       stage = "ItemSize";
       capture->size = capture->item.Size();
       if (capture->size.Width <= 0 || capture->size.Height <= 0) {
@@ -292,6 +272,7 @@ public:
       lume_glass::StartMaterialCapture(capture->session,
           [] { return lume_glass::MaterialCaptureAccessStatus(true); },
           [] { return static_cast<HRESULT>(winrt::to_hresult()); });
+      capture->started = true;  // Other scenes can see the lease before StartCapture succeeds.
       return capture;
     } catch (const lume_glass::CaptureCompatibilityFailure& error) {
       capture->retryAfter=GetTickCount64()+1000;capture->failed=true;

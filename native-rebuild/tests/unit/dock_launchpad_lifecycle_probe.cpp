@@ -267,12 +267,12 @@ int wmain(int argc, wchar_t** argv) {
     try {
         const auto root = std::filesystem::absolute(argv[1]); std::filesystem::create_directories(root);
         const auto prefix = root / L"material.log";
-        SetEnvironmentVariableW(L"LUME_GLASS_LOG", prefix.c_str()); SetEnvironmentVariableW(L"LUME_GLASS_TIMING", L"1");
+        SetEnvironmentVariableW(L"SILENT0FLAME_VERSE_GLASS_LOG", prefix.c_str()); SetEnvironmentVariableW(L"SILENT0FLAME_VERSE_GLASS_TIMING", L"1");
         wchar_t executable[32768]{}; const auto length = GetModuleFileNameW(nullptr, executable, 32768);
         if (!length || length >= 32768) throw std::runtime_error("executable path unavailable");
-        const auto dll = std::filesystem::path(executable).parent_path() / L"LumeGlass.dll";
+        const auto dll = std::filesystem::path(executable).parent_path() / L"verseGlass.dll";
         module = LoadLibraryExW(dll.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
-        if (!module) throw std::runtime_error("LumeGlass.dll missing beside the probe");
+        if (!module) throw std::runtime_error("verseGlass.dll missing beside the probe");
         const auto statistics = Resolve<LumeMaterialStatisticsFn>(module, "LumeMaterialStatistics");
         if (!statistics) throw std::runtime_error("material statistics export unavailable");
         const unsigned batches = Setting("LUME_LIFECYCLE_BATCHES", 5, 20), cycles = Setting("LUME_LIFECYCLE_CYCLES", 12, 100);

@@ -229,7 +229,7 @@ int main(){
     FilterReferenceTests();
     for(auto tool:{Tool::Shape,Tool::Arrow,Tool::Pen,Tool::Marker,Tool::Mosaic,Tool::Text}){
         for(int variant=0;variant<(tool==Tool::Shape||tool==Tool::Mosaic||tool==Tool::Arrow?4:1);++variant){
-            Annotation a;a.tool=tool;a.points={{40,40},{150,100}};a.text=L"Lume \u622a\u56fe";a.width=5;a.variant=variant;
+            Annotation a;a.tool=tool;a.points={{40,40},{150,100}};a.text=L"verse \u622a\u56fe";a.width=5;a.variant=variant;
             const auto rendered=Composite(source,{a},{20,20,250,180});
             Check(rendered.Valid(),"annotation compositor returns complete image");
             std::size_t changed=0;for(std::size_t i=0;i<source.pixels.size();++i)if(source.pixels[i]!=rendered.pixels[i])++changed;

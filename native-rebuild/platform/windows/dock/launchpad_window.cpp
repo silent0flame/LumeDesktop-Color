@@ -28,10 +28,12 @@ namespace lume::platform::windows {
 namespace {
 constexpr const wchar_t* ClassName = lume::window_ids::LaunchpadClass;
 // The dragged item's own layered window, as the Dock's icon reorder uses.
-constexpr const wchar_t* DragGhostClass = L"LumeLaunchpadDragIcon";
+constexpr const wchar_t* DragGhostClass = L"silent0flame.verse.LaunchpadDragIcon";
 constexpr UINT DesktopChanged = WM_APP + 0x7a1, PresentSearchMessage = WM_APP + 0x7a2, FrameMessage = WM_APP + 0x7a5,
               RewarmMessage = WM_APP + 0x7a6;
-constexpr UINT_PTR CaretTimer = 0x7a3, RefreshTimer = 0x7a4, SearchTimer = 0x7a7;
+constexpr UINT_PTR CaretTimer = 0x7a3, SearchTimer = 0x7a7, FrameReleaseTimer = 0x7a8;
+constexpr UINT_PTR FirstRefreshTimer = 0x1000;  // Above the fixed timers on this HWND.
+constexpr UINT FrameRetentionMs = 1000;
 // The live search field, whose first paint costs about a frame, takes over
 // only once the opened panel has been still for a moment.
 constexpr double SearchSettleSeconds = .12;
@@ -288,6 +290,9 @@ struct LaunchpadWindow::Impl {
     UINT caretInterval = 0;
     COLORREF matte = 0;
     ULONG watch = 0;
+    UINT_PTR refreshTimer = FirstRefreshTimer;
+    std::function<void()> cancelDesktopWatch;
+    bool startingDesktopWatch = false;
     int page = 0, hover = -1;
     HitKind hoverKind = HitKind::None;
     std::string query;
@@ -503,6 +508,8 @@ struct LaunchpadWindow::Impl {
     mutable DragDiagnostics dragDiagnostics;
     ULONGLONG edgeSince = 0;
     int edgeDirection = 0;
+    ULONGLONG releaseFramesAt = 0;
+    bool painting = false;
     std::unique_ptr<WidgetCanvas> canvas;
     WidgetBitmap bitmap;
     std::unique_ptr<WidgetCanvas> animationCanvas;
@@ -801,7 +808,7 @@ struct LaunchpadWindow::Impl {
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
         wc.lpszClassName = compact ? lume::window_ids::CollectionPopupClass : ClassName;
         if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
-        window = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW, wc.lpszClassName, compact ? L"Lume 收纳" : L"Lume 启动台", WS_POPUP,
+        window = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW, wc.lpszClassName, compact ? L"verse 收纳" : L"verse 启动台", WS_POPUP,
                                  0, 0, 1, 1, nullptr, nullptr, instance, this);
         if (!window) return false;
         window_layer::Register(window,window_layer::Kind::Popup);
@@ -811,7 +818,6 @@ struct LaunchpadWindow::Impl {
             [this](const OrganizerDropFeedback& feedback) { DropFeedback(feedback); },
             [this](const std::vector<std::string>& paths, POINT point) { return DropExternal(paths, point); },
             true);
-        canvas = std::make_unique<WidgetCanvas>();
         return true;
     }
     void Filter() {
@@ -1127,7 +1133,10 @@ struct LaunchpadWindow::Impl {
         reducedMotion = !animate;
         if(!Geometry(dockBounds))return false;
         lastDock = dockBounds;
-        if (!prepareOnly) rewarm = true;
+        if (!prepareOnly) {
+            CancelFrameRelease();
+            rewarm = true;
+        }
         openingPainted = false;
         // Reopened while still closing on the glass: continue from where the close
         // is now, on a fresh opening timeline (the close's must not play on).
@@ -1190,6 +1199,7 @@ struct LaunchpadWindow::Impl {
             presence = {};
             spreadX = {DropletX, 0};
             spreadY = {DropletY, 0};
+            ReleaseHiddenFrames();
             return true;
         }
         SetWindowPos(window, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -1208,7 +1218,7 @@ struct LaunchpadWindow::Impl {
             ShowWindow(search, SW_SHOW);
             SetFocus(search);
         }
-        watch = dock_sources::WatchDesktop(window, DesktopChanged);
+        StartDesktopWatch();
         BeginTrace();
         if (reducedMotion && !BeginSearch()) { Hide(); return false; }
         Animate();
@@ -1222,6 +1232,50 @@ struct LaunchpadWindow::Impl {
         spreadX.velocity = std::min(spreadX.velocity, 0.f);
         spreadY.velocity = std::min(spreadY.velocity, 0.f);
         AimSink(spreadX.value, true);
+    }
+    void StartDesktopWatch() {
+        if (!visible || !window || watch || cancelDesktopWatch || startingDesktopWatch) return;
+        if (!ports.watchDesktop) {
+            watch = dock_sources::WatchDesktop(window, DesktopChanged);
+            return;
+        }
+        const auto owner = window;
+        const auto generation = refreshTimer;
+        startingDesktopWatch = true;
+        std::function<void()> cancel;
+        try {
+            cancel = ports.watchDesktop(owner, DesktopChanged);
+        } catch (...) {
+            // Optional notifications can retry on Show, never via the system.
+        }
+        startingDesktopWatch = false;
+        // Hide may have run after the source posted a change but before it
+        // returned its cancellation callback. Use the same cleanup either way.
+        if (cancel && visible && window == owner && refreshTimer == generation)
+            cancelDesktopWatch = std::move(cancel);
+        else CancelInjectedWatch(owner, std::move(cancel));
+    }
+    void StopDesktopWatch() {
+        if (window) KillTimer(window, refreshTimer);
+        // KillTimer leaves materialized WM_TIMER messages in the queue. Give
+        // the next subscription a different id before any reentrant callback.
+        if (++refreshTimer < FirstRefreshTimer) refreshTimer = FirstRefreshTimer;
+        if (const auto registration = std::exchange(watch, 0))
+            dock_sources::StopWatching(registration);
+        if (cancelDesktopWatch) CancelInjectedWatch(window, std::exchange(cancelDesktopWatch, {}));
+    }
+    void CancelInjectedWatch(HWND owner, std::function<void()> cancel) {
+        try { if (cancel) cancel(); } catch (...) {}
+        // A reversed close can reuse this HWND before its queue is pumped.
+        // Discard only this injected source's posted notifications.
+        MSG pending{};
+        while (owner && window == owner && !cancelDesktopWatch &&
+               PeekMessageW(&pending, owner, DesktopChanged, DesktopChanged, PM_REMOVE | PM_QS_POSTMESSAGE)) {
+            if (pending.message == WM_QUIT) {
+                PostQuitMessage(static_cast<int>(pending.wParam));
+                break;
+            }
+        }
     }
     void Hide() {
         if (!visible) return;
@@ -1246,6 +1300,7 @@ struct LaunchpadWindow::Impl {
         Paint();
         visible = false;
         closing = true;
+        StopDesktopWatch();
         pressed = dragged = drop = -1;
         renaming = false;
         renameTile = false;
@@ -1257,14 +1312,32 @@ struct LaunchpadWindow::Impl {
             if (ports.back) ports.back();
         }
         if (GetCapture() == window) ReleaseCapture();
-        dock_sources::StopWatching(watch);
-        watch = 0;
-        if (window) KillTimer(window, RefreshTimer);
         if (reducedMotion || !window) Finish();
         else Animate();
         if (ports.visibility) ports.visibility();
     }
-    // Ends a close: hides the window and releases the glass.
+    void CancelFrameRelease() {
+        if (releaseFramesAt && window) KillTimer(window, FrameReleaseTimer);
+        releaseFramesAt = 0;
+    }
+    // Each Show paints at the current DPI before revealing the owner. The
+    // layered window and glass copy the pixels on submission. Keep the EDIT
+    // and warm glass, but drop the panel-sized buffers and cached images.
+    void ReleaseHiddenFrames() {
+        if (visible || closing || painting || releaseFramesAt) return;
+        canvas.reset();
+        bitmap = {};
+        surface.Release();
+        animationCanvas.reset();
+        animationBitmap = {};
+        animationSource.reset();
+        animationSurface.Release();
+        hitBitmap = {};
+        hitSurface.Release();
+        collectionBackground.reset();
+        collectionSharp.reset();
+    }
+    // Ends a close: hides the window and schedules glass preparation.
     void Finish() {
         FinishDragDiagnostics("closed");
         FlushDragDiagnostics();
@@ -1274,12 +1347,23 @@ struct LaunchpadWindow::Impl {
         timelineSprings.clear();
         closing = false;
         visible = false;
+        // Suppression and failed opening can finish without going through Hide.
+        if (watch || cancelDesktopWatch || startingDesktopWatch) StopDesktopWatch();
         clock.Pause();
         if (window) ShowWindow(window, SW_HIDE);
+        if (visible || closing) return;
         presenceMoving = false;
         hover = -1;
         hoverKind = HitKind::None;
-        if (window && std::exchange(rewarm, false)) PostMessageW(window, RewarmMessage, 0, 0);
+        CancelFrameRelease();
+        if (window && std::exchange(rewarm, false)) {
+            // Reuse the allocations during rewarm and immediate reopen. An
+            // initial hidden Prepare has no such grace period.
+            if (openingPainted && SetTimer(window, FrameReleaseTimer, FrameRetentionMs, nullptr))
+                releaseFramesAt = GetTickCount64() + FrameRetentionMs;
+            PostMessageW(window, RewarmMessage, 0, 0);
+        }
+        ReleaseHiddenFrames();
     }
     void Stop() {
         FinishDragDiagnostics("stopped");
@@ -1290,25 +1374,14 @@ struct LaunchpadWindow::Impl {
         renaming = false;
         renameTile = false;
         renameId.clear();
-        dock_sources::StopWatching(watch);
-        watch = 0;
+        StopDesktopWatch();
         DestroySearch();
         Finish();
         material.Detach();
-        surface.Release();
-        animationSurface.Release();
-        hitSurface.Release();
-        hitBitmap = {};
-        animationCanvas.reset();
-        animationBitmap = {};
-        animationSource.reset(); searchFrame.reset();
         dropTarget.Detach();
         DestroyGhost();
         if (window) { auto old = window; window = nullptr; DestroyWindow(old); }
-        canvas.reset();
-        bitmap = {};
         collectionView = collectionClosing = false;
-        collectionBackground.reset(); collectionSharp.reset();
         if (was && ports.visibility) ports.visibility();
     }
     void Animate() {
@@ -1547,7 +1620,13 @@ struct LaunchpadWindow::Impl {
         auto traceSample = ScopeExit([this, traceStarted] {
             if (traceStarted) RecordDragSample(DragSample::Paint, ui_stall::Now() - traceStarted);
         });
-        if (!window || (!visible && !closing) || !canvas) return false;
+        if (!window || (!visible && !closing)) return false;
+        // A synchronous window message can finish the close during painting.
+        const bool nested = std::exchange(painting, true);
+        auto endPaint = ScopeExit([this, nested] {
+            painting = nested;
+            if (!visible && !closing) ReleaseHiddenFrames();
+        });
         if (closing) return Compose(); // Async icon updates must not replace the frozen closing frame.
         // While the glass plays the opening, its content stays the picture taken at
         // Show: a re-render (an icon that finished loading, a hover) re-uploads the
@@ -1555,6 +1634,7 @@ struct LaunchpadWindow::Impl {
         // lands once the panel has settled.
         if (stage && presenceMoving && openingPainted) { dirty = true; return Compose(); }
         double phaseStarted = traceStarted ? ui_stall::Now() : 0;
+        if (!canvas) canvas = std::make_unique<WidgetCanvas>();
         if (!canvas->Begin(width, height, dpi)) return false;
         DrawContent();
         if (traceStarted) { dragDiagnostics.drawMs += ui_stall::Now() - phaseStarted; phaseStarted = ui_stall::Now(); }
@@ -1936,7 +2016,7 @@ struct LaunchpadWindow::Impl {
         if (!search) return false;
         window_layer::Register(search,window_layer::Kind::Popup,window);
         if (!direct_write_edit::Attach(search)) { DestroyWindow(search); search = nullptr; return false; }
-        SetPropW(search, L"LumeLaunchpadSearch", reinterpret_cast<HANDLE>(this));
+        SetPropW(search, L"silent0flame.verse.LaunchpadSearch", reinterpret_cast<HANDLE>(this));
         searchProcedure = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(search, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(SearchProcedure)));
         SendMessageW(search, EM_SETLIMITTEXT, 120, 0);
         PositionSearch();
@@ -2150,7 +2230,7 @@ struct LaunchpadWindow::Impl {
         else Hide();
     }
     static LRESULT CALLBACK SearchProcedure(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
-        auto* self = reinterpret_cast<Impl*>(GetPropW(hwnd, L"LumeLaunchpadSearch"));
+        auto* self = reinterpret_cast<Impl*>(GetPropW(hwnd, L"silent0flame.verse.LaunchpadSearch"));
         if (!self) return DefWindowProcW(hwnd, message, w, l);
         const auto original = self->searchProcedure;
         if (message == PresentSearchMessage) {
@@ -2181,7 +2261,7 @@ struct LaunchpadWindow::Impl {
             }
         }
         const auto result = CallWindowProcW(original, hwnd, message, w, l);
-        if (message == WM_NCDESTROY) { KillTimer(hwnd, CaretTimer); RemovePropW(hwnd, L"LumeLaunchpadSearch"); return result; }
+        if (message == WM_NCDESTROY) { KillTimer(hwnd, CaretTimer); RemovePropW(hwnd, L"silent0flame.verse.LaunchpadSearch"); return result; }
         if (self->search != hwnd) return result;
         switch (message) {
         case WM_CHAR: case WM_SETTEXT: case WM_PASTE: case WM_CUT: case WM_CLEAR: case WM_UNDO:
@@ -2249,15 +2329,23 @@ struct LaunchpadWindow::Impl {
             if (!w && self->visible && !self->modal) self->Hide();
             return 0;
         case WM_TIMER:
+            if (w == FrameReleaseTimer) {
+                // KillTimer does not remove an already queued WM_TIMER.
+                if (self->releaseFramesAt && GetTickCount64() >= self->releaseFramesAt) {
+                    self->CancelFrameRelease();
+                    self->ReleaseHiddenFrames();
+                }
+                return 0;
+            }
             if (w == SearchTimer) {
                 KillTimer(hwnd, SearchTimer);
                 self->searchTimerPending = false;
                 if (self->SearchReady() && !self->searchShown) self->BeginSearch();
                 return 0;
             }
-            if (w == RefreshTimer) {
-                KillTimer(hwnd, RefreshTimer);
-                if (self->visible && self->presenceMoving) { SetTimer(hwnd, RefreshTimer, 100, nullptr); return 0; }
+            if (w == self->refreshTimer) {
+                KillTimer(hwnd, self->refreshTimer);
+                if (self->visible && self->presenceMoving) { SetTimer(hwnd, self->refreshTimer, 100, nullptr); return 0; }
                 if (self->visible && self->dragged < 0) { self->Refresh(); self->Animate(); self->Paint(); }
                 return 0;
             }
@@ -2530,7 +2618,7 @@ struct LaunchpadWindow::Impl {
             break;
         case DesktopChanged:
             // Coalesce bursts of shell notifications into one re-read.
-            if (self->visible) SetTimer(hwnd, RefreshTimer, 300, nullptr);
+            if (self->visible) SetTimer(hwnd, self->refreshTimer, 300, nullptr);
             return 0;
         case WM_DISPLAYCHANGE:
         case WM_DPICHANGED:
@@ -2543,7 +2631,13 @@ struct LaunchpadWindow::Impl {
         case WM_NCDESTROY:
             ForgetAcrylicWindow(hwnd);
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-            if (self->window == hwnd) self->window = nullptr;
+            if (self->window == hwnd) {
+                self->StopDesktopWatch();
+                // A hidden owner can be destroyed before its timer fires.
+                self->CancelFrameRelease();
+                self->ReleaseHiddenFrames();
+                self->window = nullptr;
+            }
             break;
         }
         return DefWindowProcW(hwnd, message, w, l);

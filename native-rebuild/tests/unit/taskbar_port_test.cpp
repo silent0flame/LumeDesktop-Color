@@ -33,8 +33,9 @@ UINT_PTR WINAPI TestAppBarMessage(DWORD message, PAPPBARDATA data) {
     validRequests = false;
     return 0;
 }
-HANDLE WINAPI TestCreateMutex(LPSECURITY_ATTRIBUTES attributes, BOOL owner, LPCWSTR) {
+HANDLE WINAPI TestCreateMutex(LPSECURITY_ATTRIBUTES attributes, BOOL owner, LPCWSTR name) {
     // Never contend with the running application's named ownership mutex.
+    if (!name || std::wcscmp(name, L"Local\\Lume.NativeTaskbar.Owner.v1")) validRequests = false;
     return CreateMutexW(attributes, owner, nullptr);
 }
 void Check(bool ok, const char* message) {

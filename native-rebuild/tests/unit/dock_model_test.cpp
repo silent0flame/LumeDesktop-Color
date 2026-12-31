@@ -192,11 +192,11 @@ int main() {
         manager.lumeVisible = false;
         manager.pinned = pinned;
         manager.lumePosition = 1;
-        const std::string executable = "C:\\Lume\\Lume.exe";
+        const std::string executable = "C:\\verse\\verse.exe";
         const std::vector<RunningApp> other{{"C:\\Apps\\editor.exe", "Editor"}};
         const auto open = DockItemsFor(manager, targets, other, key, executable, true);
         Check(open.size() == 6 && open[3].kind == Kind::Separator && open[4].name == "Editor" &&
-              open[5].kind == Kind::Running && open[5].path == executable && open[5].name == "Lume" && open[5].running,
+              open[5].kind == Kind::Running && open[5].path == executable && open[5].name == "verse" && open[5].running,
               "open manager appears after other running programs even when its pin is hidden");
         const auto closed = DockItemsFor(manager, targets, other, key, executable, false);
         Check(closed.size() == 5 && closed.back().name == "Editor", "closed manager leaves the running section");
@@ -207,7 +207,7 @@ int main() {
         Check(both.size() == 7 && both[2].kind == Kind::Lume && both.back().kind == Kind::Running &&
               MotionKey(both[2]) != MotionKey(both.back()), "fixed and running Lume have independent animation identities");
         auto duplicate = other;
-        duplicate.push_back({"c:\\lume\\LUME.EXE", "Lume"});
+        duplicate.push_back({"c:\\verse\\VERSE.EXE", "verse"});
         Check(DockItemsFor(manager, targets, duplicate, key, executable, true).size() == both.size(),
               "self entry is deduplicated by path key");
         Check(DockItemsFor(manager, targets, other, key, {}, true).size() == closed.size() + 1,
@@ -279,7 +279,7 @@ int main() {
         visibility.lumePosition = 1;
         const std::vector<std::string> resolved{targets[0], "C:\\Program Files (x86)\\WeGame\\wegame.exe", targets[1]};
         const std::string launcherUi = "C:\\Program Files (x86)\\WeGame\\x64\\wegameui.exe";
-        const std::string executable = "C:\\Lume\\Lume.exe";
+        const std::string executable = "C:\\verse\\verse.exe";
         const std::vector<RunningApp> active{{"c:\\program files\\chrome\\CHROME.EXE", "Chrome"},
             {launcherUi, "WeGame UI", false, 12}, {"C:\\Apps\\editor.exe", "Editor"},
             {"C:\\Apps\\editor.exe", "Editor duplicate"}, {targets[1], "Music", true}};

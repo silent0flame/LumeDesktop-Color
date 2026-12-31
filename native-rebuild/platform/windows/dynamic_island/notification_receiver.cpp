@@ -265,7 +265,7 @@ struct IslandNotificationReceiver::Impl : std::enable_shared_from_this<Impl> {
     HWND CreateAttentionWindow() {
         const auto instance = GetModuleHandleW(nullptr);
         WNDCLASSW type{}; type.lpfnWndProc = WindowProc; type.hInstance = instance;
-        type.lpszClassName = L"LumeIslandNotificationReceiver";
+        type.lpszClassName = L"silent0flame.verse.IslandNotificationReceiver";
         if (!RegisterClassW(&type) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return nullptr;
         shellMessage = RegisterWindowMessageW(L"SHELLHOOK");
         const auto window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, type.lpszClassName, L"", WS_POPUP,

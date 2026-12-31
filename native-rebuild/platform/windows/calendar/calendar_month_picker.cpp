@@ -6,7 +6,7 @@
 #include <cstring>
 #include <utility>
 namespace lume::platform::windows {
-namespace { constexpr wchar_t kClass[]=L"LumeNativeCalendarMonthPicker"; }
+namespace { constexpr wchar_t kClass[]=L"silent0flame.verse.NativeCalendarMonthPicker"; }
 CalendarMonthPicker::~CalendarMonthPicker() { closed_={}; Close(); }
 bool CalendarMonthPicker::Open(HINSTANCE instance,HWND owner,CalendarRect screen,unsigned dpi,const calendar::Preferences& p,calendar::Date selected,calendar::Date today,std::function<void(int,int)> select,std::function<void(bool)> closed,bool materialReady,uint32_t glassScope) {
     Close(); owner_=owner; preferences_=p; dpi_=dpi; width_=screen.width; height_=screen.height;glassScope_=glassScope;

@@ -94,7 +94,7 @@ try {
   assert.equal(find(".application-settings").dataset.settingsSection, "user");
   assert.equal(find("[data-account-name-input]").value, "\u672a\u4fdd\u5b58\u8349\u7a3f");
   receive({ ...account, revision: 4, status: "signed-out", profile: null });
-  assert.equal(find("[data-lume-account-label]").textContent, "Sign in");
+  assert.equal(find("[data-lume-account-label]").textContent, "Account");
   assert.equal(find(".lume-titlebar__avatar").hasAttribute("src"), false);
   const logoutCommands=()=>commands.filter(command=>command?.scope==="account" && command.action==="logout");
   receive({...account,revision:5});
@@ -111,7 +111,7 @@ try {
   receive({...account,revision:6,status:"signed-out",profile:null,error:"local-logout"});
   assert.equal(find("[data-account-profile]").hidden,true);
   assert.equal(find("[data-account-name-input]").value,"");
-  assert.equal(find("[data-lume-account-label]").textContent,"Sign in");
+  assert.equal(find("[data-lume-account-label]").textContent,"Account");
   receive({...account,revision:7});
   click('[data-account-action="logout"]');
   assert.deepEqual(logoutCommands()[1],logoutCommands()[0],"两个入口发送相同的原生退出命令");
@@ -134,9 +134,9 @@ try {
   click('[data-account-menu-action="logout"]');
   assert.equal(logoutCommands().length,3,"失败后可从另一个入口重试");
   receive({...account,revision:10,status:"signed-out",profile:null,error:"local-logout"});
-  assert.equal(find("[data-lume-account-label]").textContent,"Sign in");
-  click('[data-account-action="login"]');
-  assert.equal(find(".lume-titlebar__login").getAttribute("aria-disabled"),"true");
+  assert.equal(find("[data-lume-account-label]").textContent,"Account");
+  assert.equal(find('[data-account-action="login"]').hidden,true);
+  assert.equal(commands.some(command=>command?.action==='login'),false);
   receive({...account,revision:11,status:"authorizing",busy:true,profile:null});
   assert.equal(find(".lume-titlebar__login").getAttribute("aria-disabled"),"false","共享忙碌不能阻止取消登录");
   click(".lume-titlebar__login");

@@ -49,7 +49,7 @@ UINT expectedPopupCount=0;
 ULONGLONG popupCancelDeadline=0;
 BOOL CALLBACK FindWidgetMenu(HWND window,LPARAM data) {
     DWORD process=0;GetWindowThreadProcessId(window,&process);
-    wchar_t className[32]{};GetClassNameW(window,className,32);
+    wchar_t className[256]{};GetClassNameW(window,className,256);
     if(process==GetCurrentProcessId()&&IsWindowVisible(window)&&
        std::wstring(className)==lume::window_ids::WidgetMenuClass){
         *reinterpret_cast<HWND*>(data)=window;return FALSE;
@@ -562,10 +562,10 @@ int RunTests(int argc,char** argv) {
     }
     SYSTEMTIME time{2026,9,4,24,15,6,0,0};
     ClockRenderer renderer;
-    Check(renderer.Initialize(), "private original fonts must load");
+    Check(renderer.Initialize(), "system DirectWrite renderer initializes");
     for (clock::Style style : {clock::Style::Welfare,clock::Style::Mond,clock::Style::InsideDream}) {
       ClockBitmap bitmap;
-      Check(renderer.Render(style, clock::Appearance{},time,96,bitmap), "all original TTF/OTF faces render");
+      Check(renderer.Render(style, clock::Appearance{},time,96,bitmap), "all three system-font compositions render");
       Check(bitmap.width==400&&bitmap.height==190,"original text clock styles share a 400x190 strip at 100 percent");
       std::size_t ink = 0, transparent = 0;
       for (auto pixel : bitmap.pixels) { if (pixel >> 24) ++ink; else ++transparent; }
@@ -686,7 +686,7 @@ int RunTests(int argc,char** argv) {
     Gdiplus::GdiplusStartupInput graphicsInput;
     Check(Gdiplus::GdiplusStartup(&graphicsToken,&graphicsInput,nullptr)==Gdiplus::Ok,"shared picker graphics startup");
     for (bool colorPicker : {true,false}) {
-      quittingModalClass=colorPicker ? L"LumeWidgetColorPickerWindow" : L"LumeWidgetPositionEditorWindow";
+      quittingModalClass=colorPicker ? L"silent0flame.verse.WidgetColorPickerWindow" : L"silent0flame.verse.WidgetPositionEditorWindow";
       quittingModalWasVisible=false;
       modalExitCode=colorPicker ? 71 : 72;
       const auto quitTimer=SetTimer(nullptr,0,30,QuitModal);
@@ -729,7 +729,7 @@ int RunTests(int argc,char** argv) {
     Check(window.Start(), "restart after close");
     window.Dispose(); window.Dispose();
     Check(!window.Handle(), "dispose idempotent");
-    std::cout << "Native clock original font rendering and lifecycle passed\n"<<std::flush;
+    std::cout << "Native clock system font rendering and lifecycle passed\n"<<std::flush;
   } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
   return 0;
 }

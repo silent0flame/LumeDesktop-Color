@@ -50,7 +50,7 @@ void RequestRescan() {
         GetWindowThreadProcessId(hwnd, &process);
         wchar_t name[64]{};
         GetClassNameW(hwnd, name, 64);
-        if (process == GetCurrentProcessId() && wcscmp(name, L"LumeDesktopIconsObserver") == 0) {
+        if (process == GetCurrentProcessId() && wcscmp(name, L"silent0flame.verse.DesktopIconsObserver") == 0) {
             *reinterpret_cast<HWND*>(data) = hwnd;
             return FALSE;
         }

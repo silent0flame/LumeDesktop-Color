@@ -3,14 +3,17 @@
 #include "platform/windows/lume_window_ids.h"
 #include "platform/windows/widget_ui/window_layer_policy.h"
 #include <cwchar>
+#include <unordered_map>
+#include <vector>
 
 namespace lume::platform::windows::desktop_level {
+inline constexpr wchar_t NativeWidgetClass[] = L"silent0flame.verse.NativeDesktopWidget";
 // Desktop widgets sit directly above Explorer's desktop host. That host can
 // change after a widget was shown: a late desktop during boot, a wallpaper's
 // 0x052C WorkerW split on Win10/early Win11, or an Explorer restart. Widgets
 // restack themselves when they receive Message().
 inline UINT Message() {
-    static const UINT message = RegisterWindowMessageW(L"Lume.DesktopLevel.v1");
+    static const UINT message = RegisterWindowMessageW(L"silent0flame.verse.DesktopLevel.v1");
     return message;
 }
 // Explorer's control-message sink. Folder windows and file dialogs parent
@@ -96,13 +99,16 @@ inline HWND BandCeiling(HWND window, HWND host) {
     }
     return nullptr;
 }
-// A window of a higher band lies below `window` inside the layer.
-inline bool BandViolated(HWND window, HWND host) {
+// Walk the live, uninterrupted layer. A window outside it or above a higher
+// band always needs the full placement policy.
+inline bool InBand(HWND window, HWND host) {
     if (!host) return false;
     const auto band = BandOf(window);
-    for (HWND above = GetWindow(host, GW_HWNDPREV); above && above != window && InDesktopLayer(above);
-         above = GetWindow(above, GW_HWNDPREV))
-        if (IsWindowVisible(above) && !SameFamily(window, above) && BandOf(above) > band) return true;
+    for (HWND above = GetWindow(host, GW_HWNDPREV); above && InDesktopLayer(above);
+         above = GetWindow(above, GW_HWNDPREV)) {
+        if (above == window) return true;
+        if (IsWindowVisible(above) && !SameFamily(window, above) && BandOf(above) > band) return false;
+    }
     return false;
 }
 // An application window (Lume's manager included) lies over part of `window`.
@@ -311,7 +317,7 @@ public:
         if (!Owned()) {
             Reset();
             window_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC",
-                L"Lume desktop placement anchor", WS_POPUP | WS_DISABLED,
+                L"verse desktop placement anchor", WS_POPUP | WS_DISABLED,
                 0, 0, 0, 0, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
         }
         // Show Desktop (Win+D) raises Explorer to the top of the normal band,
@@ -425,7 +431,7 @@ inline void Place(HWND window, bool show, bool raise) {
     // higher band: leave the order alone. Inserting after the window above
     // the host would put the widget below its own glass surface, and the
     // surface would then jump back (flicker).
-    const bool reorder = raise || BandViolated(window, host);
+    const bool reorder = raise || !InBand(window, host);
     HWND after = GetWindow(host, GW_HWNDPREV);
     for (; after && InDesktopLayer(after); after = GetWindow(after, GW_HWNDPREV)) {
         if (after != window || Above(window, ceiling) || reorder) continue;
@@ -464,6 +470,46 @@ inline void Place(HWND window, bool show, bool raise) {
 }
 inline thread_local bool restackingDesktop = false;
 namespace detail {
+// Only used to prove that a native widget needs no repair. Never insert
+// relative to a cached HWND. Dock, clock, island etc. have their own handlers.
+struct DesktopPass {
+    struct Family { HWND glass = nullptr, display = nullptr; };
+    std::vector<HWND> targets;
+    std::unordered_map<HWND, Family> families;
+    HWND host = nullptr;
+
+    static BOOL CALLBACK Collect(HWND window, LPARAM data) noexcept {
+        auto& pass = *reinterpret_cast<DesktopPass*>(data);
+        if (!pass.host && HostsDesktopIcons(window)) pass.host = window;
+        DWORD pid = 0;
+        GetWindowThreadProcessId(window, &pid);
+        if (pid != GetCurrentProcessId()) return TRUE;
+        try {
+            if (const auto owner = GetPropW(window, lume::window_ids::GlassSurfaceOwnerProp))
+                pass.families[reinterpret_cast<HWND>(owner)].glass = window;
+            if (const auto owner = GetPropW(window, lume::window_ids::DesktopCompanionOwnerProp))
+                pass.families[reinterpret_cast<HWND>(owner)].display = window;
+            if (IsDesktopWidget(window)) pass.targets.push_back(window);
+        } catch (...) { return FALSE; }
+        return TRUE;
+    }
+    bool Settled(HWND window) const {
+        if (!host || selectedWidget || AtBottom(window) || !IsWindowVisible(window) || IsIconic(window) ||
+            window_layer::Suppressed(window) || (GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOPMOST) ||
+            !lume::window_ids::IsClass(window, NativeWidgetClass) || !InBand(window, host)) return false;
+        const auto found = families.find(window);
+        if (found == families.end()) return true;
+        HWND above = window;
+        for (HWND surface : {found->second.display, found->second.glass}) {
+            if (!surface) continue;
+            if (SurfaceOwner(surface) != window) return false;
+            if (!IsWindowVisible(surface)) continue;
+            if (GetWindow(above, GW_HWNDNEXT) != surface) return false;
+            above = surface;
+        }
+        return true;
+    }
+};
 inline void RequestAllImpl(bool immediate, HWND (WINAPI* foreground)()) {
     // Explorer may raise the desktop during Win+D before queued widget
     // messages or the fallback timer run. Our own UI-thread windows can
@@ -474,18 +520,35 @@ inline void RequestAllImpl(bool immediate, HWND (WINAPI* foreground)()) {
         explicit Scope(bool value) : previous(restackingDesktop) { if (value) restackingDesktop = true; }
         ~Scope() { restackingDesktop = previous; }
     } scope(direct);
-    struct Request { bool direct; HWND (WINAPI* foreground)(); } request{direct, foreground};
-    EnumWindows([](HWND window, LPARAM data) -> BOOL {
-        const auto& request = *reinterpret_cast<Request*>(data);
+    DesktopPass pass;
+    if (!EnumWindows(DesktopPass::Collect, reinterpret_cast<LPARAM>(&pass))) {
+        // An incomplete snapshot cannot prove order or prove a surface absent.
+        EnumWindows([](HWND window, LPARAM) -> BOOL {
+            DWORD pid = 0;
+            GetWindowThreadProcessId(window, &pid);
+            if (pid == GetCurrentProcessId() && IsDesktopWidget(window) &&
+                (IsWindowVisible(window) || window_layer::WantsDesktop(window))) PostMessageW(window, Message(), 0, 0);
+            return TRUE;
+        }, 0);
+        return;
+    }
+    for (const HWND window : pass.targets) {
         DWORD pid = 0;
         const DWORD thread = GetWindowThreadProcessId(window, &pid);
         if (pid != GetCurrentProcessId() || (!IsWindowVisible(window) && !window_layer::WantsDesktop(window)) ||
-            !IsDesktopWidget(window)) return TRUE;
-        if (request.direct && thread == GetCurrentThreadId() && IsDesktopInteractionForeground(request.foreground(), Host()))
+            !IsDesktopWidget(window)) continue;
+        // While the desktop is in front, ApplicationCeiling stops at the host.
+        // A contiguous live band above it already excludes every normal app.
+        // Recheck foreground per target: sending a repair can change it.
+        const bool local = thread == GetCurrentThreadId();
+        const bool validHost = local && pass.host && HostsDesktopIcons(pass.host);
+        const bool desktop = local && (validHost || direct) &&
+            IsDesktopInteractionForeground(foreground(), validHost ? pass.host : Host());
+        if (desktop && validHost && !restackingDesktop && pass.Settled(window)) continue;
+        if (direct && desktop)
             SendMessageW(window, Message(), 0, 0);
         else PostMessageW(window, Message(), 0, 0);
-        return TRUE;
-    }, reinterpret_cast<LPARAM>(&request));
+    }
 }
 } // namespace detail
 inline void RequestAll(bool immediate) { detail::RequestAllImpl(immediate, &GetForegroundWindow); }
@@ -502,7 +565,7 @@ public:
         if (window_) return true;
         if (current_) return false;
         WNDCLASSEXW wc{}; wc.cbSize = sizeof(wc); wc.hInstance = instance;
-        wc.lpfnWndProc = Procedure; wc.lpszClassName = L"LumeDesktopLevelWatch";
+        wc.lpfnWndProc = Procedure; wc.lpszClassName = L"silent0flame.verse.DesktopLevelWatch";
         if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
         taskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
         // HWND_MESSAGE would not receive Explorer's TaskbarCreated broadcast.

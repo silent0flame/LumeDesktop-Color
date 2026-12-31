@@ -36,7 +36,7 @@ struct MenuDrive{HWND owner;int selection;std::function<void()> before;bool driv
 MenuDrive* menuDrive=nullptr;
 void CALLBACK DriveMenu(HWND,UINT,UINT_PTR,DWORD){
  if(!menuDrive||menuDrive->driven)return;HWND menu=nullptr;
- EnumThreadWindows(GetCurrentThreadId(),[](HWND h,LPARAM p)->BOOL{wchar_t name[80]{};GetClassNameW(h,name,80);if(std::wstring(name)==L"LumeWidgetMenuWindow"){*reinterpret_cast<HWND*>(p)=h;return FALSE;}return TRUE;},reinterpret_cast<LPARAM>(&menu));
+ EnumThreadWindows(GetCurrentThreadId(),[](HWND h,LPARAM p)->BOOL{wchar_t name[80]{};GetClassNameW(h,name,80);if(std::wstring(name)==L"silent0flame.verse.WidgetMenuWindow"){*reinterpret_cast<HWND*>(p)=h;return FALSE;}return TRUE;},reinterpret_cast<LPARAM>(&menu));
  if(!menu)return;if(!menuPreview.empty()){Save(menu,menuPreview);menuPreview.clear();}auto* drive=menuDrive;drive->driven=true;if(drive->before)drive->before();
  if(!IsWindow(menu))return;PostMessageW(menu,WM_KEYDOWN,VK_HOME,0);
  for(int i=0;i<drive->selection;++i)PostMessageW(menu,WM_KEYDOWN,VK_DOWN,0);
@@ -47,8 +47,8 @@ void Menu(HWND owner,bool row,int selection,std::function<void()> before={}){
  POINT point{MulDiv(row?60:140,GetDpiForWindow(owner),96),MulDiv(row?56:24,GetDpiForWindow(owner),96)};ClientToScreen(owner,&point);
  SendMessageW(owner,WM_CONTEXTMENU,reinterpret_cast<WPARAM>(owner),MAKELPARAM(point.x,point.y));KillTimer(nullptr,timer);menuDrive=nullptr;Check(drive.driven,"real checklist context menu opened");
 }
-std::vector<HWND> Checklists(){std::vector<HWND> out;EnumThreadWindows(GetCurrentThreadId(),[](HWND h,LPARAM p)->BOOL{wchar_t title[80]{};GetWindowTextW(h,title,80);if(std::wstring(title)==L"Lume 今日待办")reinterpret_cast<std::vector<HWND>*>(p)->push_back(h);return TRUE;},reinterpret_cast<LPARAM>(&out));return out;}
-HWND Editor(HWND owner){HWND found=nullptr;while((found=FindWindowExW(nullptr,found,L"LumeTodoSheetWindow",nullptr))){if(GetWindow(found,GW_OWNER)==owner)return found;}return nullptr;}
+std::vector<HWND> Checklists(){std::vector<HWND> out;EnumThreadWindows(GetCurrentThreadId(),[](HWND h,LPARAM p)->BOOL{wchar_t title[80]{};GetWindowTextW(h,title,80);if(std::wstring(title)==L"verse 今日待办")reinterpret_cast<std::vector<HWND>*>(p)->push_back(h);return TRUE;},reinterpret_cast<LPARAM>(&out));return out;}
+HWND Editor(HWND owner){HWND found=nullptr;while((found=FindWindowExW(nullptr,found,L"silent0flame.verse.TodoSheetWindow",nullptr))!=nullptr){if(GetWindow(found,GW_OWNER)==owner)return found;}return nullptr;}
 // The shared task sheet is a WebView page; tests post its messages directly.
 bool SheetSave(HWND editor,const std::string& action,const std::string& fields){
  return lume::platform::windows::TodoSheetWindow::Receive(editor,R"({"version":1,"scope":"todo-editor","action":"save","commands":[{"action":")"+action+R"(","fields":)"+fields+"}]}");}

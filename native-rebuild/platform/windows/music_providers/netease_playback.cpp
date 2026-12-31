@@ -181,7 +181,7 @@ Json DecodeNeteaseXeapiResponse(std::string_view body) {
 }
 Json NeteasePlaybackRequest(const Json& data, const Json& credentials, const Cancelled& stop, const Exchange& exchange) {
     auto device = Cookie(credentials, "deviceId");
-    if (device.empty()) device = HashHex("LumeMusicDevice:" + credentials.dump(), "SHA256").substr(0, 32);
+    if (device.empty()) device = HashHex("silent0flame.verse.MusicDevice:" + credentials.dump(), "SHA256").substr(0, 32);
     const auto key = PublicKey(device, stop, exchange);
     const auto build = std::to_string(std::chrono::duration_cast<std::chrono::seconds>(
         std::chrono::system_clock::now().time_since_epoch()).count());

@@ -12,7 +12,7 @@ VOID CALLBACK CloseMenuTimer(HWND, UINT, UINT_PTR, DWORD)
 	{
 		wchar_t className[64]{};
 		GetClassNameW(window, className, _countof(className));
-		if (lstrcmpW(className, L"LumeWidgetMenuWindow") == 0)
+		if (lstrcmpW(className, L"silent0flame.verse.WidgetMenuWindow") == 0)
 		{
 			PostMessageW(window, WM_KEYDOWN, VK_ESCAPE, 1);
 			return FALSE;

@@ -18,8 +18,17 @@ namespace detail {
 struct WallpaperCoverageWindow {
     RECT bounds{};
     bool desktop=false;
+    // A recognized shell surface is exempt only on displays it fully covers.
     bool shellOverlay=false;
     bool maximized=false;
+};
+// The same Z order can be evaluated against multiple display rectangles.
+struct WallpaperWindowSnapshot {
+    std::vector<WallpaperCoverageWindow> windows;
+    std::optional<RECT> foregroundDesktop;
+    bool DesktopForeground(const RECT& display)const;
+    bool Fullscreen(const RECT& display)const;
+    bool GridCovered(const RECT& display)const;
 };
 bool WallpaperDisplayCovered(const RECT& display,const std::vector<WallpaperCoverageWindow>& windows,
                              bool desktopForeground=false);
@@ -77,6 +86,8 @@ struct WallpaperSessionOptions {
     std::function<std::optional<bool>(std::uint64_t,unsigned)> verificationEngineCompletion;
     // Actor thread, 0xRRGGBB. No notification on failure. Post to the UI asynchronously.
     std::function<void(unsigned)> wallpaperAccent;
+    // Isolated actor tests may deliver a window notification during a poll.
+    std::function<void()> verificationAfterResumeSample;
 };
 class WallpaperSession final {
 public:
@@ -88,13 +99,14 @@ public:
     bool Restore();
     // Request a fresh sample, even when the active wallpaper has not changed.
     void RefreshAccent();
+    void SetGameIdle(bool idle);  // UI thread, transient across all displays
     // Call from a background settings worker, not the UI/actor thread.
     // An actor-confirmed unchanged policy need not wait for restored players.
-    // Actual changes stay ordered: queued work expires after 2s, started work
-    // waits for bounded IPC/rollback.
-    // False guarantees that this request cannot change the mode later.
-    void SetGameIdle(bool idle);  // UI thread, transient across all displays
+    // Changes stay ordered and expire after 2s in the queue. Success confirms
+    // the policy. The actor reconciles playback and reports errors per display.
+    // A rejected or expired request cannot change the policy later.
     bool SetPerformanceSettings(const application_settings::Preferences::PerformanceSettings& settings);
+    // Compatibility entry point. Only fullscreenBehavior changes.
     bool SetBalancedMode(bool enabled);
     void HandlePage(const ui::WallpaperPageCommand&,HWND owner=nullptr);
     // Batch-local path deduplication, at most 32 successful imports, first error retained.

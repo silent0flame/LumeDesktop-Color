@@ -37,14 +37,13 @@ std::string GetMusicPreferencesPath();
 std::string GetMusicBackgroundRootPath();
 std::string GetMusicBackgroundPreferencesPath();
 std::string GetWallpaperRootPath();
-// Same, honouring a directory chosen in Settings (empty follows the program).
+// Same, honouring a directory chosen in Settings (empty uses the per-user folder).
 std::string GetWallpaperRootPath(const std::string& preferred);
 // The wallpaper root for a program installed in programFolder (exposed for tests).
 std::string GetWallpaperRootPathFor(const std::wstring& programFolder);
 // Same, but an explicitly chosen directory wins when it can be written.
 std::string GetWallpaperRootPathFor(const std::wstring& programFolder, const std::string& preferred);
-// New profiles use <install>\Data when available. Existing profiles keep the
-// directory they actually used until the user chooses another one.
+// New profiles use %LOCALAPPDATA%/silent0flame.verse unless explicitly relocated.
 std::string GetUserDataRootPath();
 // Returns an error code or the empty string on success. Choosing the current
 // directory cancels a previous request. Neither operation moves live files.

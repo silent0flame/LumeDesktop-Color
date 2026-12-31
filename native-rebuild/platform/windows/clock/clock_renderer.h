@@ -16,7 +16,7 @@ struct ClockBitmap {
     float cornerRadius = 0;  // DIP
     std::vector<std::uint32_t> pixels;
 };
-// Owns a DirectWrite private font collection. Missing original assets fail explicitly.
+// Uses Windows system fonts from the default DirectWrite collection.
 // Pixels are top-down premultiplied BGRA, suitable for UpdateLayeredWindow.
 class ClockRenderer final {
 public:

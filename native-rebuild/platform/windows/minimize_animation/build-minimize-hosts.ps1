@@ -30,7 +30,7 @@ foreach ($bits in $bitsList) {
         Get-Content -LiteralPath $buildLog -Tail 50
         throw "Minimize animation $bits-bit build failed. Full log: $buildLog"
     }
-    foreach ($file in @("LumeMinimizeHost$bits.exe","LumeMinimizeHook$bits.dll")) {
+    foreach ($file in @("verseMinimizeHost$bits.exe","verseMinimizeHook$bits.dll")) {
         $built = Join-Path $build $file
         if (-not (Test-Path -LiteralPath $built -PathType Leaf)) { throw "Missing build output: $built" }
         Copy-Item -LiteralPath $built -Destination (Join-Path $output $file) -Force
@@ -41,5 +41,5 @@ foreach ($bits in $bitsList) {
     }
     Write-Host "Built minimize animation $bits-bit Host/Hook. Log: $buildLog"
 }
-Copy-Item -LiteralPath (Join-Path $source 'NOTICE.md') -Destination (Join-Path $output 'LumeMinimize.NOTICE.md') -Force
-Copy-Item -LiteralPath (Join-Path $source 'SOURCES.md') -Destination (Join-Path $output 'LumeMinimize.SOURCES.md') -Force
+Copy-Item -LiteralPath (Join-Path $source 'NOTICE.md') -Destination (Join-Path $output 'verseMinimize.NOTICE.md') -Force
+Copy-Item -LiteralPath (Join-Path $source 'SOURCES.md') -Destination (Join-Path $output 'verseMinimize.SOURCES.md') -Force

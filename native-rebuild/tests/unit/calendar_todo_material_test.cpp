@@ -22,9 +22,9 @@ LRESULT CALLBACK ObserveFirstShow(int code,WPARAM wp,LPARAM lp) {
         const auto& message=*reinterpret_cast<CWPSTRUCT*>(lp);
         if(message.message==WM_SHOWWINDOW&&message.wParam) {
             wchar_t name[64]{};GetClassNameW(message.hwnd,name,64);
-            if(lstrcmpW(name,L"LumeCalendarTodoEditor")==0||lstrcmpW(name,L"LumeCalendarTodoPicker")==0) {
+            if(lstrcmpW(name,L"silent0flame.verse.CalendarTodoEditor")==0||lstrcmpW(name,L"silent0flame.verse.CalendarTodoPicker")==0) {
                 ++firstShows;
-                Expect(allowFallback||GetPropW(message.hwnd,L"LumeTodoGlassActive"),
+                Expect(allowFallback||GetPropW(message.hwnd,L"silent0flame.verse.TodoGlassActive"),
                     "first show already carries composed glass, including fast initialization");
                 if(closeOnShow){closeOnShow=false;SendMessageW(message.hwnd,WM_CLOSE,0,0);}
             }
@@ -66,23 +66,23 @@ HWND Field(HWND parent,int id) {
 void Click(HWND window,int id){Expect(Field(window,id)!=nullptr,"native field exists");SendMessageW(Field(window,id),BM_CLICK,0,0);Pump(100);}
 HWND Picker(HWND owner) {
     HWND found=nullptr;
-    while((found=FindWindowExW(nullptr,found,L"LumeCalendarTodoPicker",nullptr)))
+    while((found=FindWindowExW(nullptr,found,L"silent0flame.verse.CalendarTodoPicker",nullptr))!=nullptr)
         if(GetWindow(found,GW_OWNER)==owner)return found;
     return nullptr;
 }
 HWND Shadow(HWND owner) {
     HWND found=nullptr;
-    while((found=FindWindowExW(nullptr,found,L"LumeTodoCssShadow",nullptr)))
+    while((found=FindWindowExW(nullptr,found,L"silent0flame.verse.TodoCssShadow",nullptr))!=nullptr)
         if(GetWindow(found,GW_OWNER)==owner)return found;
     return nullptr;
 }
 void Ready(HWND window,bool fallback) {
     const auto start=GetTickCount64();
-    for(int i=0;i<1600&&!GetPropW(window,L"LumeTodoGlassActive")&&!fallback;++i) {
+    for(int i=0;i<1600&&!GetPropW(window,L"silent0flame.verse.TodoGlassActive")&&!fallback;++i) {
         Expect(!IsWindowVisible(window),"pending first frame never exposes the opaque legacy panel");
         Pump(5);
     }
-    Expect((GetPropW(window,L"LumeTodoGlassActive")!=nullptr)==!fallback,"glass is presented or opaque fallback is used");
+    Expect((GetPropW(window,L"silent0flame.verse.TodoGlassActive")!=nullptr)==!fallback,"glass is presented or opaque fallback is used");
     Expect(IsWindowVisible(window)!=FALSE,"ready or failed material presents a usable popup");
     Expect(((GetWindowLongPtrW(window,GWL_EXSTYLE)&WS_EX_LAYERED)!=0)==!fallback,"native fallback does not retain layered composition");
     const auto elapsed=GetTickCount64()-start;
@@ -127,7 +127,7 @@ int main(int argc,char**argv) {
     RECT bounds{};GetWindowRect(owner,&bounds);Utc time;lume::calendar::Preferences prefs;
     CalendarTodoEditor editor;auto seed=Add({"isolated-material-no-storage",1});seed.patch.title=u8"原生输入 · 玻璃日程";
     auto save=[](const lume::todo::Command&){lume::todo::CommandResult result;result.ok=true;return result;};
-    HMODULE module=fallback?nullptr:LoadLibraryW(L"LumeGlass.dll");
+    HMODULE module=fallback?nullptr:LoadLibraryW(L"verseGlass.dll");
     const auto stats=module?Resolve<LumeMaterialStatisticsFn>(module,"LumeMaterialStatistics"):nullptr;
     Expect(fallback||stats,"material statistics available");
     LumeMaterialStatisticsData status{};status.size=sizeof(status);
@@ -197,7 +197,7 @@ int main(int argc,char**argv) {
         Expect(!Picker(editor.Handle())&&todo_ui::Text(Field(editor.Handle(),104))==L"37 分钟前","native reminder commits to draft");
         Click(editor.Handle(),108);Pump(100);
         Expect(!editor.IsOpen()&&IsWindowEnabled(owner)&&GetFocus()==owner,"close button restores owner and focus");
-        Expect(!FindWindowW(L"LumeTodoCssShadow",nullptr),"closing popup destroys cached shadow");
+        Expect(!FindWindowW(L"silent0flame.verse.TodoCssShadow",nullptr),"closing popup destroys cached shadow");
         if(stats)Expect(material_test::Released(stats,status,Pump),"last editor lease releases device and captures");
     }
     int writes=0,closes=0;
@@ -234,7 +234,7 @@ int main(int argc,char**argv) {
         Pump(200);editor.Close();
         Expect(!IsWindow(old)&&!editor.IsOpen()&&IsWindowEnabled(owner),"close leaves no window and re-enables owner");
         Expect(writes==0&&closes==action+1,"closing cancels without writing and notifies exactly once");
-        Expect(!FindWindowW(L"LumeTodoCssShadow",nullptr),"close leaves no shadow");
+        Expect(!FindWindowW(L"silent0flame.verse.TodoCssShadow",nullptr),"close leaves no shadow");
         if(stats)Expect(material_test::Released(stats,status,Pump),
             "pending and ready close release all material resources");
     }
@@ -247,7 +247,7 @@ int main(int argc,char**argv) {
         parameters.frosted=1;parameters.opticalProfile=1;parameters.lightForeground=1;
         Expect(calendarMaterial.Attach(parameters),"calendar-like ancestor material attaches");
         for(int i=0;i<160&&calendarMaterial.State()!=WidgetMaterialState::Ready;++i)Pump(50);
-        Expect(calendarMaterial.State()==WidgetMaterialState::Ready&&GetPropW(anchor,L"LumeGlassOwner"),
+        Expect(calendarMaterial.State()==WidgetMaterialState::Ready&&GetPropW(anchor,L"silent0flame.verse.GlassOwner"),
             "calendar-like scene anchor ready");
         Expect(editor.Open(instance,anchor,bounds,96,prefs,time,seed,At(2026,9,25,12),{},save),"anchored editor opens");
         Ready(editor.Handle(),false);Click(editor.Handle(),102);

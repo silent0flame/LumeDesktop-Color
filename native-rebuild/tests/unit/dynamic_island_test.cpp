@@ -75,7 +75,7 @@ void CALLBACK SelectSettings(HWND,UINT,UINT_PTR timer,DWORD){
     HWND menu=nullptr;
     EnumThreadWindows(GetCurrentThreadId(),[](HWND hwnd,LPARAM value)->BOOL{
         wchar_t name[64]{};GetClassNameW(hwnd,name,64);
-        if(std::wstring(name)==L"LumeWidgetMenuWindow"&&GetWindow(hwnd,GW_OWNER)==menuOwner){
+        if(std::wstring(name)==L"silent0flame.verse.WidgetMenuWindow"&&GetWindow(hwnd,GW_OWNER)==menuOwner){
             *reinterpret_cast<HWND*>(value)=hwnd;return FALSE;
         }
         return TRUE;
@@ -91,7 +91,7 @@ std::vector<HWND> IslandWindows(){
     std::vector<HWND> result;
     EnumThreadWindows(GetCurrentThreadId(),[](HWND hwnd,LPARAM data)->BOOL{
         wchar_t name[80]{};GetClassNameW(hwnd,name,80);
-        if(std::wstring_view(name)==L"LumeWindowsDynamicIsland")reinterpret_cast<std::vector<HWND>*>(data)->push_back(hwnd);
+        if(std::wstring_view(name)==L"silent0flame.verse.WindowsDynamicIsland")reinterpret_cast<std::vector<HWND>*>(data)->push_back(hwnd);
         return TRUE;
     },reinterpret_cast<LPARAM>(&result));
     return result;
@@ -280,7 +280,7 @@ void CheckCloudMusicProgress() {
         "a measured seek takes precedence and re-anchors the display");
     Check(clock.Update(false,true,{},51200)==0.,"new track clears old estimate");
     dynamic_island::Model model;
-    dynamic_island::Media media{7,"progress",GreenArtwork,L"Forest",L"Lume",true,true,0,180};
+    dynamic_island::Media media{7,"progress",GreenArtwork,L"Forest",L"verse",true,true,0,180};
     const auto artworkAccent = MediaArtworkAccent(DecodeMediaArtwork(GreenArtwork));
     Check(artworkAccent && ((*artworkAccent >> 8) & 255) > 220 &&
         !MediaArtworkAccent({}) && !MediaArtworkAccent(std::make_shared<WidgetBitmap>()),
@@ -323,6 +323,18 @@ void CheckCloudMusicProgress() {
     }
 }
 void CheckMediaPollDemand() {
+    platform::windows::ThumbnailRetry retry;
+    retry.Miss(L"track/1", 100);
+    Check(!retry.Due(L"track/1", 349) && retry.Due(L"track/1", 350) && retry.Due(L"track/2", 101) &&
+          retry.Due(L"other/1", 101), "a missing cover does not block new metadata or a new track");
+    for (unsigned i = 0; i < 10; ++i) retry.Miss(L"track/1", 5000);
+    Check(!retry.Due(L"track/1", 8999) && retry.Due(L"track/1", 9000), "late cover retries have a finite ceiling");
+    retry.Select(L"other/1");
+    retry.Select(L"track/1");
+    Check(retry.Due(L"track/1", 5010), "returning to a track during another thumbnail read resets its backoff");
+    retry.Miss(L"track/1", 5010);
+    Check(retry.Due(L"track/1", 5260), "a revisited track restarts the short retry interval");
+
     using namespace std::chrono_literals;
     for (const auto period : {100ms, 250ms, 1000ms}) {
         platform::windows::MediaPollDemand demand;
@@ -1811,7 +1823,7 @@ void CheckReminderHistory() {
     auto entries = std::make_shared<std::vector<IslandHistoryEntry>>();
     for (std::uint64_t i = 0; i < 7; ++i)
         entries->push_back({L"待办", L"记录 " + std::to_wstring(i), L"提醒详情", L"12-04 10:08", false, i + 1, "todo"});
-    entries->push_back({L"Lume", L"发现新版本", L"Lume 1.1.7", L"12-04 09:55", true, 8, "update"});
+    entries->push_back({L"verse", L"发现新版本", L"verse 0.0.1", L"12-04 09:55", true, 8, "update"});
     const auto open = [&](std::uint64_t id) {
         selected = id;
         if (id != 8) return false;
@@ -1856,7 +1868,7 @@ void CheckReminderHistory() {
     window.Settle();
     IslandNotification first{"history:other", L"提醒", L"可排队"};
     first.shown = [&] { ++shown; };
-    IslandNotification update{"lume:update:1.1.7", L"发现新版本", L"Lume 1.1.7", [&] { ++opened; }, "update"};
+    IslandNotification update{"lume:update:1.1.7", L"发现新版本", L"verse 0.0.1", [&] { ++opened; }, "update"};
     update.shown = [&] { ++shown; };
     update.requireImmediate = true;
     Check(window.ShowNotification(first) && shown == 1, "shown fires when the first capsule starts");
@@ -2131,8 +2143,8 @@ void CheckVoiceNotificationSurface(){
     window.Settle();
     IslandNotification ordinary{"voice:previous",L"QQ",L"Queued normal notification",{},"qq"};
     Check(window.ShowNotification(ordinary),"an ordinary notification can precede a timed voice");
-    IslandNotification voice{"voice:timed",L"章鱼哥",L"我下班了，蟹老板",{},"off-work-squidward"};
-    voice.immediate=true;voice.durationMs=18000;
+    IslandNotification voice{"voice:timed",L"归航",L"该下班啦",{},"off-work-squidward"};
+    voice.immediate=true;voice.durationMs=6500;
     unsigned positionMs=0;
     bool devicePlaying=true;
     voice.presented=[&](bool visible){presentations.push_back(visible);};
@@ -2148,7 +2160,7 @@ void CheckVoiceNotificationSurface(){
     SaveFrame(window.Frame(),L"notification-squidward-speaking.png");
     SaveFrame(window.Frame(),L"notification-squidward-cue-0.png");
     auto previous=window.Frame().pixels;
-    for(const auto next:{480u,1367u,2220u,2824u,3720u}) {
+    for(const auto next:{1000u,2000u,3000u,4000u,5000u}) {
         positionMs=next;SendMessageW(window.Handle(),WM_TIMER,5,0);window.Settle();
         Check(window.Frame().pixels!=previous,"actual device progress changes every recorded count and first dialogue");
         previous=window.Frame().pixels;
@@ -2159,15 +2171,8 @@ void CheckVoiceNotificationSurface(){
     Check(!window.Expanded(),"the voice capsule cannot reveal the retired generic notification detail");
     Check(window.ShowNotification(voice),"same voice notification may refresh its text");window.Settle();
     Check(presentations==std::vector<bool>{true},"a visible voice refresh does not restart its playback lease");
-    for(const auto& cue:OffWorkVoiceCues) if(cue.startMs>3720) {
-        positionMs=cue.startMs;SendMessageW(window.Handle(),WM_TIMER,5,0);window.Settle();
-        Check(window.Frame().pixels!=previous,"later spoken phrases update from the device timeline");
-        previous=window.Frame().pixels;
-        const auto name=L"notification-squidward-cue-"+std::to_wstring(cue.startMs)+L".png";
-        SaveFrame(window.Frame(),name.c_str());
-    }
     amplitude=0;
-    positionMs=17601;devicePlaying=false;SendMessageW(window.Handle(),WM_TIMER,5,0);window.Settle();
+    positionMs=6500;devicePlaying=false;SendMessageW(window.Handle(),WM_TIMER,5,0);window.Settle();
     Check(window.Frame().pixels!=previous,"completed voice commits its final caption before stopping the repaint timer");
     SaveFrame(window.Frame(),L"notification-squidward-final.png");
     window.ClearNotifications();window.Settle();
@@ -3017,7 +3022,7 @@ void CheckRemoteMessageFeed(){
         R"({"version":1,"message":{"id":"expired","title":"过期","body":"忽略","expiresAt":1799999999}})",now),
         "expired remote Lume messages are ignored");
     Check(!ParseRemoteIslandMessageFeed(
-        R"({"version":1,"message":{"id":"bad/id","title":"Lume","body":"忽略","expiresAt":1800000600}})",now),
+        R"({"version":1,"message":{"id":"bad/id","title":"verse","body":"忽略","expiresAt":1800000600}})",now),
         "remote Lume message ids reject path characters");
     Check(!ParseRemoteIslandMessageFeed(R"({"version":2,"message":null})",now),
         "unsupported remote Lume message feeds are ignored");

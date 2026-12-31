@@ -1,16 +1,11 @@
-# Signing a local Lume acceptance installer
+# Archived installer signing design
+
+The old installer is disabled in verse 0.0.1. These notes describe the historical Lume signing workflow. No external taskbar or mpv binaries are signed or bundled by verse. See BUILDING.md for current release instructions.
 
 The optional signing path uses an existing code-signing certificate in the
 Windows `My` certificate store. Its private key stays with its registered
 provider (for example SimplySign Desktop); these scripts do not accept a PFX,
 password, activation code or exported private key.
-
-After the certificate has been activated and the provider is available, run
-from the repository root, replacing the public certificate thumbprint:
-
-```powershell
-.\build-artifacts\native-rebuild\msvc-run.ps1 -Command ".\tests\scripts\package-original-pages.ps1 -IncludeWallpaperValidationRuntime -WallpaperValidationOnly -AllowDirtySource -VerificationMode Full -CertificateThumbprint '<40-digit certificate thumbprint>' -TimestampUrl 'http://time.certum.pl'"
-```
 
 `CertificateStoreLocation` defaults to `CurrentUser`; `LocalMachine` can be
 selected explicitly. `SignToolPath` and `MakeAppxPath` can select exact Windows

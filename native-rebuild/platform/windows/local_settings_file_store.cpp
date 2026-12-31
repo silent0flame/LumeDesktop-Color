@@ -70,16 +70,10 @@ namespace {
 namespace fs = std::filesystem;
 bool Writable(const std::filesystem::path& folder);
 // The active and requested paths must survive a move of the settings file.
-constexpr wchar_t DataKey[] = L"Software\\Lume";
+constexpr wchar_t DataKey[] = L"Software\\silent0flame.verse";
 constexpr wchar_t DataValue[] = L"DataDirectory";
 constexpr wchar_t PendingValue[] = L"PendingDataDirectory";
-constexpr wchar_t AccountValue[] = L"AccountDirectory";
-std::wstring ModuleFolder() {
-    wchar_t module[32768]{};
-    const DWORD length = GetModuleFileNameW(nullptr, module, static_cast<DWORD>(std::size(module)));
-    if (!length || length >= std::size(module)) return {};
-    return std::filesystem::path(module).parent_path().wstring();
-}
+
 std::wstring ReadRegistry(const wchar_t* name) {
     wchar_t value[32768]{};
     DWORD size = static_cast<DWORD>(sizeof(value)), type = 0;
@@ -100,32 +94,19 @@ bool DeleteRegistry(const wchar_t* name) {
     const auto result = RegDeleteKeyValueW(HKEY_CURRENT_USER, DataKey, name);
     return result == ERROR_SUCCESS || result == ERROR_FILE_NOT_FOUND || result == ERROR_PATH_NOT_FOUND;
 }
-std::filesystem::path LegacyDataRoot() {
+std::filesystem::path DefaultDataRoot() {
     wchar_t value[32768]{};
     const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", value, static_cast<DWORD>(std::size(value)));
     if (!length || length >= std::size(value)) return {};
-    return std::filesystem::path(value) / L"Lume";
+    return std::filesystem::path(value) / L"silent0flame.verse";
 }
-fs::path InitialRoot(const fs::path& program, const fs::path& configured, bool startup) {
-    const auto legacy = LegacyDataRoot();
+// Only the independent profile or an explicit choice from this fork is eligible.
+fs::path InitialRoot(const fs::path& configured) {
     std::error_code ec;
-    if (!configured.empty()) {
-        // Never recreate an absent source as an empty profile during a move.
-        if (configured.is_absolute() && fs::is_directory(configured, ec) && Writable(configured)) return configured;
-        return legacy;
-    }
-    // Older versions used the per-user folder. Do not treat browser caches
-    // or shell shortcuts left under that folder as a settings profile.
-    std::vector<fs::path> files;
-    if (!legacy.empty() && fs::is_directory(legacy, ec) &&
-        (!user_data::Inventory(legacy, files) || !files.empty())) return legacy;
-    // Installations can be shared by multiple Windows users. Claim a fresh
-    // Data folder in this user's HKCU; a second profile must not silently open
-    // the first user's settings or to-dos.
-    const auto beside = program / L"Data";
-    if (program.is_absolute() && Writable(beside) && user_data::Inventory(beside, files) &&
-        files.empty() && (!startup || WriteRegistry(DataValue, beside.wstring()))) return beside;
-    return legacy;
+    if (configured.is_absolute() && fs::is_directory(configured, ec) && Writable(configured))
+        return configured;
+    const auto profile = DefaultDataRoot();
+    return Writable(profile) ? profile : fs::path{};
 }
 // Set once, before the desktop sessions are constructed. Choosing a directory
 // in the live settings window must never split the running profile in two.
@@ -136,10 +117,10 @@ fs::path& ActiveRoot() {
 const fs::path& DataRootWide() {
     const auto& active = ActiveRoot();
     if (!active.empty()) return active;
-    static const auto initial = InitialRoot(ModuleFolder(), ReadRegistry(DataValue), false);
+    static const auto initial = InitialRoot(ReadRegistry(DataValue));
     return initial;
 }
-std::string PathUnderLume(const wchar_t* relative, bool createLeaf) {
+std::string ProfilePath(const wchar_t* relative, bool createLeaf) {
     const auto& root = DataRootWide();
     if (root.empty()) return {};
     const std::filesystem::path target = root / relative;
@@ -155,7 +136,7 @@ std::string PathUnderLume(const wchar_t* relative, bool createLeaf) {
     }
     return result;
 }
-std::string PreferencesPath(const wchar_t* filename) { return PathUnderLume(filename, false); }
+std::string PreferencesPath(const wchar_t* filename) { return ProfilePath(filename, false); }
 }
 std::string GetUiPreferencesPath() { return PreferencesPath(L"ui-preferences.json"); }
 std::string GetCalendarPreferencesPath() { return PreferencesPath(L"calendar-preferences.json"); }
@@ -175,7 +156,7 @@ std::string GetDesktopIconsPreferencesPath() { return PreferencesPath(L"desktop-
 std::string GetTaskbarPreferencesPath() { return PreferencesPath(L"taskbar-state.json"); }
 std::string GetMinimizePreferencesPath() { return PreferencesPath(L"minimize-animation-preferences.json"); }
 std::string GetMusicPreferencesPath() { return PreferencesPath(L"music-preferences.json"); }
-std::string GetMusicBackgroundRootPath() { return PathUnderLume(L"MusicBackground", true); }
+std::string GetMusicBackgroundRootPath() { return ProfilePath(L"MusicBackground", true); }
 std::string GetMusicBackgroundPreferencesPath() {
     const auto root = GetMusicBackgroundRootPath();
     return root.empty() ? std::string{} : (std::filesystem::u8path(root) / "music-background.json").u8string();
@@ -197,7 +178,7 @@ bool Writable(const std::filesystem::path& folder) {
     std::filesystem::create_directories(folder, error);
     if (error) return false;
     static std::atomic_uint sequence{};
-    const auto probe = folder / (L".lume-write-probe-" + std::to_wstring(GetCurrentProcessId()) +
+    const auto probe = folder / (L".verse-write-probe-" + std::to_wstring(GetCurrentProcessId()) +
                                  L"-" + std::to_wstring(++sequence));
     const HANDLE file = CreateFileW(probe.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
         FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
@@ -205,61 +186,23 @@ bool Writable(const std::filesystem::path& folder) {
     CloseHandle(file);
     return true;
 }
-// Moves a library from the old per-user folder. Same volume: one rename.
-// Across volumes the copy is staged beside the target and only renamed into
-// place once complete, so an interrupted move leaves the old library in use.
-bool MoveLibrary(const std::filesystem::path& from, const std::filesystem::path& to) {
-    std::error_code error;
-    if (fs::exists(to, error) && (!fs::is_empty(to, error) || !fs::remove(to, error))) return false;
-    if (error) return false;
-    std::filesystem::rename(from, to, error);
-    if (!error) return true;
-    const auto staging = fs::path(to).concat(L".moving-" + std::to_wstring(GetCurrentProcessId()) +
-                                              L"-" + std::to_wstring(GetTickCount64()));
-    if (!fs::create_directory(staging, error)) return false;
-    std::filesystem::copy(from, staging, std::filesystem::copy_options::recursive, error);
-    if (!error) std::filesystem::rename(staging, to, error);
-    if (error) { std::filesystem::remove_all(staging, error); return false; }
-    std::filesystem::remove_all(from, error);
-    return true;
-}
 }  // namespace
 
-// Wallpapers live beside the installed program, on the drive the user chose,
-// not under %LOCALAPPDATA% on C:. If that folder cannot be written (a protected
-// install location) the per-user folder is used instead. A library still in the
-// per-user folder from an earlier version is moved over once.
-std::string GetWallpaperRootPath() {
-    wchar_t module[32768]{};
-    const DWORD length = GetModuleFileNameW(nullptr, module, static_cast<DWORD>(std::size(module)));
-    if (!length || length >= std::size(module)) return PathUnderLume(L"Wallpapers", true);
-    return GetWallpaperRootPathFor(std::filesystem::path(module).parent_path().wstring());
-}
-std::string GetWallpaperRootPathFor(const std::wstring& programFolder) {
-    return GetWallpaperRootPathFor(programFolder, {});
+// Never probe or migrate a library beside the executable or in another product's profile.
+std::string GetWallpaperRootPath() { return GetWallpaperRootPath({}); }
+std::string GetWallpaperRootPathFor(const std::wstring&) { return GetWallpaperRootPath(); }
+std::string GetWallpaperRootPathFor(const std::wstring&, const std::string& preferred) {
+    return GetWallpaperRootPath(preferred);
 }
 std::string GetWallpaperRootPath(const std::string& preferred) {
-    wchar_t module[32768]{};
-    const DWORD length = GetModuleFileNameW(nullptr, module, static_cast<DWORD>(std::size(module)));
-    if (!length || length >= std::size(module)) return PathUnderLume(L"Wallpapers", true);
-    return GetWallpaperRootPathFor(std::filesystem::path(module).parent_path().wstring(), preferred);
-}
-std::string GetWallpaperRootPathFor(const std::wstring& programFolder, const std::string& preferred) {
-    // A directory the user picked in Settings wins, as long as it can be written.
     if (!preferred.empty()) {
-        const auto chosen = std::filesystem::u8path(preferred);
-        if (chosen.is_absolute() && Writable(chosen)) return Utf8Path(chosen);
+        const auto chosen = fs::u8path(preferred);
+        if (Writable(chosen)) return Utf8Path(chosen);
     }
-    const auto legacy = Utf8Path(LegacyDataRoot() / L"Wallpapers");
-    const auto target = std::filesystem::path(programFolder) / L"Wallpapers";
-    if (!Writable(target)) return legacy.empty() ? PathUnderLume(L"Wallpapers", true) : legacy;
-    std::error_code error;
-    const auto old = std::filesystem::u8path(legacy);
-    if (!legacy.empty() && std::filesystem::exists(old / "library.json", error) &&
-        !std::filesystem::exists(target / "library.json", error) &&
-        !std::filesystem::equivalent(old, target, error) && !MoveLibrary(old, target))
-        return legacy;
-    return Utf8Path(target);
+    const auto profile = DefaultDataRoot();
+    if (profile.empty()) return {};
+    const auto library = profile / L"Wallpapers";
+    return Writable(library) ? Utf8Path(library) : std::string{};
 }
 std::string GetUserDataRootPath() {
     return Utf8Path(DataRootWide());
@@ -297,7 +240,7 @@ std::string TransferData(const fs::path& from, const fs::path& to) {
     std::vector<fs::path> files;
     if (!user_data::Inventory(from, files)) return "data-move";
     std::error_code ec;
-    const auto stage = to / (L".lume-move-" + std::to_wstring(GetCurrentProcessId()) +
+    const auto stage = to / (L".verse-move-" + std::to_wstring(GetCurrentProcessId()) +
                              L"-" + std::to_wstring(GetTickCount64()));
     if (!fs::create_directory(stage, ec)) return "data-move";
     struct Staging {
@@ -319,13 +262,6 @@ std::string TransferData(const fs::path& from, const fs::path& to) {
             break;
         }
         ++published;
-    }
-    // The Windows login store is bound to its original path. Preserve that
-    // location for pre-existing custom profiles rather than copying its bytes.
-    if (error.empty() && ReadRegistry(AccountValue).empty()) {
-        const auto account = GetAccountRootPath();
-        if (account.empty() || !WriteRegistry(AccountValue, fs::u8path(account).wstring()))
-            error = "data-directory-save";
     }
     if (error.empty() && !WriteRegistry(DataValue, to.wstring())) error = "data-directory-save";
     if (!error.empty()) {
@@ -361,13 +297,17 @@ std::string PendingDataDirectory() {
     return pending.empty() ? std::string{} : Utf8Path(std::filesystem::path(pending));
 }
 bool ApplyPendingDataMove(std::string& error) {
-    return ApplyPendingDataMoveFor(ModuleFolder(), error);
+    return ApplyPendingDataMoveFor({}, error);
 }
-bool ApplyPendingDataMoveFor(const std::wstring& programFolder, std::string& error) {
+bool ApplyPendingDataMoveFor(const std::wstring&, std::string& error) {
     error.clear();
     auto& current = ActiveRoot();
     const fs::path configured = ReadRegistry(DataValue);
-    current = InitialRoot(programFolder, configured, true);
+    current = InitialRoot(configured);
+    if (current.empty()) {
+        error = "data-directory-unavailable";
+        return false;
+    }
     const fs::path target = ReadRegistry(PendingValue);
     std::error_code ec;
     if (!configured.empty() && (current != configured || !fs::is_directory(configured, ec))) {
@@ -388,14 +328,10 @@ bool ApplyPendingDataMoveFor(const std::wstring& programFolder, std::string& err
 std::string GetApplicationSettingsPath() { return PreferencesPath(L"application-settings.json"); }
 std::string GetDiagnosticsPath() { return PreferencesPath(L"diagnostics.json"); }
 std::string GetAccountRootPath() {
-    fs::path account = ReadRegistry(AccountValue);
+    const auto profile = DefaultDataRoot();
+    if (profile.empty()) return {};
+    const auto account = profile / L"Account";
     std::error_code ec;
-    if (account.empty()) {
-        const auto existing = DataRootWide() / L"Account";
-        const auto local = LegacyDataRoot();
-        account = !ReadRegistry(DataValue).empty() && fs::is_directory(existing, ec)
-                    ? existing : local.empty() ? fs::path{} : local / L"Account";
-    }
     if (!account.is_absolute()) return {};
     fs::create_directories(account, ec);
     return ec ? std::string{} : Utf8Path(account);

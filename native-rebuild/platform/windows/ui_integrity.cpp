@@ -111,6 +111,11 @@ bool CopyVerified(const fs::path& source,const fs::path& cache,const UiIntegrity
 }
 const std::vector<UiIntegrityEntry>& BuiltUiManifest(){return UiIntegrityEntries;}
 const char* BuiltUiIdentity(){return UiIntegrityId;}
+bool VerifyBundledFiles(const fs::path& directory,const std::vector<UiIntegrityEntry>& entries){
+    return !entries.empty() && std::all_of(entries.begin(),entries.end(),[&](const auto& entry){
+        return Relative(entry) && Matches(directory,entry);
+    });
+}
 UiIntegrityResult PrepareUiDirectory(const fs::path& ui,const fs::path& backup,const fs::path& cache,
     const std::vector<UiIntegrityEntry>& entries){
     UiIntegrityResult result;

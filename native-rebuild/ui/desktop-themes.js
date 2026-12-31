@@ -27,7 +27,7 @@ export async function readThemeFile(file){
 function download(doc,theme){
   const blob=new Blob([JSON.stringify(theme,null,2)],{type:'application/json'});
   const url=URL.createObjectURL(blob),link=doc.createElement('a');
-  link.href=url;link.download='Lume-'+theme.name+'.json';
+  link.href=url;link.download='verse-'+theme.name+'.json';
   doc.body.append(link);
   try{link.click();}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
 }
@@ -240,7 +240,7 @@ export function mountDesktopThemes(root,bridge,coordinator,notice,nameOf,refresh
     const file=target.files[0];target.value='';
     if(!file)return;
     try{add(await readThemeFile(file),true);}
-    catch{report(t('请选择有效的 Lume 主题 JSON 文件，大小不超过 32 KB。','Choose a valid Lume JSON theme up to 32 KB.'));}
+    catch{report(t('请选择有效的 verse 主题 JSON 文件，大小不超过 32 KB。','Choose a valid verse JSON theme up to 32 KB.'));}
   });
   return {sync,receive:environment.receive,get busy(){return busy;}};
 }

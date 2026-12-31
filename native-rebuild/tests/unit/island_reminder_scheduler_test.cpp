@@ -267,8 +267,8 @@ void Squidward() {
     const auto notice = f.Seconds(1);
     Check(notice.size() == 1 && notice.front().kind == IslandReminderKind::OffWork && notice.front().style == "squidward",
         "squidward emits once at 17:59:55 for an 18:00 target");
-    Check(notice.front().title == L"章鱼哥" && notice.front().body == L"我下班了，蟹老板",
-        "Squidward uses the voice title and dialogue instead of generic wrap-up copy");
+    Check(notice.front().title == L"归航" && notice.front().body == L"该下班啦",
+        "Homeward uses its own title and caption instead of generic wrap-up copy");
     f.p.offWorkStyle = "default";
     Check(notice.front().style == "squidward" && f.Seconds(5).empty(), "queued style is immutable and the target time does not deliver again");
     f.p.offWorkTime = "18:01"; f.Poll();

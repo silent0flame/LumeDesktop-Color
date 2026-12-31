@@ -150,7 +150,7 @@ export function musicPlaybackError(error) {
     'music-source-network':'网络连接失败，请检查网络后重试',
     'music-source-unavailable':'音乐平台暂未提供可播放音源，请稍后重试',
     'music-source-not-playable':'音乐平台未返回可播放音源，可以试试其他歌曲或音乐来源',
-    'music-source-protected-audio':'音乐平台仅提供受保护的音源，Lume 无法播放这首歌',
+    'music-source-protected-audio':'音乐平台仅提供受保护的音源，verse 无法播放这首歌',
     'music-source-unsupported':'音乐平台不支持当前播放方式，可以试试其他歌曲或音乐来源',
     'music-source-timeout':'获取音源超时，请检查网络后重试',
     'music-source-service':'音乐平台响应异常，请稍后重试',
@@ -175,7 +175,7 @@ function membershipBadge(track) {
   const badge = track?.membershipBadge;
   if (badge === 'qq-green-vip' || badge === 'qq-super-vip') {
     const superVip = badge === 'qq-super-vip';
-    return `<span class="MusicSongMembership MusicSongMembership--qq-${superVip ? 'super' : 'green'}" data-song-membership-badge="${badge}" data-song-membership-icon="${badge}" title="${superVip ? 'QQ 超级会员' : 'QQ 绿钻会员'}" aria-label="${superVip ? 'QQ 超级会员' : 'QQ 绿钻会员'}"><img data-music-image src="https://y.qq.com/mediastyle/lv-icon/v14/2x/${superVip?'svip5':'vip5'}.png" alt="" loading="lazy" decoding="async" draggable="false"></span>`;
+    return `<span class="MusicSongMembership MusicSongMembership--qq-${superVip ? 'super' : 'green'}" data-song-membership-badge="${badge}" data-song-membership-icon="${badge}" title="${superVip ? 'QQ 超级会员' : 'QQ 绿钻会员'}" aria-label="${superVip ? 'QQ 超级会员' : 'QQ 绿钻会员'}">${superVip?'SVIP':'VIP'}</span>`;
   }
   if (badge === 'netease-vip' || badge === 'netease-svip') {
     const label = badge === 'netease-svip' ? '网易云黑胶SVIP' : '网易云黑胶VIP';
@@ -205,7 +205,7 @@ function audioQualityControl(state, library) {
       if(provider==='qq'&&value==='standard'&&state.current.vipRequired)badge='qq-green-vip';
       const membership=memberships.find(item=>item.kind===badge);
       const blocked=musicMembershipBlocked(library,badge);
-      const image=safeImage(membership?.iconUrl);
+      const image=membership?'./assets/member.svg':'';
       const marker=image?`<span class="MusicQualityMembership${membership.active===false?' is-inactive':''}"><img data-music-image src="${escapeHtml(image)}" alt="" decoding="async"></span>`:
         badge?.startsWith('netease')?'':badge?membershipBadge({membershipBadge:badge}):'';
       const status=switching&&value===state.audio?.requestedQuality?'正在切换…':

@@ -1,15 +1,15 @@
-import {LUME_LOGO} from "./account.js";
+import {VERSE_LOGO} from "./account.js";
 import {localizeChinese} from './localization.js';
 
 const copy = {
   "zh-CN": {
     quotaTitle: "今日下载额度已用尽",
     quotaGuestTitle: "免费下载额度已用完",
-    quotaGuest: "游客共可免费下载 10 张，注册登录后每天可下载 10 张",
-    login: "登录",
+    quotaGuest: "当前下载额度已用完。此版本未接入账号服务，可继续使用本地壁纸。",
+    login: "查看账户",
     confirm: "知道了",
     updateTitle: "发现新版本",
-    updateVersion: version => `LumeDesktop ${version}`,
+    updateVersion: version => `verse ${version}`,
     updateBody: "新版本已发布",
     updateReady: "更新已下载，安装后即可使用",
     updateDownloading: "正在下载更新",
@@ -26,11 +26,11 @@ const copy = {
   en: {
     quotaTitle: "Today's download quota is used up",
     quotaGuestTitle: "Your free downloads are used up",
-    quotaGuest: "Guests get 10 free downloads in total. Sign up or sign in for 10 downloads every day.",
-    login: "Sign in",
+    quotaGuest: "The download limit has been reached. This release has no account service. Local wallpapers remain available.",
+    login: "Account details",
     confirm: "OK",
     updateTitle: "Update available",
-    updateVersion: version => `LumeDesktop ${version}`,
+    updateVersion: version => `verse ${version}`,
     updateBody: "A new version is ready to download.",
     updateReady: "The update is downloaded and ready to install.",
     updateDownloading: "Downloading update",
@@ -71,7 +71,7 @@ export function createLumeModalController(document, {
   dialog.innerHTML = `
     <div class="lume-modal__surface">
       <div class="lume-modal__header">
-        <div class="lume-modal__brand">${LUME_LOGO}<span>LumeDesktop</span></div>
+        <div class="lume-modal__brand">${VERSE_LOGO}<span>verse</span></div>
         <button type="button" class="lume-modal__close" data-lume-modal-close><span aria-hidden="true">&#xE8BB;</span></button>
       </div>
       <h2 class="lume-modal__title" data-lume-modal-title></h2>

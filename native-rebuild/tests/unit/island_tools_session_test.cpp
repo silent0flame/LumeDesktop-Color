@@ -44,7 +44,7 @@ Json Snapshot(shell::DynamicIslandSession& session) { return Send(session,{{"act
 Json Set(shell::DynamicIslandSession& session,const char* key,Json value) {
     return Send(session,{{"action","set"},{"key",key},{"value",std::move(value)}});
 }
-HWND Dispatcher() { return FindWindowExW(HWND_MESSAGE,nullptr,L"LumeIslandToolsDispatch",nullptr); }
+HWND Dispatcher() { return FindWindowExW(HWND_MESSAGE,nullptr,L"silent0flame.verse.IslandToolsDispatch",nullptr); }
 void AutoPopupPreference() {
     Files files;
     shell::DynamicIslandSessionOptions options;

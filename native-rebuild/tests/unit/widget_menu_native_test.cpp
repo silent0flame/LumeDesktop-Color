@@ -22,7 +22,7 @@ BOOL CALLBACK FindMenu(HWND window, LPARAM data)
 	auto* probe = reinterpret_cast<Probe*>(data);
 	wchar_t className[64]{};
 	GetClassNameW(window, className, _countof(className));
-	if (std::wcscmp(className, L"LumeWidgetMenuWindow") != 0) return TRUE;
+	if (std::wcscmp(className, L"silent0flame.verse.WidgetMenuWindow") != 0) return TRUE;
 
 	RECT bounds{};
 	if (!GetWindowRect(window, &bounds) ||
@@ -84,7 +84,7 @@ int main()
         ChildProbe menuProbe;menuProbe.owner=parent;
         EnumWindows([](HWND hwnd,LPARAM data)->BOOL{
             auto& current=*reinterpret_cast<ChildProbe*>(data);wchar_t name[64]{};GetClassNameW(hwnd,name,64);
-            if(std::wcscmp(name,L"LumeWidgetMenuWindow")==0&&GetWindow(hwnd,GW_OWNER)==current.owner){current.menu=hwnd;return FALSE;}
+            if(std::wcscmp(name,L"silent0flame.verse.WidgetMenuWindow")==0&&GetWindow(hwnd,GW_OWNER)==current.owner){current.menu=hwnd;return FALSE;}
             return TRUE;
         },reinterpret_cast<LPARAM>(&menuProbe));
         return menuProbe.menu;

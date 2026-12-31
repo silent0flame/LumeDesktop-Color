@@ -1,6 +1,6 @@
 # Island component style cards
 
-Bundled static cards rendered from Lume's native component drawing code on 2026-11-09.
+Bundled static cards rendered from the native component drawing code on 2026-11-09.
 These images are examples for choosing an appearance; the settings page does not
 start a live island preview, performance sampler, or preview refresh loop.
 
@@ -14,9 +14,11 @@ PNG examples remain static and do not start timers in the settings page.
 - `clock-simple.png`, `clock-progress.png`, `clock-digital.png`, `clock-date.png`
   (and their `-en` variants): `DrawIslandClockCard`,
   fixed local time 2026-11-09 Monday 16:28:36, 200 x 144 DIP at 192 DPI.
-- `music.png`, `calendar-weather.png`, `todos.png` (and their `-en` variants):
+- `calendar-weather.png`, `todos.png` (and their `-en` variants):
   `IslandWindow::Preview`, cropped to the component's native rectangle.
-  Music uses the existing bundled Forest cover; weather and tasks are example data.
+  Weather and tasks are example data.
+- `music.png` and `music-en.png` are original static illustrations created on
+  2026-12-31 by `ui/tools/verse-art.cjs` using the local Dusk landscape.
 - `system.png` and `system-en.png`: `DrawIslandPerformanceCard`, fixed CPU 13%, GPU 77%,
   memory 57%, no battery, 276 x 144 DIP at 192 DPI.
 

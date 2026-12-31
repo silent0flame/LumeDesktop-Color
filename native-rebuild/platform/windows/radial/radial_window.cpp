@@ -16,7 +16,7 @@
 
 namespace lume::platform::windows {
 namespace {
-constexpr wchar_t ClassName[]=L"LumeRadialMenu";
+constexpr wchar_t ClassName[]=L"silent0flame.verse.RadialMenu";
 constexpr float Center=radial::Diameter/2,Inner=radial::InnerRadius,Outer=radial::OuterRadius;
 void ScreenshotIcon(WidgetCanvas& canvas,float x,float y){
     constexpr float size=9,tip=5;
@@ -58,7 +58,7 @@ struct RadialWindow::Impl {
         WNDCLASSEXW wc{};wc.cbSize=sizeof(wc);wc.hInstance=instance;wc.lpfnWndProc=Procedure;
         wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.lpszClassName=ClassName;
         if(!RegisterClassExW(&wc)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return false;
-        window=CreateWindowExW(WS_EX_LAYERED|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,ClassName,L"Lume \u8f6e\u76d8\u83dc\u5355",
+        window=CreateWindowExW(WS_EX_LAYERED|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,ClassName,L"verse \u8f6e\u76d8\u83dc\u5355",
             WS_POPUP,0,0,320,320,nullptr,nullptr,instance,this);
         if(window)window_layer::Register(window,window_layer::Kind::Popup);
         return window!=nullptr;
@@ -121,9 +121,9 @@ struct RadialWindow::Impl {
         if(menu)return;
         Gdiplus::GdiplusStartupInput input;ULONG_PTR token=0;
         if(Gdiplus::GdiplusStartup(&token,&input,nullptr)!=Gdiplus::Ok)return;
-        menu=true;SetPropW(window,L"LumeRadialMenuActive",reinterpret_cast<HANDLE>(1));
+        menu=true;SetPropW(window,L"silent0flame.verse.RadialMenuActive",reinterpret_cast<HANDLE>(1));
         const UINT result=LumeWidgetMenu::ShowRadial(window,point,frosted,transparent,true,acrylic);
-        RemovePropW(window,L"LumeRadialMenuActive");menu=false;Gdiplus::GdiplusShutdown(token);
+        RemovePropW(window,L"silent0flame.verse.RadialMenuActive");menu=false;Gdiplus::GdiplusShutdown(token);
         if(result&&action)action(result);
     }
     int Hit(LPARAM data)const{return radial::HitSlot(static_cast<float>(GET_X_LPARAM(data))*96/dpi,static_cast<float>(GET_Y_LPARAM(data))*96/dpi);}

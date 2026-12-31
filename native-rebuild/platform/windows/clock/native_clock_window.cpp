@@ -17,7 +17,7 @@
 
 namespace lume::platform::windows {
 namespace {
-constexpr wchar_t kClass[]=L"LumeNativeDesktopClock";
+constexpr wchar_t kClass[]=L"silent0flame.verse.NativeDesktopClock";
 constexpr UINT_PTR kRefreshTimer=1;
 constexpr UINT_PTR kSnapTimer=2;
 constexpr UINT_PTR kDragSnapTimer=3;
@@ -74,7 +74,7 @@ bool NativeClockWindow::Start() {
     cls.hCursor=LoadCursorW(nullptr,IDC_ARROW); cls.lpszClassName=kClass;
     if(!RegisterClassExW(&cls) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) { renderer_.reset(); return false; }
     suspended_=false;
-    window_=CreateWindowExW(WS_EX_LAYERED|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,kClass,L"Lume Clock",WS_POPUP,
+    window_=CreateWindowExW(WS_EX_LAYERED|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,kClass,L"verse Clock",WS_POPUP,
         appearance_.x,appearance_.y,1,1,nullptr,nullptr,instance_,this);
     if(!window_) { renderer_.reset(); return false; }
     if(!window_layer::Register(window_,window_layer::Kind::Desktop)){Stop();return false;}

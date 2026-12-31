@@ -184,7 +184,7 @@ bool Extract(Message& message) {
 }
 constexpr UINT ShellCommandFirst=1,ShellCommandLast=0x7fff;
 constexpr UINT DockCommandBase=0x8000;
-constexpr wchar_t ShellMenuOwnerClass[]=L"LumeShellContextMenuOwner";
+constexpr wchar_t ShellMenuOwnerClass[]=L"silent0flame.verse.ContextMenuOwner";
 struct PidlList {
     std::vector<PIDLIST_ABSOLUTE> values;
     ~PidlList(){for(const auto item:values)CoTaskMemFree(item);}
@@ -264,9 +264,9 @@ bool ShowShellContextMenu(HWND parent,POINT point,const std::vector<std::wstring
         const auto settingsId=DockCommandBase+static_cast<UINT>(DockShellMenuAction::Settings);
         const bool dockMenu=!dock.actions||(child&&GetMenuItemCount(menu)==nativeCount+2&&
             GetMenuStringW(menu,nativeCount+1,title,_countof(title),MF_BYPOSITION)>0&&
-            lstrcmpW(title,L"LumeDesktop")==0&&
+            lstrcmpW(title,L"verse")==0&&
             GetMenuItemCount(child)==1&&GetMenuItemID(child,0)==settingsId);
-        const bool clean=dockMenu&&nativeCount>0&&!ContainsMenuLabel(menu,L"Lume 菜单")&&
+        const bool clean=dockMenu&&nativeCount>0&&!ContainsMenuLabel(menu,L"verse 菜单")&&
             !ContainsMenuLabel(menu,L"删除设置");
         DestroyMenu(menu);return clean;
     }

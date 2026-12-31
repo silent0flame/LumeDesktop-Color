@@ -217,10 +217,10 @@ export function musicProviderAccountPanel() {
 }
 
 const errors = {
-  'runtime-download':'音乐组件下载失败，请检查网络后点击重试',
-  'runtime-integrity':'本机音乐组件校验失败，请修复组件。若修复仍失败，请用完整安装包覆盖安装。',
-  'runtime-archive':'下载的音乐组件未通过校验，请重试下载',
-  'runtime-archive-unavailable':'服务器暂无此版本的音乐组件，请用完整安装包覆盖安装',
+  'runtime-download':'此版本不提供在线音乐组件下载。桌面音乐可控制 Windows 正在播放的媒体。',
+  'runtime-integrity':'音乐组件未通过校验，无法使用在线服务。可使用 Windows 系统媒体。',
+  'runtime-archive':'音乐组件未通过校验，无法使用在线服务。',
+  'runtime-archive-unavailable':'此版本不提供在线音乐组件下载。桌面音乐可控制 Windows 正在播放的媒体。',
   unavailable:'该平台的登录服务暂不可用，请稍后重试',
   unsupported:'当前运行环境不支持此登录方式',
   'access-denied':'未完成平台授权，请重新登录并确认授权',
@@ -270,11 +270,11 @@ function statusText(account) {
       return `${labels[account.provider]}要求稍后再试：请等几分钟后再刷新二维码`;
     if (/^network-(?:dns-failed|ipv6-failed|ipv4-failed|timeout|proxy)$/.test(account.error))
       return {
-        'network-dns-failed':'无法解析音乐平台服务器地址：请检查网络或把 DNS 换成 223.5.5.5 / 119.29.29.29 后重启 Lume 再扫码',
-        'network-ipv6-failed':'IPv6 连接失败、IPv4 正常：请在系统网络设置里关闭 IPv6（或 netsh interface teredo set state disabled）后重启 Lume 再扫码',
-        'network-ipv4-failed':'到音乐平台的连接失败：请换一个网络（例如手机热点）、关闭代理或加速器后重启 Lume 再扫码',
-        'network-timeout':'连接音乐平台超时：请检查网络或关闭代理后重启 Lume 再扫码',
-        'network-proxy':'检测到代理或加速器（系统代理 / TUN 模式）接管了登录请求：请让音乐平台域名直连或暂时关闭代理后重启 Lume 再扫码',
+        'network-dns-failed':'无法解析音乐平台服务器地址：请检查网络或把 DNS 换成 223.5.5.5 / 119.29.29.29 后重启 verse 再扫码',
+        'network-ipv6-failed':'IPv6 连接失败、IPv4 正常：请在系统网络设置里关闭 IPv6（或 netsh interface teredo set state disabled）后重启 verse 再扫码',
+        'network-ipv4-failed':'到音乐平台的连接失败：请换一个网络（例如手机热点）、关闭代理或加速器后重启 verse 再扫码',
+        'network-timeout':'连接音乐平台超时：请检查网络或关闭代理后重启 verse 再扫码',
+        'network-proxy':'检测到代理或加速器（系统代理 / TUN 模式）接管了登录请求：请让音乐平台域名直连或暂时关闭代理后重启 verse 再扫码',
       }[account.error];
     if (/^qq-credential-http-[0-9]{3}$/.test(account.error))
       return `QQ 音乐凭证请求失败（HTTP ${account.error.slice(19)}）`;
@@ -303,20 +303,11 @@ export function mountMusicProviderAccountView(root, controller, {encode=encodeQr
   function renderMemberships(container, account) {
     container.replaceChildren(...visibleMemberships(account.memberships).map(item=>{
       const title=membershipTitle(item);
-      const label=()=>{
-        const badge=document.createElement('span');
-        badge.className='MusicProviderMembershipText';badge.dataset.kind=item.kind;
-        badge.textContent=item.label;badge.title=title;
-        badge.classList.toggle('is-inactive',!item.active);
-        return badge;
-      };
-      const url=musicProviderImage(item.iconUrl);
-      if(!url)return label();
-      const image=document.createElement('img');
-      image.src=url;image.alt=item.label;image.title=title;
-      image.classList.toggle('is-inactive',!item.active);
-      image.referrerPolicy='no-referrer';image.onerror=()=>image.replaceWith(label());
-      return image;
+      const badge=document.createElement('span');
+      badge.className='MusicProviderMembershipText';badge.dataset.kind=item.kind;
+      badge.textContent=item.label;badge.title=title;
+      badge.classList.toggle('is-inactive',!item.active);
+      return badge;
     }));
   }
   function removeDialog() {
@@ -466,14 +457,13 @@ export function mountMusicProviderAccountView(root, controller, {encode=encodeQr
     else modalAvatar.removeAttribute('src');
     modalAvatar.onerror=()=>{modalAvatar.hidden=true;};
     $('.MusicProviderQr').hidden = hasProfile;
-    $('[data-provider-retry]').hidden = !['signed-out','expired','error'].includes(account.status) || hasProfile;
-    $('[data-provider-retry]').textContent = account.error==='runtime-integrity' ? '修复组件'
-      : account.error.startsWith('runtime-') ? '重试下载' : '刷新二维码';
+    $('[data-provider-retry]').hidden = !['signed-out','expired','error'].includes(account.status) || hasProfile || account.error.startsWith('runtime-');
+    $('[data-provider-retry]').textContent = '刷新二维码';
     for (const action of ['refresh','logout']) {
       $(`[data-provider-${action}]`).hidden = !hasProfile;
       $(`[data-provider-${action}]`).disabled = busy(account);
     }
-    $('[data-provider-note]').textContent = preparing ? '首次使用需要下载音乐组件，完成后自动继续。' : modalSignedIn
+    $('[data-provider-note]').textContent = preparing || account.error.startsWith('runtime-') ? '此版本不提供在线音乐组件下载。桌面音乐可控制 Windows 正在播放的媒体。' : modalSignedIn
       ? ''
       : account.provider==='qq' ? '使用手机 QQ、微信或 QQ 音乐扫码确认'
         : account.provider==='qishui' ? '使用抖音 App 扫码并确认汽水音乐授权'

@@ -8,8 +8,8 @@
 
 namespace lume::account {
 inline constexpr char Issuer[] = "https://auth.lumedesktop.com";
-inline constexpr char ClientId[] = "0530ff0ec79045ccac38";
-inline constexpr char CallbackUri[] = "lume://login";
+inline constexpr char ClientId[] = "verse-unregistered";
+inline constexpr char CallbackUri[] = "silent0flame.verse://login";
 // How long a started sign-in waits for the browser to come back. Creating an
 // account on the way (email, verification code, password) easily takes more
 // than a few minutes; PKCE and state still bind the callback to this request.

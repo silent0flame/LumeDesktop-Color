@@ -163,8 +163,8 @@ test("validated recording notices are delivered without reducing wallpaper succe
 const engagementFeedback=[
   ["WALLPAPER_STATS_UNAVAILABLE","统计暂不可用，请稍后重试","Statistics are unavailable. Please try again later."],
   ["WALLPAPER_LIKE_FAILED","喜欢操作失败，请稍后重试","Like operation failed. Please try again later."],
-  ["AUTH_REQUIRED","登录 Lume 后可喜欢壁纸","Sign in to Lume to like wallpapers"],
-  ["WALLPAPER_AUTH_REQUIRED","登录 Lume 后可喜欢壁纸","Sign in to Lume to like wallpapers"],
+  ["AUTH_REQUIRED","此版本未接入账号服务，暂时无法点赞","Likes require an account service unavailable in this release"],
+  ["WALLPAPER_AUTH_REQUIRED","此版本未接入账号服务，暂时无法点赞","Likes require an account service unavailable in this release"],
   ["WALLPAPER_DOWNLOAD_STATS_FAILED","壁纸已下载，下载数量记录失败","Wallpaper downloaded, but recording the download count failed."],
   ["DOWNLOAD_STATS_FAILED","壁纸已下载，下载数量记录失败","Wallpaper downloaded, but recording the download count failed."],
   ["WALLPAPER_DOWNLOAD_STATS_QUOTA","壁纸已下载，下载数量记录受服务端每日额度限制","Wallpaper downloaded, but recording the download count is limited by the server's daily quota."],
@@ -328,7 +328,7 @@ test("native ready account capability and both busy states gate the heart", () =
   assert.match(wallpaperDetail(state),/data-wallpaper-action="like"[^>]*aria-pressed="true"/);
   assert.doesNotMatch(wallpaperDetail(state),/data-wallpaper-action="like"[^>]*disabled/);
   const guest=engaged(selected,{canLike:false});
-  assert.match(wallpaperDetail(guest),/data-wallpaper-action="like"[^>]*title="[^"]*登录[^"]*"[^>]*disabled/);
+  assert.match(wallpaperDetail(guest),/data-wallpaper-action="like"[^>]*title="[^"]*账号服务[^"]*"[^>]*disabled/);
   for (const busy of [
     engaged(selected,{busy:true}),reduce(state,{type:"request",scope:"wallpaper"}),
     reduce(state,{type:"unavailable",scope:"wallpaper"}),
@@ -1099,7 +1099,7 @@ test("detail escapes untrusted titles and errors instead of injecting markup", (
 test("native wallpaper failures present clear recovery actions in Simplified Chinese", () => {
   const messages={
     WALLPAPER_PLAYER_EXITED:"壁纸播放器意外退出，请点击“应用”重试",
-    WALLPAPER_RUNTIME_FAILED:"壁纸服务异常，请重新启动 Lume",
+    WALLPAPER_RUNTIME_FAILED:"壁纸服务异常，请重新启动 verse",
     WALLPAPER_BUSY:"正在处理壁纸，请稍候",
     WALLPAPER_SAVE_FAILED:"壁纸设置保存失败，请重试",
     WALLPAPER_FAVORITES_LOAD:"本地喜欢记录读取失败，请重试",
@@ -1107,7 +1107,7 @@ test("native wallpaper failures present clear recovery actions in Simplified Chi
     WALLPAPER_CATALOG_CONFLICT:"官方壁纸信息已更改，请刷新目录后重试",
     WALLPAPER_MEDIA_IN_USE:"这张壁纸正在使用，请先停止壁纸和预览",
     WALLPAPER_DISPLAY_MISSING:"所选显示器已断开，请重新选择显示器",
-    WALLPAPER_PLAYER_MISSING:"播放器不可用，请检查安装文件",
+    WALLPAPER_PLAYER_MISSING:"播放器不可用。请按 OPTIONAL-RUNTIMES.txt 使用 Import-Runtime.ps1 导入自备播放器。",
     WALLPAPER_HTTP_503:"官方壁纸暂时无法访问，请稍后重试",
   };
   for (const [code,text] of Object.entries(messages)) assert.equal(model.wallpaperError(code),text);

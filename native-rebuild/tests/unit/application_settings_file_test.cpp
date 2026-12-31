@@ -1,3 +1,4 @@
+#include "support/isolated_registry.h"
 #include "platform/windows/application_settings/application_settings_ports.h"
 #include <windows.h>
 #include <cstdlib>
@@ -19,31 +20,12 @@ struct RegistryKey {
 };
 class IsolatedCurrentUser {
 public:
-    IsolatedCurrentUser() {
-        FILETIME time{};
-        GetSystemTimeAsFileTime(&time);
-        path_ = L"Software\\LumeAutostartTest-" + std::to_wstring(GetCurrentProcessId()) +
-            L"-" + std::to_wstring(time.dwHighDateTime) + L"-" + std::to_wstring(time.dwLowDateTime);
-        Require(RegOpenCurrentUser(KEY_ALL_ACCESS, &user_.value) == ERROR_SUCCESS, "打开隔离夹具父键");
-        DWORD disposition = 0;
-        Require(RegCreateKeyExW(user_.value, path_.c_str(), 0, nullptr, REG_OPTION_VOLATILE,
-                KEY_ALL_ACCESS, nullptr, &isolated_.value, &disposition) == ERROR_SUCCESS &&
-                disposition == REG_CREATED_NEW_KEY, "仅使用本次测试新建的临时注册表根");
-        if (RegOverridePredefKey(HKEY_CURRENT_USER, isolated_.value) != ERROR_SUCCESS) {
-            RegDeleteTreeW(user_.value, path_.c_str());
-            throw std::runtime_error("进程内注册表重定向失败，禁止测试生产适配器");
-        }
-    }
-    ~IsolatedCurrentUser() {
-        RegOverridePredefKey(HKEY_CURRENT_USER, nullptr);
-        RegDeleteTreeW(user_.value, path_.c_str());
-    }
     void VerifyRegistration() {
         using namespace lume::application_settings;
         using namespace lume::platform::windows;
         constexpr auto runPath = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
         RegistryKey run;
-        Require(RegCreateKeyExW(isolated_.value, runPath, 0, nullptr, REG_OPTION_VOLATILE,
+        Require(RegCreateKeyExW(registry_.Root(), runPath, 0, nullptr, REG_OPTION_VOLATILE,
                 KEY_ALL_ACCESS | KEY_WOW64_64KEY, nullptr, &run.value, nullptr) == ERROR_SUCCESS,
                 "夹具只在隔离根下创建 Run");
         const auto seed = [&](const wchar_t* name, const StartupEntry& value) {
@@ -52,6 +34,8 @@ public:
         };
         const auto foreign = EnabledStartupEntry(L"\"C:\\Other\\Other.exe\"");
         seed(L"OtherProgram", foreign);
+        seed(L"Lume", foreign);
+        seed(L"verse", foreign);
         // The logon task is faked: tests must never add a real scheduled task.
         int ensured = 0, removed = 0; bool userDisabled = false; std::wstring taskExecutable, taskArguments;
         StartupTaskHooks hooks{[&](const std::wstring& path, const std::wstring& arguments) {
@@ -63,7 +47,9 @@ public:
         Require(command.has_value(), "测试可执行路径可构造命令");
         const auto enabled = EnabledStartupEntry(*command);
         StartupEntry actual;
-        Require(port->Read(actual) && !actual.exists && port->Write(enabled) &&
+        Require(port->Read(actual) && !actual.exists && !removed && !ensured,
+                "没有私有入口时不新增或删除任何任务");
+        Require(port->Write(enabled) &&
                 port->Read(actual) && SameStartupEntry(actual, enabled), "生产适配器在隔离注册表真实写入并读回");
         Require(ensured >= 2 && taskExecutable == executable && taskArguments == L"--tray-only",
                 "开启开机启动时同步登录计划任务，参数与 Run 入口一致");
@@ -73,16 +59,16 @@ public:
         Require(port->Write({}) && port->Read(actual) && !actual.exists, "生产适配器删除本实例入口");
         Require(removed >= 1, "关闭开机启动时移除登录计划任务");
         const auto legacy = EnabledStartupEntry(L"\"" + executable.substr(0, executable.find_last_of(L"\\/") + 1) +
-                                                 L"lume.exe\" -tray-only");
-        seed(L"Lume", legacy);
+                                                 L"verse.exe\" -tray-only");
+        seed(L"silent0flame.verse", legacy);
         Require(port->Write(enabled) && port->Read(actual) && SameStartupEntry(actual, enabled),
                 "同目录旧入口可迁移为原生命令");
         Require(port->Write(legacy) && port->Read(actual) && SameStartupEntry(actual, legacy),
                 "回滚可以恢复同目录旧命令的原始字节");
         Require(port->Write({}) && port->Read(actual) && !actual.exists, "明确关闭删除同目录旧入口");
         for (const auto& unknown : {foreign, StartupEntry{true, REG_BINARY, {0, 1, 2, 255}},
-                                   EnabledStartupEntry(L"\"C:\\Other\\lume.exe\" -tray-only")}) {
-            seed(L"Lume", unknown);
+                                   EnabledStartupEntry(L"\"C:\\Other\\verse.exe\" -tray-only")}) {
+            seed(L"silent0flame.verse", unknown);
             Require(!port->Write(enabled) && port->Read(actual) && SameStartupEntry(actual, unknown),
                     "生产适配器不能覆盖同名无关程序");
             Require(!port->Write({}) && port->Read(actual) && SameStartupEntry(actual, unknown),
@@ -95,12 +81,12 @@ public:
                 "验证适配器既不泄露隔离 Run 值，也不能触发删除");
         DWORD type = 0, size = static_cast<DWORD>(foreign.bytes.size());
         std::vector<std::uint8_t> other(size);
-        Require(RegQueryValueExW(run.value, L"OtherProgram", nullptr, &type, other.data(), &size) == ERROR_SUCCESS &&
+        for (const auto* name : {L"OtherProgram", L"Lume", L"verse"})
+            Require(RegQueryValueExW(run.value, name, nullptr, &type, other.data(), &size) == ERROR_SUCCESS &&
                 type == foreign.type && other == foreign.bytes, "其他名称的启动项逐字节保持不变");
     }
 private:
-    RegistryKey user_, isolated_;
-    std::wstring path_;
+    verse::testing::IsolatedRegistry registry_;
 };
 }
 int main(int argc, char** argv) {
@@ -141,13 +127,18 @@ int main(int argc, char** argv) {
     const auto verification = CreateApplicationStartupRegistration(true);
     StartupEntry startup;
     Check(verification->Read(startup) && !startup.exists &&
-          !verification->Write(EnabledStartupEntry(L"\"X:\\LumeShell.exe\" --tray-only")),
+          !verification->Write(EnabledStartupEntry(L"\"X:\\verse.exe\" --tray-only")),
           "verification startup adapter never accesses or mutates real Run");
     Cancellation cancelled;
     cancelled.cancelled = true;
     Check(CreateApplicationUpdateTransport(false)->Fetch(cancelled).error == "update-cancelled",
           "pre-cancelled request performs no network I/O");
     Cancellation fresh;
+    Check(CreateApplicationUpdateTransport(false)->Fetch(fresh).error == "update-disabled",
+          "the independent build never contacts an upstream update server");
+    const auto installer = CreateApplicationUpdateInstaller(false);
+    Check(installer->Download({}, fresh, {}).error == "update-disabled" &&
+          installer->Launch({}, {}, {}) == "update-disabled", "production cannot fetch or start any installer");
     Check(CreateApplicationUpdateTransport(true)->Fetch(fresh).error == "update-verification",
           "verification never contacts the official server");
     try {

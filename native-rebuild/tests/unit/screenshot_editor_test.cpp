@@ -175,7 +175,7 @@ void ReferenceOptionsRegression(const std::wstring& previewDirectory=L""){
         Check(SendMessageW(control,CB_SETCURSEL,value,0)!=CB_ERR,"option selection exists");SendMessageW(hwnd,WM_COMMAND,MAKEWPARAM(id,CBN_SELCHANGE),reinterpret_cast<LPARAM>(control));Pump();};
     const auto slider=[&](int id,int value){const HWND control=GetDlgItem(hwnd,id);SendMessageW(control,TBM_SETPOS,TRUE,value);SendMessageW(hwnd,WM_HSCROLL,TB_THUMBPOSITION,reinterpret_cast<LPARAM>(control));Pump();};
     const auto enterText=[&](){SendMessageW(hwnd,WM_LBUTTONDOWN,0,MAKELPARAM(180,160));const HWND input=GetDlgItem(hwnd,4516);
-        Check(input!=nullptr,"styled text input opens");SetWindowTextW(input,L"Lume \u622a\u56fe");SendMessageW(input,WM_KEYDOWN,VK_RETURN,0);Pump();return editor.Result();};
+        Check(input!=nullptr,"styled text input opens");SetWindowTextW(input,L"verse \u622a\u56fe");SendMessageW(input,WM_KEYDOWN,VK_RETURN,0);Pump();return editor.Result();};
     Check(GetDlgItem(hwnd,4510)!=nullptr,"text toolbar exposes actual font selector");
     Check(GetDlgItem(hwnd,4511)!=nullptr,"text toolbar exposes actual font size selector");
     capture(L"text");
@@ -346,7 +346,7 @@ int main(int argc,char** argv){
     }
     Invoke(hwnd,Command::Text);SendMessageW(hwnd,WM_LBUTTONDOWN,0,MAKELPARAM(180,160));Pump();
     HWND text=GetDlgItem(hwnd,4516);Check(text!=nullptr,"native Unicode text editor opens");
-    SetWindowTextW(text,L"Lume \u622a\u56fe");SendMessageW(text,WM_KEYDOWN,VK_RETURN,0);Pump();
+    SetWindowTextW(text,L"verse \u622a\u56fe");SendMessageW(text,WM_KEYDOWN,VK_RETURN,0);Pump();
     Check(!IsWindow(text),"text commits and removes input child");
     if(argc>1){
         BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);info.bmiHeader.biWidth=800;info.bmiHeader.biHeight=-600;
@@ -363,7 +363,7 @@ int main(int argc,char** argv){
     accept=true;Invoke(hwnd,Command::Copy);Check(!editor.Active()&&!editor.Handle()&&copied==2,"successful copy closes and releases overlay");
     Check(editor.Start(),"editor restarts after copy");hwnd=editor.Handle();Drag(hwnd,80,80,300,220);
     Invoke(hwnd,Command::Pin);Check(!editor.Active(),"pin closes editor");
-    HWND pin=FindWindowW(L"LumeScreenshotPin",nullptr);Check(pin!=nullptr,"pin creates independent native image window");
+    HWND pin=FindWindowW(L"silent0flame.verse.ScreenshotPin",nullptr);Check(pin!=nullptr,"pin creates independent native image window");
     SendMessageW(pin,WM_CLOSE,0,0);Pump();Check(!IsWindow(pin),"pin can close independently");
     Check(editor.Start(),"editor restarts after pin");SendMessageW(editor.Handle(),WM_KEYDOWN,VK_ESCAPE,0);Check(!editor.Active(),"escape cancels");
     Check(editor.Start(),"editor starts before topology change");SendMessageW(editor.Handle(),WM_DISPLAYCHANGE,0,0);Check(!editor.Active(),"display changes cancel stale screenshot");

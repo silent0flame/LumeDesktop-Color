@@ -190,7 +190,7 @@ void ToolsPreferencesScenario(){
         if(i<2)row["id"]=std::uint64_t(7);value["history"].push_back(std::move(row));
     }
     auto bytes=json::to_cbor(value);DATA_BLOB source{static_cast<DWORD>(bytes.size()),bytes.data()},encrypted{};
-    Check(CryptProtectData(&source,L"Lume island tools",nullptr,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&encrypted)!=FALSE,"legacy fixture encrypts");
+    Check(CryptProtectData(&source,L"verse island tools",nullptr,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&encrypted)!=FALSE,"legacy fixture encrypts");
     {std::ofstream output(file,std::ios::binary);output.write(reinterpret_cast<const char*>(encrypted.pbData),encrypted.cbData);}LocalFree(encrypted.pbData);
     std::vector<std::uint64_t> ids;
     {IslandToolsData migrated(file);
@@ -209,7 +209,7 @@ void ToolsPreferencesScenario(){
      old["history"].push_back({{"kind",2},{"text",""},{"effect",DROPEFFECT_COPY},{"imageType",0},{"files",json::array()},{"image",json::binary(image)}});
      old["history"].push_back({{"kind",0},{"text","beside the image"},{"effect",DROPEFFECT_COPY},{"imageType",0},{"files",json::array()},{"image",json::binary({})}});
      auto plain=json::to_cbor(old);DATA_BLOB in{static_cast<DWORD>(plain.size()),plain.data()},out{};
-     Check(CryptProtectData(&in,L"Lume island tools",nullptr,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&out)!=FALSE,"embedded fixture encrypts");
+     Check(CryptProtectData(&in,L"verse island tools",nullptr,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&out)!=FALSE,"embedded fixture encrypts");
      {std::ofstream output(embedded,std::ios::binary);output.write(reinterpret_cast<const char*>(out.pbData),out.cbData);}LocalFree(out.pbData);
      std::uint64_t imageId=0;
      {IslandToolsData moved(embedded);

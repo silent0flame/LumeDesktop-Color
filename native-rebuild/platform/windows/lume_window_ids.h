@@ -12,47 +12,47 @@ namespace lume::window_ids {
 
 // Window properties.
 // A desktop widget: takes part in desktop-level stacking and snapping.
-inline constexpr wchar_t DesktopWidgetProp[] = L"LumeDesktopWidget";
+inline constexpr wchar_t DesktopWidgetProp[] = L"silent0flame.verse.DesktopWidget";
 // A desktop widget that always stays at the bottom of that layer, under the
 // Dock and every other widget, and is never raised by a click.
-inline constexpr wchar_t DesktopBottomProp[] = L"LumeDesktopBottom";
+inline constexpr wchar_t DesktopBottomProp[] = L"silent0flame.verse.DesktopBottom";
 // A desktop widget that holds desktop icons (the icon organizer): it stays
 // above every ordinary widget and below the Dock, whatever was clicked last.
-inline constexpr wchar_t DesktopShelfProp[] = L"LumeDesktopShelf";
+inline constexpr wchar_t DesktopShelfProp[] = L"silent0flame.verse.DesktopShelf";
 // A Lume window that takes dropped files (the island's file tray, the 时光
 // widget, the Dock icon layer): an icon dragged out of the organizer is handed to it as a file,
 // as to another program, instead of being kept back as over the desktop.
-inline constexpr wchar_t FileDropProp[] = L"LumeFileDrop";
+inline constexpr wchar_t FileDropProp[] = L"silent0flame.verse.FileDrop";
 // On a click-through display window: the desktop widget it draws for. It
 // shares that widget's place in the desktop layer, directly below it.
-inline constexpr wchar_t DesktopCompanionOwnerProp[] = L"LumeDesktopCompanionOwner";
+inline constexpr wchar_t DesktopCompanionOwnerProp[] = L"silent0flame.verse.DesktopCompanionOwner";
 // A window that owns a glass material instance.
-inline constexpr wchar_t GlassOwnerProp[] = L"LumeGlassOwner";
+inline constexpr wchar_t GlassOwnerProp[] = L"silent0flame.verse.GlassOwner";
 // On a glass surface window: the HWND it renders glass for.
-inline constexpr wchar_t GlassSurfaceOwnerProp[] = L"LumeGlassSurfaceOwner";
+inline constexpr wchar_t GlassSurfaceOwnerProp[] = L"silent0flame.verse.GlassSurfaceOwner";
 // Coalesces UI requests while the material's own thread is busy rendering.
-inline constexpr wchar_t GlassRestackPendingProp[] = L"LumeGlassRestackPending";
+inline constexpr wchar_t GlassRestackPendingProp[] = L"silent0flame.verse.GlassRestackPending";
 // The icon HWND supplies the stable length of the Dock's frosted canvas.
-inline constexpr wchar_t DockHorizontalStageProp[] = L"LumeDockHorizontalStage";
-inline constexpr wchar_t DockVerticalStageProp[] = L"LumeDockVerticalStage";
+inline constexpr wchar_t DockHorizontalStageProp[] = L"silent0flame.verse.DockHorizontalStage";
+inline constexpr wchar_t DockVerticalStageProp[] = L"silent0flame.verse.DockVerticalStage";
 // Runtime-only display policy; never changes the persisted enabled preference.
-inline constexpr wchar_t LayerSuppressedProp[] = L"LumeLayerSuppressed";
-inline constexpr wchar_t LayerRoleProp[] = L"LumeLayerRole";
+inline constexpr wchar_t LayerSuppressedProp[] = L"silent0flame.verse.LayerSuppressed";
+inline constexpr wchar_t LayerRoleProp[] = L"silent0flame.verse.LayerRole";
 // Fully covered desktop content; independent of layer suppression/visibility.
-inline constexpr wchar_t ContentOccludedProp[] = L"LumeContentOccluded";
+inline constexpr wchar_t ContentOccludedProp[] = L"silent0flame.verse.ContentOccluded";
 
 // Class names.
 // Every native desktop surface (Dock, clock, calendar, widgets) starts with this.
-inline constexpr wchar_t DesktopClassPrefix[] = L"LumeNativeDesktop";
-inline constexpr wchar_t AnimationOwnerProperty[] = L"Lume.MinimizeAnimation.Active.v1";
-inline constexpr wchar_t DockIconsClass[] = L"LumeNativeDesktopDock";
-inline constexpr wchar_t DockBarClass[] = L"LumeNativeDesktopDockBar";
-inline constexpr wchar_t LaunchpadClass[] = L"LumeDockLaunchpad";
-inline constexpr wchar_t CollectionPopupClass[] = L"LumeDockCollectionPopup";
-inline constexpr wchar_t WidgetMenuClass[] = L"LumeWidgetMenuWindow";
-inline constexpr wchar_t ManagerClass[] = L"LumeOriginalPageWindow";
-inline constexpr wchar_t TrayClass[] = L"LumeNativeApplicationTray";
-inline constexpr wchar_t GlassSurfaceClass[] = L"LumeSharedMaterialSurfaceV1";
+inline constexpr wchar_t DesktopClassPrefix[] = L"silent0flame.verse.NativeDesktop";
+inline constexpr wchar_t AnimationOwnerProperty[] = L"silent0flame.verse.MinimizeAnimation.Active.v1";
+inline constexpr wchar_t DockIconsClass[] = L"silent0flame.verse.NativeDesktopDock";
+inline constexpr wchar_t DockBarClass[] = L"silent0flame.verse.NativeDesktopDockBar";
+inline constexpr wchar_t LaunchpadClass[] = L"silent0flame.verse.DockLaunchpad";
+inline constexpr wchar_t CollectionPopupClass[] = L"silent0flame.verse.DockCollectionPopup";
+inline constexpr wchar_t WidgetMenuClass[] = L"silent0flame.verse.WidgetMenuWindow";
+inline constexpr wchar_t ManagerClass[] = L"silent0flame.verse.OriginalPageWindow";
+inline constexpr wchar_t TrayClass[] = L"silent0flame.verse.NativeApplicationTray";
+inline constexpr wchar_t GlassSurfaceClass[] = L"silent0flame.verse.SharedMaterialSurfaceV1";
 
 // Private messages that cross a window or process boundary. A receiver must
 // never reuse one of these numbers for its own private message. Values are

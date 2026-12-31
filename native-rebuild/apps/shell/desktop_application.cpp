@@ -298,7 +298,9 @@ struct DesktopApplication::State {
     // Keep a single decoded image for the Dock and every spectrum instance.
     void CacheArtwork(const std::string& artwork){
         if(artwork==dockCoverKey)return;
-        dockCoverKey=artwork;
+        // Clearing a large data URI can otherwise keep its allocation between sessions.
+        if(artwork.empty())std::string{}.swap(dockCoverKey);
+        else dockCoverKey=artwork;
         dockCover=artwork.empty()?nullptr:platform::windows::DecodeMediaArtwork(artwork);
         coverSampled=false;
         coverAccent.reset();
@@ -323,7 +325,7 @@ struct DesktopApplication::State {
     DynamicIslandSessionOptions IslandOptions() {
         DynamicIslandSessionOptions value;
         value.preferencesPath=options.dynamicIslandPreferencesPath;
-        value.remoteMessagesEnabled=true;
+        value.remoteMessagesEnabled=false;
         value.notify=[this](const std::wstring& message){if(!exiting){Post(message);Wake();}};
         value.control=[this](dynamic_island::Action action,const dynamic_island::Media& media){
             if(!BuiltInMusicEnabled())return;
@@ -569,7 +571,7 @@ struct DesktopApplication::State {
             [this](const update_notification::Notice& notice){return PresentUpdate(notice);},
             [this](const update_notification::Notice& notice){return !exiting&&dynamicIsland.ShowUpdateNotice(notice.version);},
             [this]{return !exiting&&applicationSettings.Preferences().updateReminders&&dynamicIsland.UpdateRemindersEnabled();}),
-            [this](bool manual){return RequestUpdate(manual);},[this]{Wake();}),
+            UpdateNotificationSession::RequestCheck{},[this]{Wake();}),
         reminders(instance,files,todos->BaseDirectory().empty()?std::string{}:todos->BaseDirectory()+"/local/reminder-ledger.json",
             LocalReminderPorts{[this]{return todos->Read();},&todos->Time(),WindowsLocalTime::NowMillis,
                 [this]{todos->RefreshTime();},[this](const std::string& id){return !exiting&&calendar->OpenTodo(id);},
@@ -620,7 +622,7 @@ struct DesktopApplication::State {
             if(const auto report=ParseDiagnosticReportCommand(message)) {
                 if(report->action=="open-logs")OpenLogFolder();
                 else if(report->action=="open-help")
-                    ShellExecuteW(window.Handle(),L"open",L"https://www.lumedesktop.com/bugs.html",nullptr,nullptr,SW_SHOWNORMAL);
+                    ShellExecuteW(window.Handle(),L"open",L"https://github.com/silent0flame/LumeDesktop-Color/issues",nullptr,nullptr,SW_SHOWNORMAL);
                 else if(report->action=="copy")StartDiagnosticJob(DiagnosticJob::Copy,report->note);
                 else if(report->action=="self-check")StartDiagnosticJob(DiagnosticJob::Check,{});
                 else StartDiagnosticJob(DiagnosticJob::Report,report->note);
@@ -659,6 +661,7 @@ struct DesktopApplication::State {
             }
             else if(const auto reply=musicDesktop.HandleMessage(std::wstring(message))) {
                 if(!reply->empty())Post(*reply);
+                Wake();
             }
             else if(BuiltInMusicEnabled())HandleBuiltInMusicMessage(message);
         });
@@ -812,18 +815,19 @@ struct DesktopApplication::State {
     // own sessions count up from one.
     static constexpr std::uint64_t kExternalMusicSession=0xFFFFFFFFFFFFFF00ull;
     bool MusicWidgetOnDesktop()const{
-        if(musicDesktop.Enabled())return true;
-        for(const auto& extra:musicDesktopExtras)if(extra&&extra->Enabled())return true;
+        if(musicDesktop.Enabled()&&musicDesktop.ContentVisible())return true;
+        for(const auto& extra:musicDesktopExtras)if(extra&&extra->Enabled()&&extra->ContentVisible())return true;
         return false;
     }
     // What another player is playing, as the music widget's snapshot; nothing
     // while Lume has a track of its own or no other player is active.
-    std::optional<music::MusicSnapshot> ExternalMusic(const music::MusicSnapshot& own){
+    std::optional<music::MusicSnapshot> ExternalMusic(const music::MusicSnapshot& own, std::string& artwork){
         if(own.current||options.verification||!MusicWidgetOnDesktop())return std::nullopt;
-        const auto media=systemMedia.Snapshot();
+        auto media=systemMedia.Snapshot();
         if(!media||!media->available||media->app.empty()||media->id.empty()||media->id.size()>128)return std::nullopt;
         music::Track track;
-        track.id=media->id;track.title=Utf8(media->title);track.artist=Utf8(media->artist);track.artwork=media->artwork;
+        track.id=media->id;track.title=Utf8(media->title);track.artist=Utf8(media->artist);
+        artwork=std::move(media->artwork);
         track.duration=std::isfinite(media->duration)&&media->duration>0?media->duration:0;
         music::MusicSnapshot shown;
         shown.session=kExternalMusicSession;shown.current=track;shown.queue={track};
@@ -832,20 +836,34 @@ struct DesktopApplication::State {
         return shown;
     }
     void FeedMusicWidgets(const music::MusicSnapshot& own){
-        const auto other=ExternalMusic(own);
+        std::string artwork;
+        const auto other=ExternalMusic(own,artwork);
+        // Keep the widgets' 256 px decode separate from the Dock's 128 px thumbnail.
+        const auto cover=externalCover.Resolve(std::move(artwork));
         const auto& shown=other?*other:own;
-        musicDesktop.Update(shown,other.has_value());
-        for(auto& extra:musicDesktopExtras)if(extra&&extra->Enabled())extra->Update(shown,other.has_value());
+        musicDesktop.Update(shown,other.has_value(),cover);
+        for(auto& extra:musicDesktopExtras)if(extra&&extra->Enabled())extra->Update(shown,other.has_value(),cover);
     }
     // Once a second: another player's track, position and state are only
     // learnt by asking. Lume's own playback arrives through DrainPendingWork.
     inline static State* externalMusicOwner=nullptr;
-    void RefreshSpectrumCover(){
+    platform::windows::MusicDesktopCover externalCover;
+    UINT_PTR externalMusicTimer=0;
+    bool SpectrumWantsCover(){
         bool wanted=false;
         spectrum.ForEach([&](SpectrumSession& session){
             const auto& prefs=session.Snapshot();
             if(prefs.window.enabled&&prefs.followCover)wanted=true;
         });
+        return wanted;
+    }
+    void SyncExternalMusicTimer(bool hasConsumer){
+        if(options.verification||externalMusicOwner!=this)return;
+        const bool wanted=!exiting&&!appliedGameIdle&&hasConsumer;
+        if(wanted&&!externalMusicTimer)externalMusicTimer=SetTimer(nullptr,0,1000,&ExternalMusicTick);
+        else if(!wanted&&externalMusicTimer){KillTimer(nullptr,externalMusicTimer);externalMusicTimer=0;}
+    }
+    void RefreshSpectrumCover(bool wanted){
         if(wanted){
             const auto media=systemMedia.Snapshot();
             if(media&&media->available)CacheArtwork(media->artwork);
@@ -862,8 +880,11 @@ struct DesktopApplication::State {
     static void CALLBACK ExternalMusicTick(HWND,UINT,UINT_PTR,DWORD){
         auto* self=externalMusicOwner;
         if(!self||self->exiting||self->appliedGameIdle)return;
-        self->RefreshSpectrumCover();
-        if(!self->MusicWidgetOnDesktop())return;
+        const bool spectrumVisible=self->SpectrumWantsCover();
+        const bool widgetVisible=self->MusicWidgetOnDesktop();
+        self->RefreshSpectrumCover(spectrumVisible);
+        self->SyncExternalMusicTimer(widgetVisible||spectrumVisible);
+        if(!widgetVisible)return;
         const auto own=self->BuiltInMusicEnabled()?self->music.Snapshot():music::MusicSnapshot{};
         if(!own.current)self->FeedMusicWidgets(own);
     }
@@ -1169,7 +1190,7 @@ struct DesktopApplication::State {
         if(signature.empty()||!diagnosticTray||options.verification||exiting)return;
         std::string titles;
         for(const auto& check:checks)if(check.status==CheckStatus::Problem)titles+=(titles.empty()?"":"、")+check.title;
-        diagnosticTray->ShowNotice(L"Lume 自检发现问题",Wide("“"+titles+"”可能无法正常工作。点击查看原因和解决办法。"));
+        diagnosticTray->ShowNotice(L"verse 自检发现问题",Wide("“"+titles+"”可能无法正常工作。点击查看原因和解决办法。"));
     }
     void DrainReport() {
         const auto result=diagnosticJobs.Drain();
@@ -1317,6 +1338,8 @@ struct DesktopApplication::State {
         if (!exiting) window.SetGameCovered(managerCovered);
         DrainMaterialCapturePermission();
         DrainReport();
+        if(!externalMusicTimer||appliedGameIdle)
+            SyncExternalMusicTimer(!appliedGameIdle&&(MusicWidgetOnDesktop()||SpectrumWantsCover()));
         if(!BuiltInMusicEnabled()) {
             if(!appliedGameIdle)FeedMusicWidgets({});
             return;
@@ -1453,8 +1476,13 @@ struct DesktopApplication::State {
         if(ran)return 1;
         ran=true;thread=GetCurrentThreadId();MSG queue{};PeekMessageW(&queue,nullptr,WM_USER,WM_USER,PM_NOREMOVE);
         externalMusicOwner=this;
-        const UINT_PTR externalMusicTimer=options.verification?0:SetTimer(nullptr,0,1000,&ExternalMusicTick);
-        struct StopExternalMusic{UINT_PTR timer;~StopExternalMusic(){if(timer)KillTimer(nullptr,timer);externalMusicOwner=nullptr;}} stopExternalMusic{externalMusicTimer};
+        struct StopExternalMusic {
+            State* owner;
+            ~StopExternalMusic(){
+                if(owner->externalMusicTimer)KillTimer(nullptr,owner->externalMusicTimer);
+                externalMusicOwner=nullptr;
+            }
+        } stopExternalMusic{this};
         const auto initialized=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);if(FAILED(initialized))return 1;
         // Display permissions must be ready before any restored widget can show.
         lume::platform::windows::desktop_level::Watcher desktopLevel;
@@ -1475,6 +1503,7 @@ struct DesktopApplication::State {
                 " visible="+std::to_string(IsWindowVisible(window)!=FALSE));
         };
         lifecycle.Restore();
+        SyncExternalMusicTimer(MusicWidgetOnDesktop()||SpectrumWantsCover());
         // Capture initial state only when the diagnostics feature is enabled.
         if constexpr(diagnostics::FeatureEnabled)for(const auto& snapshot:{clock.State(),calendar.State(),performance.State(),spectrum.State(),
             almanac.State(),todayTodo.State(),weather.State(),organizer.State(),dock.State(),desktopIcons.State(),
@@ -1484,7 +1513,7 @@ struct DesktopApplication::State {
         reminders.UpdateAppearance(Appearance());remindersStarted=true;reminders.Start();
         // Restack desktop widgets when Explorer replaces the desktop host after
         // they were shown (late desktop at boot, wallpaper WorkerW, Explorer restart).
-        ApplicationTray tray;
+        ApplicationTray tray(options.verification ? ApplicationTray::VerificationBackend() : ApplicationTray::NotifyIcon{});
         const bool trayAvailable=tray.Create(instance,[this](TrayAction action){Tray(action);},
             [this](const std::wstring& callback){if(!exiting){account.HandleCallback(callback);Open(ManagerPage::Account);}},
             diagnostics::FeatureEnabled?std::function<void()>([this]{ObserveNativeEffects();}):std::function<void()>{});
@@ -1646,7 +1675,7 @@ bool DesktopApplication::ManagerReady()const{return state_->ready&&state_->windo
 int RunDesktopApplication(HINSTANCE instance){
     const auto launch=lume::platform::windows::CurrentShellLaunch();
     if(launch.kind==lume::platform::windows::ShellLaunchKind::Invalid)return 2;
-    HANDLE singleton=CreateMutexW(nullptr,TRUE,L"Local\\LumeNativeShell1021");
+    HANDLE singleton=CreateMutexW(nullptr,TRUE,L"Local\\silent0flame.verse.Shell.v1");
     if(!singleton)return 1;
     if(GetLastError()==ERROR_ALREADY_EXISTS){
         HWND existing=FindWindowW(lume::window_ids::TrayClass,nullptr);
@@ -1663,11 +1692,14 @@ int RunDesktopApplication(HINSTANCE instance){
     // Before anything resolves a data path: honour a folder chosen in Settings.
     std::string dataMoveError;
     lume::platform::windows::ApplyPendingDataMove(dataMoveError);
+    if(lume::platform::windows::GetUserDataRootPath().empty()) {
+        ReleaseMutex(singleton);CloseHandle(singleton);return 1;
+    }
     if(const auto dataRoot=lume::platform::windows::GetUserDataRootPath();!dataRoot.empty())
         lume::platform::windows::diag::Initialize(std::filesystem::u8path(dataRoot)/L"Diagnostics");
     lume::platform::windows::diag::InstallCrashHandler();
     if(!dataMoveError.empty())lume::platform::windows::diag::Log("app","data directory: "+dataMoveError);
-    lume::platform::windows::diag::Log("app",std::string("Lume ")+lume::application_settings::CurrentVersion+" started"+
+    lume::platform::windows::diag::Log("app",std::string("verse ")+lume::application_settings::CurrentVersion+" started"+
         (launch.kind==lume::platform::windows::ShellLaunchKind::TrayOnly?" at sign-in (tray only)":"")+", pid "+std::to_string(GetCurrentProcessId()));
     // The environment once per run, off the startup path.
     std::thread([]{
@@ -1697,7 +1729,6 @@ int RunDesktopApplication(HINSTANCE instance){
         options.glassSettingsPath=(std::filesystem::u8path(options.applicationSettings.preferencesPath).parent_path()/L"glass-settings.json").u8string();
     if(!options.applicationSettings.preferencesPath.empty())
         options.updateNotification.statePath=(std::filesystem::u8path(options.applicationSettings.preferencesPath).parent_path()/L"update-notification.json").u8string();
-    options.accountOptions.storageDirectory=lume::platform::windows::GetAccountRootPath();
     options.clockPreferencesPath=lume::platform::windows::GetUiPreferencesPath();
     options.calendarPreferencesPath=lume::platform::windows::GetCalendarPreferencesPath();
     options.performancePreferencesPath=lume::platform::windows::GetPerformancePreferencesPath();
@@ -1732,14 +1763,10 @@ int RunDesktopApplication(HINSTANCE instance){
         options.minimizePreferencesPath=(directory/L"labs-minimize.json").u8string();
         options.notesPath=(directory/L"labs-notes.json").u8string();
         options.notesWidgetPath=(directory/L"labs-notes-widget.json").u8string();
-        try {
-            std::thread([directory]{lume::platform::windows::RemoveRetiredFoliaCache(directory);}).detach();
-        } catch(const std::system_error&) {
-            // Retry on a subsequent launch if this worker could not start.
-        }
+
     }
     // The wallpaper folder is resolved once, before any window exists: an
-    // explicit choice from Settings wins, otherwise it follows the program.
+    // explicit choice from Settings wins, otherwise use the independent profile.
     std::string wallpaperDirectory;
     if(!options.applicationSettings.preferencesPath.empty()){
         lume::platform::windows::LocalSettingsFileStore settingsFile;

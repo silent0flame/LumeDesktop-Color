@@ -25,7 +25,7 @@ inline HWND DesktopInsertAfter(HWND widget) {
         if (GetPropW(window, lume::window_ids::DesktopWidgetProp) || GetPropW(window, lume::window_ids::GlassOwnerProp)) continue;
         wchar_t name[64]{};
         GetClassNameW(window, name, ARRAYSIZE(name));
-        if (wcscmp(name, L"LumeNativeGlassSurfaceV3") == 0) continue;
+        if (wcscmp(name, L"silent0flame.verse.NativeGlassSurfaceV3") == 0) continue;
         if (!(GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOPMOST)) lastApplication = window;
     }
     return lastApplication;

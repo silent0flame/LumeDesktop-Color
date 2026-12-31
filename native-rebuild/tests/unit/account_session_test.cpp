@@ -82,8 +82,8 @@ int main() {
     session.HandlePage({ui::AccountAction::Login, {}});
     Expect(session.HasWork() && state()["status"] == "authorizing", "browser transaction keeps app alive");
     Expect(protocolCalls == 2 && browserCalls == 1, "protocol registration precedes browser");
-    Expect(!session.HandleCallback(L"lume://login?code=x&state=wrong"), "invalid callback rejected in native layer");
-    const auto callback = [&] { return Wide("lume://login?code=fixture-code&state=" + Param(browser, "state")); };
+    Expect(!session.HandleCallback(L"silent0flame.verse://login?code=x&state=wrong"), "invalid callback rejected in native layer");
+    const auto callback = [&] { return Wide("silent0flame.verse://login?code=fixture-code&state=" + Param(browser, "state")); };
     Expect(session.HandleCallback(callback()), "matched callback queued");
     Until([&] { return state()["status"] == "signed-in" && !state()["busy"].get<bool>(); }, "login result delivered");
     Expect(state()["profile"].size() == 5 && session.HasWork(), "public profile schema and signed-in keepalive");

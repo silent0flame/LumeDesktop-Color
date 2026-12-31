@@ -33,7 +33,13 @@ struct GlassInteraction {
   InteractionSpring lightX{-.62f, 0}, lightY{-.85f, 0};
   static constexpr float HighlightFrequency = 5.5f;
   float light = 0;
-  bool Step(const InteractionInput& input, float seconds, float dx, float dy, float dpi) {
+  bool Step(const InteractionInput& input, float seconds, float dx, float dy, float dpi, bool frosted = false) {
+    // Frost uses material controls, never the liquid contact or highlight.
+    // Clear a previous press on a material switch without animating to zero.
+    if (frosted) {
+      *this = {};
+      return false;
+    }
     bool changed = false;
     const float target = input.pressed ? 1.f : 0.f;
     const float previousLight = light;

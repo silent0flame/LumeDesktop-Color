@@ -104,7 +104,7 @@ void PopupContentOcclusion(){
 }
 void DesktopPeekScenario(){
     using namespace window_layer;
-    HWND desktop=Make(L"LumeNativeDesktopPeekRoot",{30,30,230,200});
+    HWND desktop=Make(L"silent0flame.verse.NativeDesktopPeekRoot",{30,30,230,200});
     // Exercise the DWM contract through an injected setter: do not depend on
     // DwmGetWindowAttribute supporting an attribute documented for setting.
     Check(desktop_peek::SetExcluded(desktop,true,PeekAttribute)&&desktop_peek::Excluded(desktop),
@@ -117,7 +117,7 @@ void DesktopPeekScenario(){
     failPeekAttribute=false;
     Check(desktop_peek::SetExcluded(desktop,false,PeekAttribute)&&!desktop_peek::Excluded(desktop)&&peekValue==FALSE,
           "releasing peek exclusion restores default behavior");
-    HWND bar=Make(L"LumeNativeDesktopPeekBar",{30,200,230,240});
+    HWND bar=Make(L"silent0flame.verse.NativeDesktopPeekBar",{30,200,230,240});
     HWND island=Make(L"LumePeekIsland",{250,30,450,90});
     HWND popup=Make(L"LumePeekTransient",{40,40,180,160},WS_EX_TOOLWINDOW,desktop);
     HWND editor=Make(L"LumePeekEditor",{50,50,190,170},WS_EX_TOOLWINDOW,desktop);
@@ -161,7 +161,7 @@ LRESULT CALLBACK BlockedGlassProc(HWND window,UINT message,WPARAM w,LPARAM l){
     return DefWindowProcW(window,message,w,l);
 }
 void BlockedMaterialRestackScenario(){
-    HWND owner=Make(L"LumeNativeDesktopBlockedMaterialOwner",{40,40,240,200});
+    HWND owner=Make(L"silent0flame.verse.NativeDesktopBlockedMaterialOwner",{40,40,240,200});
     HWND display=Make(L"LumeBlockedMaterialDisplay",{40,40,240,200});
     SetPropW(display,lume::window_ids::DesktopCompanionOwnerProp,owner);
     WNDCLASSW type{};type.hInstance=GetModuleHandleW(nullptr);type.lpfnWndProc=BlockedGlassProc;
@@ -226,8 +226,8 @@ void ShellTransitionScenario(){
     using namespace window_layer;
     Context next;
     contextReader=[&]{return next;};
-    HWND primary=Make(L"LumeNativeDesktopShellPrimary",{30,30,230,200});
-    HWND secondary=Make(L"LumeNativeDesktopShellSecondary",{1030,30,1230,200});
+    HWND primary=Make(L"silent0flame.verse.NativeDesktopShellPrimary",{30,30,230,200});
+    HWND secondary=Make(L"silent0flame.verse.NativeDesktopShellSecondary",{1030,30,1230,200});
     Check(Register(primary,Kind::Desktop)&&Register(secondary,Kind::Desktop),"register shell transition desktop fixtures");
     unsigned hides=0;
     observer=[&](HWND,Kind,bool blocked){if(blocked)++hides;};
@@ -275,9 +275,9 @@ void MaximizedWorkAreaTransitionScenario(){
     constexpr DWORD observedStyle=0x15070000;
     const RECT monitor{0,0,2560,1440},workArea{0,0,2560,1380};
     Context next;contextReader=[&]{return next;};
-    HWND primary=Make(L"LumeNativeDesktopMaximizedPrimary",{30,30,230,200});
-    HWND bar=Make(L"LumeNativeDesktopMaximizedBar",{30,220,230,260},WS_EX_TOOLWINDOW,primary);
-    HWND secondary=Make(L"LumeNativeDesktopMaximizedSecondary",{2630,30,2830,200});
+    HWND primary=Make(L"silent0flame.verse.NativeDesktopMaximizedPrimary",{30,30,230,200});
+    HWND bar=Make(L"silent0flame.verse.NativeDesktopMaximizedBar",{30,220,230,260},WS_EX_TOOLWINDOW,primary);
+    HWND secondary=Make(L"silent0flame.verse.NativeDesktopMaximizedSecondary",{2630,30,2830,200});
     HWND island=Make(L"LumeMaximizedIsland",{30,30,230,90});
     Check(Register(primary,Kind::Desktop)&&Register(bar,Kind::Desktop,primary)&&
           Register(secondary,Kind::Desktop)&&Register(island,Kind::Island,nullptr,true),
@@ -364,9 +364,9 @@ void Scenario(){
     using namespace window_layer;
     Context next;
     contextReader=[&]{return next;};
-    HWND a=Make(L"LumeNativeDesktopPolicyA",{30,30,230,200});
-    HWND b=Make(L"LumeNativeDesktopPolicyB",{1030,30,1230,200});
-    HWND cross=Make(L"LumeNativeDesktopPolicyCross",{700,30,1100,200});
+    HWND a=Make(L"silent0flame.verse.NativeDesktopPolicyA",{30,30,230,200});
+    HWND b=Make(L"silent0flame.verse.NativeDesktopPolicyB",{1030,30,1230,200});
+    HWND cross=Make(L"silent0flame.verse.NativeDesktopPolicyCross",{700,30,1100,200});
     HWND popup=Make(L"LumePolicyPopup",{40,40,180,160},WS_EX_TOOLWINDOW|WS_EX_TOPMOST,a);
     HWND editor=Make(L"LumePolicyEditor",{50,50,190,170},WS_EX_TOOLWINDOW|WS_EX_TOPMOST,a);
     HWND companion=Make(L"LumePolicyDisplay",{30,30,230,200});
@@ -389,7 +389,7 @@ void Scenario(){
     Check(!IsWindowVisible(popup)&&!IsWindowVisible(editor)&&!IsWindowVisible(companion),"all attached visuals and dialogs leave together");
     ShowWindow(a,SW_SHOWNOACTIVATE);ShowWindow(popup,SW_SHOWNOACTIVATE);Pump();
     Check(!IsWindowVisible(a)&&!IsWindowVisible(popup),"late show cannot bypass active suppression");
-    HWND cold=Make(L"LumeNativeDesktopCold",{30,40,240,230},WS_EX_TOOLWINDOW,nullptr,WS_POPUP);
+    HWND cold=Make(L"silent0flame.verse.NativeDesktopCold",{30,40,240,230},WS_EX_TOOLWINDOW,nullptr,WS_POPUP);
     Register(cold,Kind::Desktop);desktop_level::Place(cold,true);Pump();
     Check(!IsWindowVisible(cold)&&Suppressed(cold),"component enabled during fullscreen remains hidden");
     next.fullscreen.clear();next.foreignForeground=false;Update(next);Pump();
@@ -432,7 +432,7 @@ void Scenario(){
     HWND host=Make(L"LumePolicyDesktop",{0,0,800,600});
     HWND view=Make(L"SHELLDLL_DefView",{0,0,1,1},0,host,WS_CHILD|WS_VISIBLE);
     HWND app=Make(L"LumePolicyOrdinaryApp",{0,0,600,500},0);
-    HWND widget=Make(L"LumeNativeDesktopPolicyWidget",{30,30,230,200});
+    HWND widget=Make(L"silent0flame.verse.NativeDesktopPolicyWidget",{30,30,230,200});
     constexpr UINT flags=SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER;
     SetWindowPos(host,HWND_BOTTOM,0,0,0,0,flags);
     desktop_level::foregroundDesktop=nullptr;
@@ -453,8 +453,8 @@ void DesktopRestoreScenario(){
     HWND host=Make(L"LumePolicyRestoreDesktop",{0,0,800,600});
     HWND view=Make(L"SHELLDLL_DefView",{0,0,1,1},0,host,WS_CHILD|WS_VISIBLE);
     HWND app=Make(L"LumePolicyRestoreBrowser",{0,0,800,560},0);
-    HWND widget=Make(L"LumeNativeDesktopRestoreWidget",{30,30,230,200});
-    HWND dock=Make(L"LumeNativeDesktopRestoreDock",{250,500,600,570});
+    HWND widget=Make(L"silent0flame.verse.NativeDesktopRestoreWidget",{30,30,230,200});
+    HWND dock=Make(L"silent0flame.verse.NativeDesktopRestoreDock",{250,500,600,570});
     Check(Register(widget,Kind::Desktop)&&Register(dock,Kind::Desktop),"register resident restore fixtures");
     Start();SetWindowPos(host,HWND_BOTTOM,0,0,0,0,flags);
     for(HWND window:{widget,dock}){
@@ -525,7 +525,7 @@ void DesktopMenuScenario(){
     HWND app=Make(L"LumePolicyMenuBrowser",{0,0,800,560},0);
     HWND host=Make(L"LumePolicyMenuDesktop",{0,0,800,600});
     HWND view=Make(L"SHELLDLL_DefView",{0,0,1,1},0,host,WS_CHILD|WS_VISIBLE);
-    HWND widget=Make(L"LumeNativeDesktopMenuWidget",{30,30,230,200});
+    HWND widget=Make(L"silent0flame.verse.NativeDesktopMenuWidget",{30,30,230,200});
     HWND menu=Make(L"LumePolicyOwnedMenu",{80,80,260,340},WS_EX_TOOLWINDOW,widget);
     HWND submenu=Make(L"LumePolicyOwnedSubmenu",{260,80,420,240},WS_EX_TOOLWINDOW,menu);
     HWND manager=Make(L"LumePolicyMenuManager",{200,200,700,500});
@@ -583,7 +583,7 @@ void ImmediateRestackScenario(){
     HWND host=Make(L"LumePolicyImmediateDesktop",{0,0,800,600});
     HWND view=Make(L"SHELLDLL_DefView",{0,0,1,1},0,host,WS_CHILD|WS_VISIBLE);
     WNDCLASSW type{};type.hInstance=GetModuleHandleW(nullptr);type.lpfnWndProc=ImmediateRestackProc;
-    type.lpszClassName=L"LumeNativeDesktopImmediateFixture";RegisterClassW(&type);
+    type.lpszClassName=L"silent0flame.verse.NativeDesktopImmediateFixture";RegisterClassW(&type);
     ImmediateRestackFixture fixture;
     HWND widget=CreateWindowExW(WS_EX_TOOLWINDOW,type.lpszClassName,L"Immediate restack",WS_POPUP|WS_VISIBLE,
         30,30,200,160,nullptr,nullptr,type.hInstance,&fixture);

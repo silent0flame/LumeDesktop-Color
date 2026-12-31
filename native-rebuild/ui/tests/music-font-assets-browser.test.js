@@ -12,9 +12,9 @@ test('real imported font decodes per document, paints all available modes and re
   const ui=fileURLToPath(new URL('..',import.meta.url));
   const {chromium}=createRequire(import.meta.url)(process.env.LUME_PLAYWRIGHT_DIR||
     path.join(homedir(),'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright'));
-  const bytes=await readFile(path.join(ui,'assets/fonts/Quicksand.otf'));
+  const bytes=await readFile(path.join(ui,'vendor/notes-math/fonts/KaTeX_Main-Regular.woff2'));
   const id='0123456789abcdef0123456789abcdef';
-  const asset={id,family:`LumeImportedFont_${id}`,label:'Quicksand',extension:'otf',size:bytes.length};
+  const asset={id,family:`LumeImportedFont_${id}`,label:'KaTeX Main',extension:'woff2',size:bytes.length};
   const server=createServer(async(req,res)=>{
     const pathname=new URL(req.url,'http://localhost').pathname;
     if(pathname==='/') {
@@ -38,7 +38,7 @@ test('real imported font decodes per document, paints all available modes and re
       const errors=[];
       page.on('pageerror',error=>errors.push(error.message));
       await page.route('https://lume-fonts.local/**',route=>route.fulfill({
-        status:200,headers:{'access-control-allow-origin':'*','content-type':'font/otf','content-length':String(bytes.length)},body:bytes,
+        status:200,headers:{'access-control-allow-origin':'*','content-type':'font/woff2','content-length':String(bytes.length)},body:bytes,
       }));
       await page.addInitScript(()=>{
         window.fontPaints=[];window.gpuCanvases=new Set();

@@ -40,9 +40,12 @@ foreach(kind controller store runtime session payload frameworks port visibility
   add_test(NAME ${target} COMMAND ${target})
   set_tests_properties(${target} PROPERTIES RUN_SERIAL TRUE TIMEOUT 60)
 endforeach()
-add_test(NAME lume-taskbar-pinned-payload-test COMMAND lume-taskbar-payload-test
-  "${lume_taskbar_source}")
-set_tests_properties(lume-taskbar-pinned-payload-test PROPERTIES RUN_SERIAL TRUE TIMEOUT 60)
+add_test(NAME verse-optional-runtimes-test COMMAND powershell.exe -NoProfile -NonInteractive
+  -File "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/wallpaper-runtime-packaging-test.ps1"
+  -CMakePath "${CMAKE_COMMAND}")
+set_tests_properties(verse-optional-runtimes-test PROPERTIES RUN_SERIAL TRUE TIMEOUT 60)
+add_test(NAME verse-wallpaper-without-player-test COMMAND lume-wallpaper-session-test --without-player)
+set_tests_properties(verse-wallpaper-without-player-test PROPERTIES RUN_SERIAL TRUE TIMEOUT 45)
 
 add_executable(lume-minimize-animation-test minimize_animation_test.cpp)
 target_link_libraries(lume-minimize-animation-test PRIVATE lume-minimize-animation-core)

@@ -97,25 +97,4 @@ const icons = ["USER_ICON_PATH", "GEAR_ICON_PATH", "MUSIC_ICON_PATH"]
   )
   .join("\n");
 fs.writeFileSync(output + "/icons.js", icons);
-fs.mkdirSync(output + "/assets/fonts", { recursive: true });
-fs.copyFileSync(
-  panel + "/assets/mod-covers/black-texture.webp",
-  output + "/assets/black-texture.webp",
-);
-for (const [skin, fonts] of [
-  ["Welfare", ["GeosansLight.ttf", "Ruthligos.ttf"]],
-  ["Mond", ["Anurati.otf", "Quicksand.otf"]],
-  ["Inside Dream", ["Allura.otf", "Futurist Fixed-width.ttf"]],
-])
-  for (const font of fonts)
-    fs.copyFileSync(
-      history +
-        "/src/vscode-windhawk/widget-skins/" +
-        skin +
-        "/@Resources/Fonts/" +
-        font,
-      output + "/assets/fonts/" + font,
-    );
-console.log(
-  "Extracted original titlebar and card CSS, texture and six clock fonts. Official covers are loaded from the catalog at runtime.",
-);
+// Artwork is generated separately by verse-art.cjs and verse-icon.cjs.

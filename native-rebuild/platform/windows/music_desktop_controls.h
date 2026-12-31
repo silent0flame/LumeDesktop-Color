@@ -24,6 +24,15 @@ MusicDesktopState ProjectMusicDesktopState(const music::MusicSnapshot&);
 std::optional<ui::MusicPageCommand> MusicDesktopCommand(
     const MusicDesktopState&, ui::MusicAction, double position = 0);
 
+// External widgets share one full-resolution cover, including on paused tracks.
+class MusicDesktopCover final {
+public:
+    const std::shared_ptr<const WidgetBitmap>& Resolve(std::string data);
+private:
+    std::string source_;
+    std::shared_ptr<const WidgetBitmap> bitmap_;
+};
+
 // Resolves a track's cover (online URL or embedded local artwork) into a
 // data URL on a background worker, for surfaces that only draw data URLs.
 // UI-thread object; `wake` runs on the worker when a cover becomes ready.
@@ -57,7 +66,7 @@ public:
     MusicDesktopControls(const MusicDesktopControls&) = delete;
     MusicDesktopControls& operator=(const MusicDesktopControls&) = delete;
 
-    void Update(const music::MusicSnapshot&);
+    void Update(const music::MusicSnapshot&, const std::shared_ptr<const WidgetBitmap>& externalCover = {});
     // The snapshots that follow are of another program's playback, shown here
     // but not Lume's own: they are never published to the system media
     // controls (the system would hand them straight back as "now playing"),
@@ -71,6 +80,7 @@ public:
     bool Show();
     void Hide(); // Releases widget/material/decoded cover, not playback or SMTC.
     bool Visible() const;
+    bool ContentVisible() const;
     HWND Handle() const;
     widget::Preferences Bounds() const;
     widget::Preferences PreferredBounds() const;

@@ -68,7 +68,7 @@ test('all providers report pending separately from the quality actually playing'
   }
 });
 
-test('each provider keeps the historical quality labels, order and membership images',()=>{
+test('each provider keeps the historical quality labels, order and membership labels',()=>{
   const expected={
     qq:['hires','lossless','high','standard'],
     kugou:['standard','high','lossless','hires'],
@@ -78,8 +78,9 @@ test('each provider keeps the historical quality labels, order and membership im
     const html=musicPage(state(provider),{view:{screen:'player'},library:{signedIn:true}});
     assert.deepEqual([...html.matchAll(/data-music-quality-option="([^"]+)"/g)].map(match=>match[1]),values);
     if(provider==='qq') {
-      assert.match(html,/mediastyle\/lv-icon\/v14\/2x\/vip5\.png/);
-      assert.match(html,/mediastyle\/lv-icon\/v14\/2x\/svip5\.png/);
+      assert.match(html,/>VIP<\/span>/);
+      assert.match(html,/>SVIP<\/span>/);
+      assert.doesNotMatch(html,/mediastyle\/lv-icon/);
     }
   }
   const local={...state('qq'),current:{...track('qq'),id:'local-1'}};

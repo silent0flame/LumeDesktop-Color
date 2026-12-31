@@ -11,10 +11,10 @@
 #include <vector>
 
 namespace lume::application_settings {
-inline constexpr char CurrentVersion[] = "1.1.7";
+inline constexpr char CurrentVersion[] = "0.0.1";
 inline constexpr char NativeRuntime[] = "native-win32";
-inline constexpr char NativeChannel[] = "native-verification";
-inline constexpr char ManifestUrl[] = "https://lumedesktop.com/updates.json";
+inline constexpr char NativeChannel[] = "verse-verification";
+
 
 struct Preferences {
     std::string language = "zh-CN";
@@ -41,7 +41,7 @@ struct Preferences {
     // Read-only migration compatibility for code that still inspects old snapshots.
     // It is never emitted in the current settings format or sent to the UI.
     bool balancedMode = true;
-    bool autostart = true;
+    bool autostart = false;
     // Empty follows the installation folder; a value overrides the wallpaper
     // library root for future downloads (read at start-up).
     std::string wallpaperDirectory;
@@ -203,7 +203,7 @@ private:
     std::string operationError_;
     std::string performanceRuntimeError_;
     std::string startupRuntimeError_;
-    bool autostartIntent_ = true;
+    bool autostartIntent_ = false;
     bool initializeAutostart_ = false;
     bool restoreStartup_ = true;
     bool restored_ = false;

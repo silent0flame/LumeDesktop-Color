@@ -1,5 +1,6 @@
 #include "platform/windows/mpv_process_controller.h"
 #include "platform/windows/display_monitors.h"
+#include "platform/windows/runtime_file.h"
 #include "platform/windows/text_util.h"
 #include "platform/windows/diagnostics/runtime_log.h"
 
@@ -27,7 +28,7 @@
 namespace lume::platform::windows {
 namespace {
 using Json = nlohmann::json;
-constexpr wchar_t kHostClass[] = L"Lume.Native.WallpaperHost";
+constexpr wchar_t kHostClass[] = L"silent0flame.verse.WallpaperHost";
 constexpr DWORD kStartupTimeout = 10000;
 constexpr DWORD kCommandTimeout = 1200;
 constexpr DWORD kVideoPresentationTimeout = 1500;
@@ -288,7 +289,7 @@ std::wstring NewPipeName() {
     static std::atomic<std::uint64_t> sequence{0};
     LARGE_INTEGER counter{};
     QueryPerformanceCounter(&counter);
-    return L"\\\\.\\pipe\\lume-native-mpv-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+    return L"\\\\.\\pipe\\silent0flame.verse.mpv-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
         std::to_wstring(counter.QuadPart) + L"-" + std::to_wstring(++sequence);
 }
 
@@ -465,7 +466,7 @@ struct MpvProcessController::Impl {
         if (!hint) { Fail("STATIC_IMAGE_PATH_INVALID"); return wallpaper::StaticImageLoad::Failed; }
         auto image = std::make_unique<wallpaper::StaticImage>();
         std::string detail;
-        const auto result = wallpaper::LoadStaticImage(*hint, source, width, height, cover,
+        const auto result = wallpaper::LoadStaticHostImage(*hint, source, width, height, cover,
             rollingBack ? nullptr : cancellation, *image, detail);
         if (result == wallpaper::StaticImageLoad::Loaded) output = std::move(image);
         else if (result == wallpaper::StaticImageLoad::Failed)
@@ -969,6 +970,21 @@ struct MpvProcessController::Impl {
                 bool localVideo, const std::filesystem::path& program) {
         const auto startedAt=GetTickCount64();
         if (!CheckCancellation()) return false;
+        // Never search the host directory or PATH for a substitute. Verify
+        // imported files once per player launch, not at startup or on IPC.
+        std::error_code pluginError;
+        const auto plugin = program.parent_path() / L"lume-mpv-stream.dll";
+        player.streamPlugin = runtime_file::NoReparse(plugin) &&
+                              std::filesystem::is_regular_file(plugin, pluginError);
+        if (!_wcsicmp(program.filename().c_str(), L"mpv.exe")) {
+            if (!player.streamPlugin ||
+                !runtime_file::HashMatches(program.parent_path() / L"d3dcompiler_43.dll",
+                    "4B074A3976399DC735484F5D43D04B519B7BDEE8AC719D9AB8ED6BD4E6BE0345") ||
+                !runtime_file::HashMatches(program,
+                    "3BA74E88277E76E830967BEA421E63492A43603F6950858B1217CC57C2D1A4E5", 128 * 1024 * 1024))
+                return Fail("MPV_EXECUTABLE_NOT_FOUND");
+            if (!CheckCancellation()) return false;
+        }
         if (verificationParent && !OwnedWindow(verificationParent))
             return Fail("MPV_VERIFICATION_PARENT_NOT_OWNED");
         if (!RegisterHostClass()) return Fail("MPV_HOST_CLASS_FAILED");
@@ -992,18 +1008,8 @@ struct MpvProcessController::Impl {
         if (!SetInformationJobObject(player.job.Get(), JobObjectExtendedLimitInformation,
                                      &limits, sizeof(limits))) return Fail("MPV_JOB_CONFIGURE_FAILED");
         player.pipeName = NewPipeName();
-        // Only Lume's own stream plugin, from beside mpv.exe; no user scripts.
-        // Installed beside mpv.exe; a build tree has it beside Lume's executable.
-        std::error_code pluginError;
-        auto plugin = program.parent_path() / L"lume-mpv-stream.dll";
-        if (!std::filesystem::is_regular_file(plugin, pluginError)) {
-            std::wstring self(32768, L'\0');
-            self.resize(GetModuleFileNameW(nullptr, self.data(), static_cast<DWORD>(self.size())));
-            plugin = std::filesystem::path(self).parent_path() / L"lume-mpv-stream.dll";
-        }
-        player.streamPlugin = std::filesystem::is_regular_file(plugin, pluginError);
         std::vector<std::wstring> arguments = {
-            L"--no-config", L"--no-terminal", L"--title=Lume Wallpaper",
+            L"--no-config", L"--no-terminal", L"--title=verse Wallpaper",
             L"--audio=no", L"--volume=0", L"--mute=yes", L"--msg-level=all=warn",
             L"--loop-file=inf", L"--keep-open=yes", L"--image-display-duration=inf",
             L"--demuxer-max-bytes=8MiB", L"--demuxer-max-back-bytes=2MiB",
@@ -1087,6 +1093,7 @@ struct MpvProcessController::Impl {
                 error.clear();
             }
         }
+        if (!runtime_file::NoReparse(executable)) return Fail("MPV_EXECUTABLE_NOT_FOUND");
         const auto program = LocalFile(executable);
         if (!program) return Fail("MPV_EXECUTABLE_NOT_FOUND");
         auto found = players.find(id);

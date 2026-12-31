@@ -32,14 +32,18 @@
 #include <set>
 #include <thread>
 namespace lume::shell {
+namespace {
+bool FullscreenBounds(const RECT& window,const RECT& display) {
+    return window.left<=display.left+2&&window.top<=display.top+2&&
+        window.right>=display.right-2&&window.bottom>=display.bottom-2;
+}
+}
 bool detail::WallpaperDisplayCovered(const RECT& display,const std::vector<WallpaperCoverageWindow>& windows,
                                      bool desktopForeground) {
     if(desktopForeground)return false;
     for(const auto& window:windows) {
         if(window.shellOverlay)continue;
-        const auto& bounds=window.bounds;
-        if(bounds.left>display.left+2||bounds.top>display.top+2||
-            bounds.right<display.right-2||bounds.bottom<display.bottom-2)continue;
+        if(!FullscreenBounds(window.bounds,display))continue;
         // A game may remain visible and unminimized behind Show Desktop. Once
         // the desktop above it is reached in Z order it cannot cover this screen.
         return !window.desktop;
@@ -60,7 +64,7 @@ bool detail::WallpaperDisplayGridCovered(const RECT& display,
     std::vector<std::uint8_t> occupied(static_cast<std::size_t>(total));
     std::int64_t covered=0;
     for(const auto& window:windows) {
-        if(window.shellOverlay)continue;
+        if(window.shellOverlay&&FullscreenBounds(window.bounds,display))continue;
         if(window.desktop)break;
         const auto left=std::max<std::int64_t>(display.left,window.bounds.left);
         const auto top=std::max<std::int64_t>(display.top,window.bounds.top);
@@ -164,27 +168,38 @@ std::string ChooseMedia(HWND owner,bool folder=false) {
 }
 }
 namespace {
-bool FullscreenBounds(const RECT& window,const RECT& display) {
-    return window.left<=display.left+2&&window.top<=display.top+2&&
-        window.right>=display.right-2&&window.bottom>=display.bottom-2;
-}
-struct DisplayWindowSnapshot {
-    std::vector<detail::WallpaperCoverageWindow> windows;
-    bool desktopForeground=false;
-};
-std::vector<DisplayWindowSnapshot> ReadDisplayWindowSnapshots(
-    const std::vector<RECT>& displays,decltype(&EnumWindows) enumerate) {
-    std::vector<DisplayWindowSnapshot> result(displays.size());
-    if(displays.empty())return result;
+detail::WallpaperWindowSnapshot ReadDisplayWindowSnapshot(const std::vector<RECT>& displays,bool foregroundOnly=false,
+    decltype(&EnumWindows) enumerate=&EnumWindows) {
+    detail::WallpaperWindowSnapshot result;
     const auto shell=GetShellWindow();
     DWORD shellPid=0;
     if(shell)GetWindowThreadProcessId(shell,&shellPid);
+    // Show Desktop can leave a visible game behind the Explorer desktop.
+    // Keep the desktop bounds so this exception remains local to each screen.
+    const auto active=GetForegroundWindow();
+    const auto foreground=GetAncestor(active,GA_ROOT);
+    if(foreground) {
+        DWORD pid=0;GetWindowThreadProcessId(foreground,&pid);
+        wchar_t name[128]{};GetClassNameW(foreground,name,128);
+        RECT bounds{};
+        if(pid==shellPid&&(wcscmp(name,L"Progman")==0||wcscmp(name,L"WorkerW")==0)&&
+            GetWindowRect(foreground,&bounds))result.foregroundDesktop=bounds;
+    }
+    if(foregroundOnly) {
+        if(detail::WallpaperExternalApplicationForegroundNative(active)) {
+            auto window=GetAncestor(active,GA_ROOTOWNER);
+            if(!window)window=active;
+            RECT bounds{};
+            if(GetWindowRect(window,&bounds))result.windows.push_back({bounds,false,false,IsZoomed(window)!=FALSE});
+        }
+        return result;
+    }
     struct Context {
         DWORD shellPid;
         const std::vector<RECT>& displays;
-        std::vector<DisplayWindowSnapshot>& snapshots;
+        std::vector<detail::WallpaperCoverageWindow>& windows;
     };
-    Context context{shellPid,displays,result};
+    Context context{shellPid,displays,result.windows};
     enumerate([](HWND window,LPARAM data)->BOOL {
         auto& context=*reinterpret_cast<Context*>(data);
         if(!IsWindowVisible(window)||IsIconic(window))return TRUE;
@@ -198,69 +213,52 @@ std::vector<DisplayWindowSnapshot> ReadDisplayWindowSnapshots(
             (GetWindow(window,GW_OWNER)&&!(style&WS_EX_APPWINDOW))))return TRUE;
         DWORD cloaked=0;DwmGetWindowAttribute(window,DWMWA_CLOAKED,&cloaked,sizeof(cloaked));if(cloaked)return TRUE;
         RECT bounds{};if(!GetWindowRect(window,&bounds))return TRUE;
-        // Query process identity only for windows that can cover this display.
+        // Query process identity once for windows that can cover a display.
         // Taskbar thumbnails, Start and search are transparent shell surfaces,
         // so they must not pause/recreate a video playing behind them.
-        const bool maximized=IsZoomed(window)!=FALSE;
-        std::optional<bool> shellSurface;
-        for(std::size_t i=0;i<context.displays.size();++i){
-            const bool covers=!desktop&&FullscreenBounds(bounds,context.displays[i]);
-            if(covers&&!shellSurface.has_value())shellSurface=platform::windows::shell_surface::ShellSurface(window);
-            context.snapshots[i].windows.push_back({bounds,desktop,covers&&*shellSurface,maximized});
-        }
+        const bool overlay=!desktop&&std::any_of(context.displays.begin(),context.displays.end(),
+            [&](const RECT& screen){return FullscreenBounds(bounds,screen);})&&
+            platform::windows::shell_surface::ShellSurface(window);
+        context.windows.push_back({bounds,desktop,overlay,IsZoomed(window)!=FALSE});
         return TRUE;
     },reinterpret_cast<LPARAM>(&context));
-    // The Explorer desktop in front means the user has explicitly returned to
-    // it, even when a borderless game leaves its WS_VISIBLE flag set behind it.
-    const auto foreground=GetAncestor(GetForegroundWindow(),GA_ROOT);
-    if(foreground) {
-        DWORD pid=0;GetWindowThreadProcessId(foreground,&pid);
-        wchar_t name[128]{};GetClassNameW(foreground,name,128);
-        RECT bounds{};
-        if(pid==shellPid&&(wcscmp(name,L"Progman")==0||wcscmp(name,L"WorkerW")==0)&&GetWindowRect(foreground,&bounds))
-            for(std::size_t i=0;i<displays.size();++i)result[i].desktopForeground=FullscreenBounds(bounds,displays[i]);
-    }
     return result;
 }
-bool IntersectsDisplay(const RECT& window,const RECT& display) {
-    RECT intersection{};
-    return IntersectRect(&intersection,&window,&display)!=FALSE;
 }
+bool detail::WallpaperWindowSnapshot::DesktopForeground(const RECT& display)const {
+    return foregroundDesktop&&FullscreenBounds(*foregroundDesktop,display);
+}
+bool detail::WallpaperWindowSnapshot::GridCovered(const RECT& display)const {
+    return WallpaperDisplayGridCovered(display,windows,DesktopForeground(display));
+}
+bool detail::WallpaperWindowSnapshot::Fullscreen(const RECT& display)const {
+    if(DesktopForeground(display))return false;
+    for(const auto& window:windows) {
+        if(window.desktop||!WallpaperForegroundWindowIntersectsDisplay(window.bounds,display))continue;
+        const bool covers=FullscreenBounds(window.bounds,display);
+        if(window.shellOverlay&&covers)continue;
+        if(window.maximized||covers)return true;
+    }
+    return false;
 }
 bool detail::WallpaperDisplayCoveredNative(const RECT& display) {
-    const auto snapshots=ReadDisplayWindowSnapshots({display},&EnumWindows);
-    const auto& snapshot=snapshots.front();
-    return WallpaperDisplayCovered(display,snapshot.windows,snapshot.desktopForeground);
+    const auto snapshot=ReadDisplayWindowSnapshot({display});
+    return WallpaperDisplayCovered(display,snapshot.windows,snapshot.DesktopForeground(display));
 }
 bool detail::WallpaperDisplayGridCoveredNative(const RECT& display) {
-    return WallpaperCoverageNative({display},true).front();
+    return ReadDisplayWindowSnapshot({display}).GridCovered(display);
 }
 bool detail::WallpaperFullscreenWindowNative(const RECT& display,bool foregroundOnly) {
-    if(foregroundOnly) {
-        const HWND active=GetForegroundWindow();
-        HWND window=active?GetAncestor(active,GA_ROOTOWNER):nullptr;
-        if(!window)window=active;
-        if(!window||!WallpaperExternalApplicationForegroundNative(active))return false;
-        RECT bounds{};
-        return GetWindowRect(window,&bounds)&&IntersectsDisplay(bounds,display)&&
-            (IsZoomed(window)||FullscreenBounds(bounds,display));
-    }
-    return WallpaperCoverageNative({display},false).front();
+    return ReadDisplayWindowSnapshot({display},foregroundOnly).Fullscreen(display);
 }
 std::vector<bool> detail::WallpaperCoverageNative(const std::vector<RECT>& displays,bool grid,
                                                  decltype(&EnumWindows) enumerate) {
-    const auto snapshots=ReadDisplayWindowSnapshots(displays,enumerate);
-    std::vector<bool> covered(displays.size());
-    for(std::size_t i=0;i<displays.size();++i) {
-        const auto& snapshot=snapshots[i];
-        if(snapshot.desktopForeground)continue;
-        const auto& display=displays[i];
-        if(grid)covered[i]=WallpaperDisplayGridCovered(display,snapshot.windows);
-        else for(const auto& window:snapshot.windows) {
-            if(window.desktop||window.shellOverlay||!IntersectsDisplay(window.bounds,display))continue;
-            if(window.maximized||FullscreenBounds(window.bounds,display)){covered[i]=true;break;}
-        }
-    }
+    if(displays.empty())return {};
+    const auto snapshot=ReadDisplayWindowSnapshot(displays,false,enumerate);
+    std::vector<bool> covered;
+    covered.reserve(displays.size());
+    for(const auto& display:displays)
+        covered.push_back(grid?snapshot.GridCovered(display):snapshot.Fullscreen(display));
     return covered;
 }
 bool detail::WallpaperExternalApplicationForegroundNative(HWND active) {
@@ -316,29 +314,34 @@ struct WallpaperSession::Impl {
     std::map<std::uint64_t,ULONGLONG> rotateAt;
     std::mt19937 shuffle{static_cast<unsigned>(GetTickCount64())};
     std::atomic<bool> stopping{false},cancel{false},work{false},locked{false},suspended{false},displayOff{false},
-        energySaver{false},unlockedPending{false},rejected{false};
+        energySaver{false},rejected{false};
     std::atomic<bool> cancelCatalog{false};
     std::atomic<std::uint64_t> resumeGeneration{0};
+    std::atomic<unsigned> pendingUnlocks{0};
     std::atomic<std::uint64_t> gpuRefreshGeneration{0};
     std::atomic<bool> initializing{false};
     std::atomic<unsigned> pendingCommands{0};
     std::atomic<std::uint64_t> operationCancellation{0};
     mutable std::mutex queueMutex,snapshotMutex;
-    struct Job {std::uint64_t sequence;std::function<void()> run;};
+    struct Job {std::uint64_t sequence;std::function<void()> run;bool unlockAfter=false;};
     std::deque<Job> jobs,completions;
+    bool unlockFirst=false;
     struct PerformanceRequest {
-        std::mutex mutex;
+        // Admission, expiry and commit are serialized by queueMutex. The
+        // compatibility request changes one field of the policy at its turn.
         std::condition_variable ready;
-        enum class Status {Queued,Running,Done};
-        Status status=Status::Queued;
-        bool result=false;
-        const PerformanceSettings settings;
+        std::optional<bool> result;
+        PerformanceSettings settings;
+        const bool fullscreenOnly;
         const std::chrono::steady_clock::time_point deadline=
             std::chrono::steady_clock::now()+std::chrono::seconds(2);
-        explicit PerformanceRequest(PerformanceSettings settings):settings(std::move(settings)){}
-        void CancelPending() {
-            std::lock_guard<std::mutex> lock(mutex);
-            if(status==Status::Queued){status=Status::Done;ready.notify_all();}
+        PerformanceRequest(PerformanceSettings settings,bool fullscreenOnly)
+            :settings(std::move(settings)),fullscreenOnly(fullscreenOnly){}
+        bool Matches(const PerformanceSettings& current)const {
+            return fullscreenOnly?settings.fullscreenBehavior==current.fullscreenBehavior:settings==current;
+        }
+        void Finish(bool applied) {
+            result=applied;ready.notify_one();
         }
     };
     std::vector<std::shared_ptr<PerformanceRequest>> performanceRequests;
@@ -368,6 +371,7 @@ struct WallpaperSession::Impl {
     std::set<std::uint64_t> pendingGpuRefresh;
     std::set<std::uint64_t> lockSuppressed;
     std::uint64_t observedResumeGeneration=0;
+    bool suppressUnlockRefresh=false;
     // Right after sign-in Lume can start before Explorer has a desktop to
     // attach to. Until this tick that case is retried every DesktopRetryMs and
     // does not count as one of the three retries for a failing player.
@@ -417,19 +421,26 @@ struct WallpaperSession::Impl {
             return std::max<ULONGLONG>(1,normal*std::max(100u,options.verificationRecoveryMilliseconds)/RecoveryCooldownMs);
         return normal;
     }
-    using Coverage=std::map<std::uint64_t,bool>;
-    bool FullscreenApplication(const MpvDisplay& display,Coverage& coverage)const{
+    // One evaluation per poll. A new playback start
+    // gets a fresh evaluation, independent of this poll's window list.
+    struct PauseEvaluation {
+        std::optional<detail::WallpaperWindowSnapshot> snapshot;
+        std::optional<bool> anyPaused;
+    };
+    bool FullscreenApplication(const MpvDisplay& display,PauseEvaluation& evaluation)const{
         if(options.verification)return options.verificationParent&&options.verificationFullscreen?
             options.verificationFullscreen(display.id):false;
-        if(performanceSettings.algorithm=="foreground")
-            return detail::WallpaperFullscreenWindowNative(display.bounds,true);
-        if(coverage.empty()){
+        if(!evaluation.snapshot) {
+            const bool foregroundOnly=performanceSettings.algorithm=="foreground";
             std::vector<RECT> bounds;
-            for(const auto& candidate:displays)bounds.push_back(candidate.bounds);
-            const auto covered=detail::WallpaperCoverageNative(bounds,performanceSettings.algorithm=="grid");
-            for(std::size_t i=0;i<displays.size();++i)coverage.emplace(displays[i].id,covered[i]);
+            if(!foregroundOnly) {
+                bounds.reserve(displays.size());
+                for(const auto& candidate:displays)bounds.push_back(candidate.bounds);
+            }
+            evaluation.snapshot=ReadDisplayWindowSnapshot(bounds,foregroundOnly);
         }
-        return coverage.at(display.id);
+        return performanceSettings.algorithm=="grid"?evaluation.snapshot->GridCovered(display.bounds):
+            evaluation.snapshot->Fullscreen(display.bounds);
     }
     bool OnBatteryPower()const{
         if(options.verification)return false;
@@ -444,20 +455,23 @@ struct WallpaperSession::Impl {
     bool RemoteDesktopActive()const{
         return !options.verification&&GetSystemMetrics(SM_REMOTESESSION)!=0;
     }
-    bool PolicyPauseForDisplay(const MpvDisplay& display,Coverage& coverage){
-        const bool fullscreen=performanceSettings.fullscreenBehavior=="pause"&&FullscreenApplication(display,coverage);
+    bool PolicyPauseForDisplay(const MpvDisplay& display,PauseEvaluation& evaluation){
+        const bool fullscreen=performanceSettings.fullscreenBehavior=="pause"&&FullscreenApplication(display,evaluation);
         const bool focus=performanceSettings.focusBehavior=="pause"&&ForegroundApplicationActive(&display);
         return fullscreen||focus;
     }
-    bool ShouldPause(const MpvDisplay& display,Coverage& coverage){
-        if(lockSuppressed.count(display.id)||Inactive()||
+    bool ShouldPause(const MpvDisplay& display,PauseEvaluation& evaluation){
+        if(lockSuppressed.count(display.id)||Inactive()||pendingUnlocks||
             (performanceSettings.batteryBehavior=="pause"&&OnBatteryPower())||
             (performanceSettings.powerSaverBehavior=="pause"&&PowerSaverActive())||
             (performanceSettings.remoteDesktopBehavior=="pause"&&RemoteDesktopActive()))return true;
-        if(performanceSettings.displayPausePolicy!="all")return PolicyPauseForDisplay(display,coverage);
-        for(const auto& candidate:displays)
-            if(PolicyPauseForDisplay(candidate,coverage))return true;
-        return false;
+        if(performanceSettings.displayPausePolicy!="all")return PolicyPauseForDisplay(display,evaluation);
+        // Include connected screens without a player. Lock suppression above
+        // remains per target, even when all screens share a fullscreen policy.
+        if(!evaluation.anyPaused.has_value())
+            evaluation.anyPaused=std::any_of(displays.begin(),displays.end(),
+                [&](const auto& candidate){return PolicyPauseForDisplay(candidate,evaluation);});
+        return *evaluation.anyPaused;
     }
     void ResetRecovery(std::uint64_t id,ULONGLONG now){
         retries[id]=0;retryAfter[id]=now;healthySince.erase(id);
@@ -474,10 +488,12 @@ struct WallpaperSession::Impl {
     }
     std::set<std::uint64_t> automaticPause;
     std::map<std::string,std::string> mediaUrls;
-    std::vector<std::uint64_t> pendingApplyTargets;
+    struct ApplyTarget {std::uint64_t display;bool mayResume=true;};
+    using ApplyTargets=std::vector<ApplyTarget>;
+    ApplyTargets pendingApplyTargets;
     struct DownloadRequest {
         std::string id;
-        std::vector<std::uint64_t> applyTargets;
+        ApplyTargets applyTargets;
         std::uint64_t cancellation;
     };
     std::deque<DownloadRequest> downloadQueue;
@@ -589,13 +605,7 @@ struct WallpaperSession::Impl {
         }
         if(message==WM_WTSSESSION_CHANGE) {
             if(w==WTS_SESSION_LOCK)self->locked=true;
-            if(w==WTS_SESSION_UNLOCK){
-                const bool wasInactive=self->Inactive();
-                self->locked=false;self->suspended=false;self->displayOff=false;
-                self->unlockedPending=true;
-                if(wasInactive)++self->gpuRefreshGeneration;
-                ++self->resumeGeneration;
-            }
+            if(w==WTS_SESSION_UNLOCK){self->QueueUnlock();return 0;}
             SetEvent(self->wake);return 0;
         }
         if(message==WM_POWERBROADCAST) {
@@ -625,6 +635,32 @@ struct WallpaperSession::Impl {
         if(message==WM_DISPLAYCHANGE){++self->gpuRefreshGeneration;++self->resumeGeneration;SetEvent(self->wake);return 0;}
         return DefWindowProcW(window,message,w,l);
     }
+    void QueueUnlock() {
+        std::lock_guard<std::mutex> lock(queueMutex);
+        if(stopping||!wake)return;
+        // One bit per gap in sequence order, even when all page slots are in
+        // use. Repeated notifications cannot grow either queue.
+        bool& marker=jobs.empty()&&completions.empty()?unlockFirst:
+            !jobs.empty()&&jobs.back().sequence==nextJob?jobs.back().unlockAfter:completions.back().unlockAfter;
+        if(!marker){marker=true;++pendingUnlocks;++pendingCommands;}
+        if(Inactive())++gpuRefreshGeneration;
+        // Invalidate an in-progress poll before exposing the active desktop.
+        ++resumeGeneration;
+        locked=false;suspended=false;displayOff=false;
+        SetEvent(wake);
+    }
+    void ApplyUnlock() {
+        suppressUnlockRefresh=!performanceSettings.restartAfterLockScreen;
+        for(const auto& pref:preferences.displays) {
+            if(suppressUnlockRefresh)lockSuppressed.insert(pref.display);
+            else lockSuppressed.erase(pref.display);
+        }
+        // A download can finish much later. Preserve the selection, but only
+        // a new request for that display may release this unlock's suppression.
+        for(auto& target:pendingApplyTargets)target.mayResume=false;
+        for(auto& request:downloadQueue)for(auto& target:request.applyTargets)target.mayResume=false;
+        --pendingUnlocks;--pendingCommands;
+    }
     bool Enqueue(std::function<void()> job) {
         std::lock_guard<std::mutex> lock(queueMutex);
         if(stopping||!wake)return false;
@@ -634,87 +670,54 @@ struct WallpaperSession::Impl {
     void CancelPerformanceRequests() {
         // queueMutex also serializes admission with Restore/Shutdown.
         acceptingPerformance=false;
-        for(const auto& request:performanceRequests)request->CancelPending();
+        for(const auto& request:performanceRequests)if(!request->result.has_value())request->Finish(false);
     }
     void ConfirmUnchangedPerformanceRequests() {
         // queueMutex is held. Only the actor confirms a policy; startup file
         // I/O and first frames need not finish to acknowledge that same policy.
         if(stopping||!performanceConfirmed)return;
         for(const auto& request:performanceRequests) {
-            std::lock_guard<std::mutex> lock(request->mutex);
-            if(request->status==PerformanceRequest::Status::Done)continue;
-            if(request->status!=PerformanceRequest::Status::Queued)break;
-            if(std::chrono::steady_clock::now()<request->deadline) {
-                // A later no-op cannot overtake an earlier actual mode change.
-                if(request->settings!=performanceSettings)break;
-                request->result=true;
-            }
-            request->status=PerformanceRequest::Status::Done;
-            request->ready.notify_all();
+            if(request->result.has_value())continue;
+            const bool expired=std::chrono::steady_clock::now()>=request->deadline;
+            // A later no-op cannot overtake an earlier actual mode change.
+            if(!expired&&!request->Matches(performanceSettings))break;
+            request->Finish(!expired);
         }
     }
-    bool SetPerformanceSettings(const PerformanceSettings& settings) {
+    bool SetPerformanceSettings(const PerformanceSettings& settings,bool fullscreenOnly=false) {
         if(!application_settings::IsValidPerformanceSettings(settings))return false;
-        auto request=std::make_shared<PerformanceRequest>(settings);
-        {
-            std::lock_guard<std::mutex> lock(queueMutex);
-            if(stopping||!acceptingPerformance)return false;
-            if(performanceConfirmed&&performanceSettings==settings&&
-                std::all_of(performanceRequests.begin(),performanceRequests.end(),[](const auto& pending) {
-                    std::lock_guard<std::mutex> lock(pending->mutex);
-                    return pending->status==PerformanceRequest::Status::Done;
-                }))return true;
-            if(jobs.size()>=64)return false;
-            jobs.push_back({++nextJob,[this,request,settings] {
-                {
-                    std::lock_guard<std::mutex> lock(request->mutex);
-                    if(request->status!=PerformanceRequest::Status::Queued)return;
-                    if(stopping||std::chrono::steady_clock::now()>=request->deadline) {
-                        request->status=PerformanceRequest::Status::Done;request->ready.notify_all();return;
-                    }
-                    request->status=PerformanceRequest::Status::Running;
-                    request->ready.notify_all();
-                }
-                {
-                    std::lock_guard<std::mutex> queueLock(queueMutex);
-                    performanceSettings=settings;
-                    performanceConfirmed=true;
-                    {
-                        std::lock_guard<std::mutex> lock(request->mutex);
-                        request->result=true;request->status=PerformanceRequest::Status::Done;
-                    }
-                    ConfirmUnchangedPerformanceRequests();
-                }
-                Poll();
-                request->ready.notify_all();
-            }});
-            performanceRequests.push_back(request);
-            ++pendingCommands;SetEvent(wake);
-        }
-        bool result=false;
-        {
-            std::unique_lock<std::mutex> lock(request->mutex);
-            request->ready.wait_until(lock,request->deadline,[&]{
-            return request->status!=PerformanceRequest::Status::Queued;
-            });
-        if(request->status==PerformanceRequest::Status::Queued)
-            request->status=PerformanceRequest::Status::Done;
-            // Once claimed by the actor, only its bounded transaction may
-            // decide the result. A caller timeout cannot race a late commit.
-            request->ready.wait(lock,[&]{return request->status==PerformanceRequest::Status::Done;});
-            result=request->result;
-        }
-        {
-            std::lock_guard<std::mutex> lock(queueMutex);
-            performanceRequests.erase(std::remove(performanceRequests.begin(),performanceRequests.end(),request),
-                performanceRequests.end());
-        }
-        return result;
+        auto request=std::make_shared<PerformanceRequest>(settings,fullscreenOnly);
+        std::unique_lock<std::mutex> lock(queueMutex);
+        if(stopping||!acceptingPerformance)return false;
+        if(performanceConfirmed&&request->Matches(performanceSettings)&&
+            std::all_of(performanceRequests.begin(),performanceRequests.end(),[](const auto& pending) {
+                return pending->result.has_value();
+            }))return true;
+        if(jobs.size()>=64)return false;
+        jobs.push_back({++nextJob,[this,request] {
+            std::lock_guard<std::mutex> queueLock(queueMutex);
+            if(request->result.has_value())return;
+            if(stopping||std::chrono::steady_clock::now()>=request->deadline) {
+                request->Finish(false);return;
+            }
+            if(request->fullscreenOnly)performanceSettings.fullscreenBehavior=std::move(request->settings.fullscreenBehavior);
+            else performanceSettings=std::move(request->settings);
+            request->Finish(true);
+            ConfirmUnchangedPerformanceRequests();
+            // RunActor reconciles all players once after draining this batch.
+            // Playback errors belong to the per-display snapshot and recovery.
+        }});
+        performanceRequests.push_back(request);
+        ++pendingCommands;SetEvent(wake);
+        if(!request->ready.wait_until(lock,request->deadline,[&]{return request->result.has_value();}))
+            request->result=false;
+        performanceRequests.erase(std::find(performanceRequests.begin(),performanceRequests.end(),request));
+        return *request->result;
     }
     bool SetBalancedMode(bool enabled) {
-        auto settings=performanceSettings;
+        PerformanceSettings settings;
         settings.fullscreenBehavior=enabled?"pause":"ignore";
-        return SetPerformanceSettings(settings);
+        return SetPerformanceSettings(settings,true);
     }
     void Complete(std::function<void()> job) {
         std::lock_guard<std::mutex> lock(queueMutex);
@@ -902,7 +905,7 @@ struct WallpaperSession::Impl {
             }
         }
         const auto monitor=std::find_if(displays.begin(),displays.end(),[&](const auto& d){return d.id==pref.display;});
-        Coverage coverage;
+        PauseEvaluation coverage;
         const bool autoPause=monitor!=displays.end()&&ShouldPause(*monitor,coverage);
         const auto previousPlayer=controller->PlayerIdentity(pref.display);
         const auto refreshGeneration=gpuRefreshGeneration.load();
@@ -1017,7 +1020,7 @@ struct WallpaperSession::Impl {
         }else error=folders->OpenEngine(command.id,command.display,command.number,completion);
         if(!error.empty())return;
         // A queued download must not replace the user's new selection later.
-        SupersedePendingApply({command.display});
+        SupersedePendingApply({{command.display}});
         transfers.emplace(command.display,EngineTransfer{command.id,GetTickCount64()+8000,std::move(completion)});
     }
     void FinishEngineTransfers() {
@@ -1105,7 +1108,7 @@ struct WallpaperSession::Impl {
         }
         return true;
     }
-    void Control(const ui::WallpaperPageCommand& command) {
+    void Control(const ui::WallpaperPageCommand& command,bool mayResume=true) {
         error.clear();
         if(command.action==Action::PauseFullscreen) {
             // Older wallpaper pages can still send this field. Playback policy
@@ -1123,14 +1126,14 @@ struct WallpaperSession::Impl {
         const auto display=std::find_if(displays.begin(),displays.end(),[&](const auto& d){return d.id==command.display;});
         if(display==displays.end()){error="WALLPAPER_DISPLAY_MISSING";Publish();return;}
         if(command.action==Action::Stop) {
-            SupersedePendingApply({command.display});
+            SupersedePendingApply({{command.display}});
         }
         auto next=preferences;
         auto pref=std::find_if(next.displays.begin(),next.displays.end(),[&](const auto& p){return p.display==command.display;});
         if(command.action==Action::Apply||command.action==Action::ApplyLocal) {
             if(!FindPlayable(command.id)){error="WALLPAPER_LIBRARY_NOT_FOUND";Publish();return;}
             const bool hadPrevious=pref!=next.displays.end();
-            const bool wasLockSuppressed=lockSuppressed.erase(command.display)!=0;
+            const bool wasLockSuppressed=mayResume&&lockSuppressed.erase(command.display)!=0;
             const auto previousFailure=errors[command.display];
             if(pref==next.displays.end()){next.displays.push_back({command.display,command.id,false,0,true});pref=next.displays.end()-1;}
             else {pref->wallpaperId=command.id;pref->paused=false;}
@@ -1162,8 +1165,13 @@ struct WallpaperSession::Impl {
             if(Save(next)){controller->Stop(command.display);errors.erase(command.display);automaticPause.erase(command.display);lockSuppressed.erase(command.display);healthySince.erase(command.display);RestoreSystemWallpaper(command.display);}
         } else {
             const auto original=*pref;bool applied=false;
+            const bool resumeWhileLocked=command.action==Action::Resume&&(locked||pendingUnlocks);
             if(command.action==Action::Pause){pref->paused=true;applied=controller->Command(command.display,lume::wallpaper::MpvCommand::Pause);}
-            else if(command.action==Action::Resume){pref->paused=false;applied=controller->Command(command.display,lume::wallpaper::MpvCommand::Resume);}
+            else if(command.action==Action::Resume){
+                pref->paused=false;
+                applied=controller->Command(command.display,resumeWhileLocked?
+                    lume::wallpaper::MpvCommand::Pause:lume::wallpaper::MpvCommand::Resume);
+            }
             else if(command.action==Action::Fit){pref->cover=command.flag;applied=controller->SetFit(command.display,command.flag);}
             else if(command.action==Action::Volume){pref->volume=command.volume;applied=controller->SetVolume(command.display,command.volume);}
             if(!applied)error=controller->LastError();
@@ -1172,7 +1180,7 @@ struct WallpaperSession::Impl {
                 controller->Command(original.display,(original.paused||automaticPause.count(original.display))?
                     lume::wallpaper::MpvCommand::Pause:lume::wallpaper::MpvCommand::Resume);
             }else if(command.action==Action::Pause||command.action==Action::Resume){
-                automaticPause.erase(command.display);
+                if(resumeWhileLocked)automaticPause.insert(command.display);else automaticPause.erase(command.display);
                 if(command.action==Action::Resume)lockSuppressed.erase(command.display);
             }
             else if(command.action==Action::Fit)ApplySignInStill(*pref);
@@ -1180,21 +1188,21 @@ struct WallpaperSession::Impl {
         ResetRecovery(command.display,GetTickCount64());
         ReleaseMedia();Publish();
     }
-    void ApplyOnDisplays(const std::string& id,const std::vector<std::uint64_t>& targets,bool cancelDownload=false) {
+    void ApplyOnDisplays(const std::string& id,const ApplyTargets& targets,bool cancelDownload=false) {
         std::string failure;
-        for(const auto display:targets) {
+        for(const auto& target:targets) {
             if(stopping||(cancelDownload&&cancel))break;
-            ui::WallpaperPageCommand command;command.action=Action::Apply;command.id=id;command.display=display;
-            Control(command);
+            ui::WallpaperPageCommand command;command.action=Action::Apply;command.id=id;command.display=target.display;
+            Control(command,target.mayResume);
             if(!error.empty()&&failure.empty())failure=error;
         }
         if(!failure.empty()){error=failure;Publish();}
     }
-    void SupersedePendingApply(const std::vector<std::uint64_t>& targets) {
-        for(const auto target:targets)transfers.erase(target);
+    void SupersedePendingApply(const ApplyTargets& targets) {
+        for(const auto& target:targets)transfers.erase(target.display);
         const auto clear=[&](auto& pending) {
-            pending.erase(std::remove_if(pending.begin(),pending.end(),[&](auto display) {
-                return std::find(targets.begin(),targets.end(),display)!=targets.end();
+            pending.erase(std::remove_if(pending.begin(),pending.end(),[&](const auto& old) {
+                return std::any_of(targets.begin(),targets.end(),[&](const auto& target){return target.display==old.display;});
             }),pending.end());
         };
         clear(pendingApplyTargets);
@@ -1208,9 +1216,9 @@ struct WallpaperSession::Impl {
     }
     void RequestApply(const ui::WallpaperPageCommand& command,std::uint64_t requestCancellation) {
         if(!writable){error="WALLPAPER_SAVE_FAILED";Publish();return;}
-        std::vector<std::uint64_t> targets;
+        ApplyTargets targets;
         for(const auto& display:displays) {
-            if(command.action==Action::ApplyAll||display.id==command.display)targets.push_back(display.id);
+            if(command.action==Action::ApplyAll||display.id==command.display)targets.push_back({display.id});
         }
         if(targets.empty()){error="WALLPAPER_DISPLAY_MISSING";Publish();return;}
         // A saved theme is a local reference. The file or the display's owner
@@ -1292,7 +1300,7 @@ struct WallpaperSession::Impl {
             });
         });
     }
-    void RequestDownload(const std::string& id,std::vector<std::uint64_t> applyTargets,
+    void RequestDownload(const std::string& id,ApplyTargets applyTargets,
                          std::uint64_t requestCancellation) {
         if(requestCancellation!=operationCancellation)return;
         const auto selected=std::find_if(catalog.begin(),catalog.end(),[&](const auto& i){return i.id==id;});
@@ -1359,7 +1367,7 @@ struct WallpaperSession::Impl {
         }
         Publish();
     }
-    void BeginDownload(const lume::wallpaper::CatalogItem& item,std::vector<std::uint64_t> applyTargets,
+    void BeginDownload(const lume::wallpaper::CatalogItem& item,ApplyTargets applyTargets,
                        std::uint64_t requestCancellation) {
         networkBusy=true;pendingApplyTargets=std::move(applyTargets);
         const auto generation=++downloadGeneration;
@@ -1535,8 +1543,12 @@ struct WallpaperSession::Impl {
     }
     void Poll() {
         const auto now=GetTickCount64();
-        const bool unlocked=unlockedPending.exchange(false);
         const auto generation=resumeGeneration.load();
+        if(options.verification&&options.verificationParent&&options.verificationAfterResumeSample)
+            options.verificationAfterResumeSample();
+        // An unlock may be queued after this iteration drained its commands.
+        // Leave its generation for the pass following the ordered notification.
+        if(pendingUnlocks)return;
         const bool resumed=generation!=observedResumeGeneration;
         observedResumeGeneration=generation;
         auto current=EnumerateMpvDisplays();bool changed=current.size()!=displays.size();
@@ -1550,14 +1562,10 @@ struct WallpaperSession::Impl {
             desktopWaitUntil=now+DesktopWaitMs;
             for(const auto& pref:preferences.displays){
                 ResetRecovery(pref.display,now);
-                if(unlocked&&!performanceSettings.restartAfterLockScreen) {
-                    lockSuppressed.insert(pref.display);
-                    pendingGpuRefresh.erase(pref.display);
-                }else {
-                    if(unlocked)lockSuppressed.erase(pref.display);
-                    pendingGpuRefresh.insert(pref.display);
-                }
+                if(suppressUnlockRefresh)pendingGpuRefresh.erase(pref.display);
+                else pendingGpuRefresh.insert(pref.display);
             }
+            suppressUnlockRefresh=false;
             if(writable&&loadStatus=="loaded")RestoreSystemWallpaper();
             ScheduleFrameSweep(5000);
         }
@@ -1567,11 +1575,13 @@ struct WallpaperSession::Impl {
             }
         }
         // Refresh on every poll, including wakeups for lock and display changes.
-        Coverage coverage;
+        PauseEvaluation coverage;
         for(const auto& pref:preferences.displays) {
             const auto display=std::find_if(displays.begin(),displays.end(),[&](const auto& d){return d.id==pref.display;});
             if(display==displays.end())continue;
             const bool shouldPause=ShouldPause(*display,coverage);
+            // A newer notification invalidates this pass's rectangles or lock policy.
+            if(resumeGeneration.load()!=generation)break;
             auto& pausedSince=systemPausedSince[pref.display];
             if(shouldPause){if(!pausedSince)pausedSince=now;}else pausedSince=0;
             // A normal fullscreen/desktop transition only changes pause. Keep
@@ -2036,8 +2046,10 @@ struct WallpaperSession::Impl {
             MsgWaitForMultipleObjects(1,&wake,FALSE,wait,QS_ALLINPUT);
             MSG message{};while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){TranslateMessage(&message);DispatchMessageW(&message);}
             std::deque<Job> pending;
+            bool leadingUnlock=false;
             {
                 std::lock_guard<std::mutex> lock(queueMutex);
+                leadingUnlock=unlockFirst;unlockFirst=false;
                 // Terminal callbacks have reserved capacity, not priority:
                 // earlier Stop/Cancel jobs must precede a completed download.
                 while(!jobs.empty()||!completions.empty()) {
@@ -2046,7 +2058,12 @@ struct WallpaperSession::Impl {
                     pending.push_back(std::move(source.front()));source.pop_front();
                 }
             }
-            for(auto& job:pending){if(stopping)break;job.run();--pendingCommands;}
+            if(leadingUnlock&&!stopping)ApplyUnlock();
+            for(auto& job:pending){
+                if(stopping)break;
+                job.run();--pendingCommands;
+                if(job.unlockAfter&&!stopping)ApplyUnlock();
+            }
             if(rejected.exchange(false)&&!stopping){error="WALLPAPER_BUSY";Publish();}
             if(!stopping) {
                 AdvanceDownloads();
@@ -2058,7 +2075,7 @@ struct WallpaperSession::Impl {
             }
             // A page can close while a command is queued. Notify again after
             // the final command finishes so Shell can reevaluate keep-alive.
-            if(!stopping&&!pending.empty()&&!pendingCommands&&!work&&!NotificationPending())Publish();
+            if(!stopping&&(leadingUnlock||!pending.empty())&&!pendingCommands&&!work&&!NotificationPending())Publish();
         }
         StopWorkers();
         for(auto id:controller->ActiveDisplays())controller->Stop(id);
@@ -2074,7 +2091,7 @@ struct WallpaperSession::Impl {
         actorFinished=CreateEventW(nullptr,TRUE,FALSE,nullptr);
         if(!actorFinished){CloseHandle(wake);wake=nullptr;return false;}
         WNDCLASSEXW klass{};klass.cbSize=sizeof(klass);klass.hInstance=instance;klass.lpfnWndProc=WindowProc;
-        klass.lpszClassName=L"LumeNativeWallpaperSession";
+        klass.lpszClassName=L"silent0flame.verse.NativeWallpaperSession";
         if(!RegisterClassExW(&klass)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS){
             CloseHandle(wake);wake=nullptr;CloseHandle(actorFinished);actorFinished=nullptr;return false;
         }
@@ -2138,6 +2155,7 @@ struct WallpaperSession::Impl {
         if(wake){CloseHandle(wake);wake=nullptr;}
         if(actorFinished){CloseHandle(actorFinished);actorFinished=nullptr;}
         std::lock_guard<std::mutex> lock(queueMutex);jobs.clear();completions.clear();
+        unlockFirst=false;pendingUnlocks=0;
     }
 };
 WallpaperSession::WallpaperSession(HINSTANCE instance,WallpaperSessionOptions options,Notify notify)

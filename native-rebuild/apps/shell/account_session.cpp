@@ -19,7 +19,7 @@ namespace native = platform::windows::account;
 namespace {
 constexpr UINT ResultMessage = WM_APP + 0x3a1;
 constexpr UINT_PTR TickTimer = 1;
-constexpr wchar_t WindowClass[] = L"Lume.Native.AccountSession.v1";
+constexpr wchar_t WindowClass[] = L"silent0flame.verse.Native.AccountSession.v1";
 enum class Operation { Restore, Login, Refresh, Name, Avatar, Device, Logout, WallpaperStats, WallpaperLike, WallpaperDownload, WallpaperAuthorize };
 bool SelectedOperation(Operation operation) {
     return operation == Operation::WallpaperStats || operation == Operation::WallpaperLike;
@@ -145,10 +145,10 @@ struct AccountSession::Impl {
     explicit Impl(HINSTANCE instance, AccountSessionOptions value, Notify callback)
         : options(std::move(value)), notify(std::move(callback)), uiThread(GetCurrentThreadId()) {
         if (!options.clock) options.clock = UnixNow;
-        disabled = options.verification && (!options.transport || !options.credentials);
-        if (!options.verification) {
-            if (!options.transport) options.transport = std::make_shared<native::WinHttpTransport>();
-            if (!options.credentials) options.credentials = std::make_shared<native::DpapiCredentials>(options.storageDirectory);
+        // No OAuth registration was issued for this fork. Only explicitly supplied
+        // account ports (fixtures) may request a login callback.
+        disabled = !options.transport || !options.credentials;
+        if (!disabled && !options.verification) {
             if (!options.openBrowser) options.openBrowser = OpenBrowser;
             if (!options.chooseAvatarFile) options.chooseAvatarFile = native::ChooseAvatarFile;
             if (!options.ensureLoginProtocol) options.ensureLoginProtocol = [] { return native::EnsureLoginProtocol(); };

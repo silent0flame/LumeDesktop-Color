@@ -11,7 +11,7 @@
 
 namespace
 {
-constexpr WCHAR kWindowClass[] = L"LumeWidgetColorPickerWindow";
+constexpr WCHAR kWindowClass[] = L"silent0flame.verse.WidgetColorPickerWindow";
 constexpr int kLogicalWidth = 320;
 constexpr int kLogicalHeight = 620;
 constexpr int kEditHex = 5101;

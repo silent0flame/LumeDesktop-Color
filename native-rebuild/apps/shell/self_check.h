@@ -17,6 +17,8 @@ struct SelfCheck {
     std::string detail;   // what was found
     std::string fix;      // what the user can do; empty when Ok
 };
+// File-only checks, independent of GPU enumeration and shell state.
+std::vector<SelfCheck> CheckPackagedFiles(const std::filesystem::path& installDirectory);
 std::vector<SelfCheck> RunSelfChecks(const std::filesystem::path& installDirectory,
                                    const nlohmann::json& modules = nlohmann::json::object());
 // Combine the environment check with the module's observed effect state. Kept

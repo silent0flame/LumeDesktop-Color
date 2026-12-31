@@ -1,4 +1,5 @@
 #include "platform/windows/wallpaper/static_image.h"
+#include "platform/windows/material/desktop-backdrop.h"
 
 #include <algorithm>
 #include <array>
@@ -6,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <stdexcept>
 #include <utility>
@@ -241,7 +243,80 @@ StaticImage Previous() { return {1, 1, 4, 5, {0xff123456u}}; }
 void Same(const StaticImage& value, const StaticImage& previous) {
     Expect(value.width == previous.width && value.height == previous.height &&
            value.canvasWidth == previous.canvasWidth && value.canvasHeight == previous.canvasHeight &&
-           value.pixels == previous.pixels, "failed/unsupported load preserves previous bitmap");
+           value.pixels == previous.pixels && value.bgr == previous.bgr,
+           "failed/unsupported load preserves previous bitmap");
+}
+
+std::vector<std::uint32_t> PaintRgb(const StaticImage& image, int width, int height) {
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    void* bits = nullptr;
+    const auto bitmap = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    const auto dc = CreateCompatibleDC(nullptr);
+    Expect(dc && bitmap && bits, "create host comparison surface");
+    const auto old = SelectObject(dc, bitmap);
+    const auto pixels = static_cast<std::uint32_t*>(bits);
+    std::fill_n(pixels, width * height, 0xff00ffu);
+    PaintStaticImage(dc, {0, 0, width, height}, image);
+    GdiFlush();
+    std::vector<std::uint32_t> result(pixels, pixels + width * height);
+    SelectObject(dc, old);
+    DeleteDC(dc);
+    DeleteObject(bitmap);
+    for (auto& pixel : result) pixel &= 0xffffffu;
+    return result;
+}
+
+void HostPixels() {
+    const std::vector<std::uint32_t> colors{0xff012345u, 0xffab1031u, 0xff00ff00u,
+                                             0xffff0000u, 0xff0000ffu, 0xffdd00aau};
+    const auto bytes = Bmp(3, 2, colors);
+    const auto source = Source(bytes);
+    StaticImage host;
+    std::string error;
+    for (int width : {4, 5, 6, 7, 1027}) {
+        const int height = width + 2;
+        for (bool cover : {true, false}) {
+            const auto reference = Decode(bytes, width, height, cover);
+            Expect(LoadStaticHostImage({}, &source, width, height, cover, nullptr, host, error) ==
+                   StaticImageLoad::Loaded, "opaque host decode");
+            const auto stride = ((width * 3 + 3) / 4) * 4;
+            Expect(reference.bgr.empty() && host.pixels.empty() && host.width == reference.width &&
+                   host.height == reference.height && host.bgr.size() == stride * reference.height,
+                   "only host stores one DWORD-aligned BGR surface");
+            for (int extra : {0, 3})
+                Expect(PaintRgb(host, width + extra, height + extra) ==
+                       PaintRgb(reference, width + extra, height + extra),
+                       "host matches original RGB on direct and stretched paints");
+        }
+    }
+    StaticImage other;
+    Expect(LoadStaticHostImage({}, &source, 17, 7, true, nullptr, other, error) ==
+           StaticImageLoad::Loaded, "second display decodes the shared source independently");
+    const auto previous = host;
+    std::atomic<bool> cancel{true};
+    Expect(LoadStaticHostImage({}, &source, 8, 8, true, &cancel, host, error) ==
+           StaticImageLoad::Failed, "cancellation preserves host bitmap");
+    Same(host, previous);
+    host.bgr.pop_back();
+    Expect(PaintRgb(host, 4, 4) == std::vector<std::uint32_t>(16, 0),
+           "truncated packed row rejected before painting");
+    host = {};
+    Expect(PaintRgb(other, 17, 7) == PaintRgb(Decode(bytes, 17, 7, true), 17, 7),
+           "releasing one display keeps the other display's pixels intact");
+
+    for (const auto& input : {Png(3, 1, {0x0000ffffu, 0x7f00ff00u, 0xff113355u}),
+                              Tiff(3, 2, colors, 6)}) {
+        const auto reader = Source(input);
+        Expect(LoadStaticHostImage({}, &reader, 7, 5, true, nullptr, host, error) ==
+               StaticImageLoad::Loaded && host.bgr.empty() &&
+               host.pixels == Decode(input, 7, 5, true).pixels,
+               "alpha and rotated images retain original BGRA output");
+    }
 }
 
 void Streams() {
@@ -468,6 +543,32 @@ void PaintAndFile() {
     Expect(LoadStaticImage(path.wstring(), nullptr, 4, 4, false, nullptr, image, error) ==
            StaticImageLoad::Loaded && image.width == 4 && image.height == 2,
            "local raster uses the same target-fitted decode as callback source");
+    // The material fallback samples the configured Windows wallpaper, never
+    // the monitor. Use our local red/blue BMP for both sides of the origin.
+    const auto filePath = path.wstring();
+    const RECT desktop{-1, -1, 1, 0};
+    using lume_glass::MonitorPixels;
+    Expect(MonitorPixels(filePath, {-1,-1,0,0}, desktop, DWPOS_SPAN, 0) ==
+               std::vector<std::uint32_t>{0xffff0000u} &&
+           MonitorPixels(filePath, {0,-1,1,0}, desktop, DWPOS_SPAN, 0) ==
+               std::vector<std::uint32_t>{0xff0000ffu}, "span uses a single virtual-desktop crop");
+    const RECT panel{-4, -2, 0, 2};
+    const auto fit = MonitorPixels(filePath, panel, desktop, DWPOS_FIT, RGB(1,2,3));
+    Expect(fit.size() == 16 && fit[0] == 0xff010203u && fit[4] == 0xffff0000u &&
+           fit[7] == 0xff0000ffu && fit[15] == 0xff010203u, "fit preserves the system background colour");
+    const auto tile = MonitorPixels(filePath, panel, desktop, DWPOS_TILE, 0);
+    Expect(tile.size() == 16 && tile[0] == tile[2] && tile[1] == tile[15] && tile[0] != tile[1],
+           "tiles retain source dimensions");
+    const auto centered = MonitorPixels(filePath, panel, desktop, DWPOS_CENTER, 0);
+    Expect(centered.size() == 16 && centered[0] == 0xff000000u && centered[5] != centered[6],
+           "centered wallpaper is not stretched");
+    for (auto mode : {DWPOS_FILL, DWPOS_STRETCH}) {
+        const auto full = MonitorPixels(filePath, panel, desktop, mode, 0);
+        Expect(full.size() == 16 && full.front() != full.back() && full.front() != 0xff000000u,
+               "fill and stretch cover the display");
+    }
+    Expect(!lume_glass::LocalWallpaper(LR"(\\server\share\example.jpg)") &&
+           !lume_glass::LocalWallpaper(L"relative.jpg"), "untrusted wallpaper roots are rejected");
     BITMAPINFO bitmap{};
     bitmap.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     bitmap.bmiHeader.biWidth = 4; bitmap.bmiHeader.biHeight = -4;
@@ -518,6 +619,21 @@ void PaintAndFile() {
         "embedded NUL local path cannot select a different file");
     Same(image, previous);
     Expect(std::filesystem::remove(path), "decoder releases the local file after load");
+
+    const auto source = Source(bytes);
+    StaticImage packed;
+    Expect(LoadStaticHostImage({}, &source, 13, 7, true, nullptr, packed, error) ==
+           StaticImageLoad::Loaded && !packed.bgr.empty(), "odd-width host for sign-in frame");
+    const auto jpeg = [&](const StaticImage& frame) {
+        Expect(SaveStaticImageJpeg(frame, path.wstring()), "encode sign-in frame");
+        std::ifstream file(path, std::ios::binary);
+        std::vector<char> data(std::istreambuf_iterator<char>(file), {});
+        file.close();
+        Expect(!data.empty() && std::filesystem::remove(path), "read and release sign-in frame");
+        return data;
+    };
+    const auto expected = jpeg(Decode(bytes, 13, 7, true));
+    Expect(jpeg(packed) == expected, "packed scanlines preserve the original JPEG output");
 }
 }  // namespace
 
@@ -525,7 +641,8 @@ int main() {
     const auto initialized = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if (FAILED(initialized)) return 2;
     int failures = 0;
-    const std::array<std::pair<const char*, void (*)()>, 10> tests{{
+    const std::array<std::pair<const char*, void (*)()>, 11> tests{{
+        {"static host pixels", HostPixels},
         {"BMP pixels", BmpPixels}, {"aspect and crop", Aspect}, {"uniform cover scale", CoverScale},
         {"PNG alpha", Alpha},
         {"EXIF orientations", Orientations}, {"bounded random stream", Streams},

@@ -568,7 +568,7 @@ void CheckCompactSize() {
 struct PopupProbe { HWND owner=nullptr; unsigned count=0; bool stop=false; NativeCalendarWindow* window=nullptr; } probe;
 BOOL CALLBACK CancelOwnPopup(HWND h,LPARAM) {
     DWORD pid=0; GetWindowThreadProcessId(h,&pid); wchar_t cls[80]{}; GetClassNameW(h,cls,80);
-    if(pid==GetCurrentProcessId()&&GetWindow(h,GW_OWNER)==probe.owner&&std::wstring(cls)==L"LumeWidgetMenuWindow") {
+    if(pid==GetCurrentProcessId()&&GetWindow(h,GW_OWNER)==probe.owner&&std::wstring(cls)==L"silent0flame.verse.WidgetMenuWindow") {
       ++probe.count; SendMessageW(h,WM_CLOSE,0,0); if(probe.stop) probe.window->Stop(); return FALSE;
     } return TRUE;
 }

@@ -342,7 +342,7 @@ private:
 };
 void Download(const Descriptor& descriptor, const Sink& sink, const Cancelled& cancelled) {
     Check(cancelled);
-    InternetHandle session(WinHttpOpen(L"LumeMusicRuntime/1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    InternetHandle session(WinHttpOpen(L"verseMusicRuntime/1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
         WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC));
     Require(session.value && WinHttpSetTimeouts(session.value, 5000, 10000, 15000, 15000), "network");
     InternetHandle connection(WinHttpConnect(session.value, L"static.lumedesktop.com", INTERNET_DEFAULT_HTTPS_PORT, 0));
@@ -542,7 +542,7 @@ void Install(const fs::path& parent, const fs::path& ready, const Descriptor& de
     cleanup.preserve = !MoveFileExW(Native(previous).c_str(), Native(ready).c_str(), MOVEFILE_WRITE_THROUGH);
     Fail("storage");
 }
-fs::path Ensure(const fs::path& executable, const fs::path& accounts, const Cancelled& cancelled,
+[[maybe_unused]] fs::path Ensure(const fs::path& executable, const fs::path& accounts, const Cancelled& cancelled,
                 const std::function<void(std::string_view)>& phase, const Transport& transport = {}) {
     Check(cancelled); Require(!accounts.empty() && accounts.is_absolute(), "storage");
     Descriptor descriptor;
@@ -567,9 +567,9 @@ fs::path Ensure(const fs::path& executable, const fs::path& accounts, const Canc
     return ready;
 }
 }
-bool FoliaRuntimeAvailable(const fs::path& executable, const fs::path& accounts) noexcept {
-    try { return !accounts.empty() && accounts.is_absolute() && !Existing(executable, accounts, Describe(executable)).empty(); }
-    catch (...) { return false; }
+bool FoliaRuntimeAvailable(const fs::path&, const fs::path&) noexcept {
+    // This archive has no authorized provider host. Ignore pre-existing sidecars.
+    return false;
 }
 void RemoveRetiredFoliaCache(const fs::path& dataRoot) noexcept {
     try {
@@ -599,7 +599,7 @@ void RemoveRetiredBundledFoliaRuntime(const fs::path& installRoot) noexcept {
     try {
         CleanupDirectoryGuard root;
         if (root.Open(installRoot) != CleanupDirectory::Opened) return;
-        Handle shell(Open(installRoot / L"LumeShell.exe"));
+        Handle shell(Open(installRoot / L"verse.exe"));
         if (shell.value == INVALID_HANDLE_VALUE) return;
         const auto descriptor = Describe(installRoot);
         // Elevated setup may only consume release inventories known to Lume.
@@ -623,7 +623,7 @@ void RemoveRetiredBundledFoliaRuntime(const fs::path& installRoot) noexcept {
             if (!RemoveCacheInventory(bundled, descriptor.id)) return;
             if (Directories(bundled, false)) RemoveDirectoryW(Native(bundled).c_str());
         }
-        const auto host = installRoot / L"LumeMusicHost.exe";
+        const auto host = installRoot / L"verseMusicHost.exe";
         // Main public 1.1.6 and the latest local testing 1.1.7.
         RemoveCacheFile(host, "6b34e449c4a497ddf29b36b0405465176b41082e272cd5071d706cb3a8f5b6e8", 486792);
         RemoveCacheFile(host, "86556d5eece3296532d897e5299f7d87c35c4e235de1ef8a31c1b8c58d4e6e8e", 476160);
@@ -634,9 +634,10 @@ void RemoveRetiredBundledFoliaRuntime(const fs::path& installRoot) noexcept {
         RemoveCacheFile(descriptorPath, descriptorHash.Finish(), descriptorBytes.size());
     } catch (...) {}
 }
-fs::path EnsureFoliaRuntime(const fs::path& executable, const fs::path& accounts, const Cancelled& cancelled,
-                           const std::function<void(std::string_view)>& phase) {
-    return Ensure(executable, accounts, cancelled, phase);
+fs::path EnsureFoliaRuntime(const fs::path&, const fs::path&, const Cancelled& cancelled,
+                           const std::function<void(std::string_view)>&) {
+    Check(cancelled);
+    Fail("unavailable");
 }
 #ifdef LUME_FOLIA_DOWNLOAD_TESTING
 fs::path EnsureFoliaRuntimeForTests(const fs::path& executable, const fs::path& accounts, const Cancelled& cancelled,

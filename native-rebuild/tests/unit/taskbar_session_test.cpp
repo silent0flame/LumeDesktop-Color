@@ -41,14 +41,17 @@ int main() {
           "session test has isolated state directory");
     int callbacks = 0; const auto owner = GetCurrentThreadId(); bool error = false;
     {
-        lume::shell::TaskbarSession session(GetModuleHandleW(nullptr), {(root / L"state.json").u8string(), {}, {}},
+        lume::shell::TaskbarSession session(GetModuleHandleW(nullptr),
+            {(root / L"state.json").u8string(), root / L"taskbar-runtime", root / L"cache"},
             [&](const std::wstring& text, bool failed) {
                 Check(GetCurrentThreadId() == owner, "worker notification marshalled onto owning UI thread");
                 const auto json = nlohmann::json::parse(text);
                 Check(json.at("type") == "taskbar-state", "real session protocol");
                 error = failed; ++callbacks;
             }, nullptr, [](const auto&, const auto&) { return std::make_unique<Port>(); });
-        Check(session.Restore() && !session.Running(), "session starts disabled");
+        Check(session.Restore() && !session.Running() && !session.HasWork() &&
+              !fs::exists(root / L"taskbar-runtime") && !fs::exists(root / L"cache"),
+              "clean startup without an optional core needs no taskbar process or cache");
         auto p = session.Preferences();
         Check(!p.autoHideTaskbar && p.transparentTaskbar, "new session defaults to transparency without auto-hide");
         p.enabled = true; p.autoHideTaskbar = true;

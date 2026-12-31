@@ -47,16 +47,16 @@ int main() {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     // A separate desktop keeps EnumWindows()/ManagerCeiling() from seeing the
     // running Lume manager or the real Dock.
-    HDESK desktop = CreateDesktopW(L"LumeDockLayerProbe", nullptr, nullptr, 0,
+    HDESK desktop = CreateDesktopW(L"silent0flame.verse.DockLayerProbe", nullptr, nullptr, 0,
                                    GENERIC_ALL, nullptr);
     Check(desktop != nullptr, "create isolated desktop");
     Check(SetThreadDesktop(desktop), "switch probe thread to isolated desktop");
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 2;
 
     const HINSTANCE instance = GetModuleHandleW(nullptr);
-    Check(Register(L"LumeDockLayerHost", instance), "register host class");
+    Check(Register(L"silent0flame.verse.DockLayerHost", instance), "register host class");
     Check(Register(L"SHELLDLL_DefView", instance), "register shell view class");
-    Check(Register(L"LumeOriginalPageWindow", instance), "register manager class");
+    Check(Register(L"silent0flame.verse.OriginalPageWindow", instance), "register manager class");
 
     MONITORINFO monitor{};
     monitor.cbSize = sizeof(monitor);
@@ -64,14 +64,14 @@ int main() {
     const RECT& work = monitor.rcWork;
     const RECT& screen = monitor.rcMonitor;
 
-    HWND host = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"LumeDockLayerHost", L"",
+    HWND host = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"silent0flame.verse.DockLayerHost", L"",
                                 WS_POPUP, work.left, work.top, work.right - work.left, work.bottom - work.top,
                                 nullptr, nullptr, instance, nullptr);
     Check(host != nullptr, "create synthetic desktop host");
     CreateWindowExW(0, L"SHELLDLL_DefView", L"", WS_CHILD, 0, 0, 1, 1, host, nullptr, instance, nullptr);
     ShowWindow(host, SW_SHOWNOACTIVATE);
 
-    HWND manager = CreateWindowExW(0, L"LumeOriginalPageWindow", L"Lume probe manager",
+    HWND manager = CreateWindowExW(0, L"silent0flame.verse.OriginalPageWindow", L"Lume probe manager",
                                    WS_POPUP | WS_VISIBLE, screen.left, screen.top,
                                    screen.right - screen.left, screen.bottom - screen.top,
                                    nullptr, nullptr, instance, nullptr);
@@ -81,7 +81,7 @@ int main() {
     Check(IsWindowVisible(manager) && !IsIconic(manager), "manager is visible and not minimized");
 
     std::vector<Item> items{{Kind::Launchpad, {}, "Launchpad", false},
-                                  {Kind::Lume, {}, "Lume", true},
+                                  {Kind::Lume, {}, "verse", true},
                                   {Kind::Pinned, "C:\\Apps\\a.exe", "A", false}};
     DockWindow dock(instance, {});
     Check(dock.Show(items, false), "show Dock in isolated desktop");

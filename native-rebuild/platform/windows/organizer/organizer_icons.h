@@ -34,7 +34,10 @@ public:
     // bitmap. Completed paths keep only one bitmap, not one per historical DPI.
     // Input order is load priority. Recent mode retains up to the larger of
     // MaxIconPaths and the current request count. Current paths cannot be evicted.
-    bool SetPaths(const std::vector<std::wstring>&,Notify,unsigned pixelSize=64);
+    // Optional: store compressible images beyond the hot prefix losslessly.
+    // Find still returns the original dimensions and every pixel immediately.
+    bool SetPaths(const std::vector<std::wstring>&,Notify,unsigned pixelSize=64,
+                  std::size_t hotPrefix=static_cast<std::size_t>(-1));
     // Explicit owner polling: two delayed recovery batches, then stop until
     // the wanted paths/DPI change. Successful icons are never re-extracted.
     bool RetryMissing();

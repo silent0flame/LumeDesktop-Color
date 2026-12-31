@@ -104,7 +104,7 @@ int StalledInitializationHost() {
     return 13;
 }
 void AtomicCreationCrashRegression(const std::filesystem::path& executable,const std::filesystem::path& directory) {
-    const auto name=L"Local\\Lume.Minimize.AtomicFixture."+std::to_wstring(GetCurrentProcessId())+
+    const auto name=L"Local\\silent0flame.verse.Minimize.AtomicFixture."+std::to_wstring(GetCurrentProcessId())+
         L"."+std::to_wstring(GetTickCount64());
     HANDLE mapping=CreateFileMappingW(INVALID_HANDLE_VALUE,nullptr,PAGE_READWRITE,0,sizeof(AtomicCreationState),name.c_str());
     auto* state=mapping ? static_cast<AtomicCreationState*>(
@@ -140,12 +140,12 @@ void AtomicCreationCrashRegression(const std::filesystem::path& executable,const
 }
 void InitializationOwnerCrashRegression(const std::filesystem::path& executable) {
     const auto directory=std::filesystem::temp_directory_path()/
-        (L"LumeMinimizeInitialization-"+std::to_wstring(GetCurrentProcessId())+L"-"+
+        (L"silent0flame.verse.MinimizeInitialization-"+std::to_wstring(GetCurrentProcessId())+L"-"+
          std::to_wstring(GetTickCount64()));
     std::error_code error;
     Check(std::filesystem::create_directory(directory,error),"create isolated initialization fixture");
-    const auto fixture=directory/(L"LumeMinimizeHost"+std::to_wstring(NativeBits)+L".exe");
-    const auto library=directory/(L"LumeMinimizeHook"+std::to_wstring(NativeBits)+L".dll");
+    const auto fixture=directory/(L"verseMinimizeHost"+std::to_wstring(NativeBits)+L".exe");
+    const auto library=directory/(L"verseMinimizeHook"+std::to_wstring(NativeBits)+L".dll");
     Check(CopyFileW(executable.c_str(),fixture.c_str(),TRUE),"copy non-graphical owned Host fixture");
     HANDLE placeholder=CreateFileW(library.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
     Check(placeholder!=INVALID_HANDLE_VALUE,"create fixture-only payload sentinel");
@@ -459,7 +459,7 @@ LRESULT CALLBACK Fixture(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
                 ShowWindow(hwnd,SW_RESTORE);
                 break;
             case 16: {
-                const auto auxiliary=CreateWindowExW(0,L"LumeMinimizeFixture",L"Lume auxiliary window",
+                const auto auxiliary=CreateWindowExW(0,L"silent0flame.verse.MinimizeFixture",L"Lume auxiliary window",
                     WS_OVERLAPPEDWINDOW,205,155,600,420,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
                 if (!auxiliary) return 0;
                 SetPropW(auxiliary,AuxiliaryWindow,LongToHandle(1));
@@ -479,7 +479,7 @@ LRESULT CALLBACK Fixture(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
             case 9: {
                 wchar_t title[256]{};GetWindowTextW(hwnd,title,256);
                 const auto nextTitle=std::wstring(title)+(l<0 ? L" blank" : L" launch");
-                HWND next=CreateWindowExW(0,L"LumeMinimizeFixture",nextTitle.c_str(),l ? WS_POPUP : WS_OVERLAPPEDWINDOW,
+                HWND next=CreateWindowExW(0,L"silent0flame.verse.MinimizeFixture",nextTitle.c_str(),l ? WS_POPUP : WS_OVERLAPPEDWINDOW,
                     210,170,600,420,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
                 SetWindowLongPtrW(next,GWLP_USERDATA,l);
                 if (l>0) SetTimer(next,FirstPaintTimer,static_cast<UINT>(l),nullptr);
@@ -496,7 +496,7 @@ LRESULT CALLBACK Fixture(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
 }
 int Child(const wchar_t* title) {
     WNDCLASSW wc{};wc.lpfnWndProc=Fixture;wc.hInstance=GetModuleHandleW(nullptr);
-    wc.lpszClassName=L"LumeMinimizeFixture";RegisterClassW(&wc);
+    wc.lpszClassName=L"silent0flame.verse.MinimizeFixture";RegisterClassW(&wc);
     HWND hwnd=CreateWindowExW(0,wc.lpszClassName,title,WS_OVERLAPPEDWINDOW,
         180,140,600,420,nullptr,nullptr,wc.hInstance,nullptr);
     if (!hwnd) return 2;
@@ -507,7 +507,7 @@ int Child(const wchar_t* title) {
 }
 int wmain(int argc,wchar_t** argv) {
     const auto executable=Executable();
-    if (argc==1 && executable.filename()==L"LumeMinimizeHost"+std::to_wstring(NativeBits)+L".exe")
+    if (argc==1 && executable.filename()==L"verseMinimizeHost"+std::to_wstring(NativeBits)+L".exe")
         return StalledInitializationHost();
     const bool atomicOwner=argc==4 && std::wstring(argv[1])==L"--atomic-owner";
     if (atomicOwner || (argc==3 && std::wstring(argv[1])==L"--initialization-owner")) {
@@ -584,7 +584,7 @@ int wmain(int argc,wchar_t** argv) {
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
     HWND target=nullptr;
-    Check(Until([&]{target=FindWindowW(L"LumeMinimizeFixture",title.c_str());return target!=nullptr;}),
+    Check(Until([&]{target=FindWindowW(L"silent0flame.verse.MinimizeFixture",title.c_str());return target!=nullptr;}),
           "fixture window appears");
     DWORD targetPid=0;const DWORD tid=GetWindowThreadProcessId(target,&targetPid);
     Check(targetPid==pi.dwProcessId && targetPid!=GetCurrentProcessId(),"fixture is another process");
@@ -660,7 +660,7 @@ int wmain(int argc,wchar_t** argv) {
                 const auto current=Read(shared->dockFrames);
                 if (current!=previous) {
                     if (action==9 && previous==first) {
-                        const auto next=FindWindowW(L"LumeMinimizeFixture",(title+L" launch").c_str());
+                        const auto next=FindWindowW(L"silent0flame.verse.MinimizeFixture",(title+L" launch").c_str());
                         Check(next && !GetWindowLongPtrW(next,GWLP_USERDATA),"wait for actual first content");
                     }
                     const auto now=Timer::now();
@@ -673,7 +673,7 @@ int wmain(int argc,wchar_t** argv) {
                                 std::cout<<"mid-frame neck/shoulder="<<shape.neckRatio
                                          <<" deviation from straight sides="<<shape.curvature<<std::endl;
                                 pixelSeen=shape.neckRatio<.36 && shape.curvature>.065;
-                                HWND overlay=FindWindowW(dock_genie::OverlayClass,L"LumeDockGenie");
+                                HWND overlay=FindWindowW(dock_genie::OverlayClass,L"silent0flame.verse.DockGenie");
                                 testedHit=overlay && WindowFromPhysicalPoint(shape.interior)!=overlay;
                             }
                         }
@@ -801,7 +801,7 @@ int wmain(int argc,wchar_t** argv) {
         const auto launches=Read(shared->launched);
         Check(publisher.RecordClick(clickProgram,0,anchor),"record Dock click for delayed first paint");
         play(9,"first-show after delayed first paint");
-        const auto launch=FindWindowW(L"LumeMinimizeFixture",(title+L" launch").c_str());
+        const auto launch=FindWindowW(L"silent0flame.verse.MinimizeFixture",(title+L" launch").c_str());
         DWORD cloak=99;
         Check(GetPropW(launch,FirstShowCloaked)==LongToHandle(1) &&
               SUCCEEDED(DwmGetWindowAttribute(launch,DWMWA_CLOAKED,&cloak,sizeof(cloak))) &&
@@ -811,7 +811,7 @@ int wmain(int argc,wchar_t** argv) {
         Check(PostMessageW(target,Action,9,-1),"show window that supplies only blank captures");
         Check(Until([&]{return Read(shared->failed)>failed && !ActiveWorkers(*shared);}),
               "blank launch expires");
-        const auto blank=FindWindowW(L"LumeMinimizeFixture",(title+L" blank").c_str());
+        const auto blank=FindWindowW(L"silent0flame.verse.MinimizeFixture",(title+L" blank").c_str());
         Check(IsWindowVisible(blank) && GetPropW(blank,FirstShowCloaked)==LongToHandle(1) &&
               SUCCEEDED(DwmGetWindowAttribute(blank,DWMWA_CLOAKED,&cloak,sizeof(cloak))) &&
               !cloak && Read(shared->dockFrames)==frames,"blank launch hands off to the visible native window without replay");

@@ -55,7 +55,7 @@ enum class MenuAction { SelectAll, Deactivate, ReleaseCapture, DestroyEditor };
 MenuAction menuAction=MenuAction::SelectAll;
 BOOL CALLBACK DriveMenu(HWND window,LPARAM){
     wchar_t name[64]{};GetClassNameW(window,name,64);
-    if(wcscmp(name,L"LumeWidgetMenuWindow")!=0||GetWindowThreadProcessId(window,nullptr)!=GetCurrentThreadId())return TRUE;
+    if(wcscmp(name,L"silent0flame.verse.WidgetMenuWindow")!=0||GetWindowThreadProcessId(window,nullptr)!=GetCurrentThreadId())return TRUE;
     menuSeen=true;menuKeptFocus=GetFocus()==menuEditor;
     if(menuAction==MenuAction::Deactivate){PostMessageW(window,WM_ACTIVATEAPP,FALSE,0);return FALSE;}
     if(menuAction==MenuAction::ReleaseCapture){ReleaseCapture();return FALSE;}
@@ -67,7 +67,7 @@ void CheckMenu(HWND edit,MenuAction action=MenuAction::SelectAll){
     menuAction=action;
     std::cout<<"menu lifecycle "<<static_cast<int>(action)<<std::endl;
     menuEditor=edit;menuSeen=false;menuKeptFocus=false;SetFocus(edit);SendMessageW(edit,EM_SETSEL,0,0);
-    const auto timer=SetTimer(nullptr,0,30,MenuTimer);const auto watchdog=SetTimer(nullptr,0,10000,[](HWND,UINT,UINT_PTR id,DWORD){KillTimer(nullptr,id);EnumThreadWindows(GetCurrentThreadId(),[](HWND window,LPARAM)->BOOL{wchar_t name[64]{};GetClassNameW(window,name,64);if(wcscmp(name,L"LumeWidgetMenuWindow")==0)PostMessageW(window,WM_CANCELMODE,0,0);return TRUE;},0);Check(false,"menu lifecycle completed before watchdog");});
+    const auto timer=SetTimer(nullptr,0,30,MenuTimer);const auto watchdog=SetTimer(nullptr,0,10000,[](HWND,UINT,UINT_PTR id,DWORD){KillTimer(nullptr,id);EnumThreadWindows(GetCurrentThreadId(),[](HWND window,LPARAM)->BOOL{wchar_t name[64]{};GetClassNameW(window,name,64);if(wcscmp(name,L"silent0flame.verse.WidgetMenuWindow")==0)PostMessageW(window,WM_CANCELMODE,0,0);return TRUE;},0);Check(false,"menu lifecycle completed before watchdog");});
     SendMessageW(edit,WM_CONTEXTMENU,reinterpret_cast<WPARAM>(edit),MAKELPARAM(-1,-1));KillTimer(nullptr,timer);
     KillTimer(nullptr,watchdog);
     if(action==MenuAction::DestroyEditor){

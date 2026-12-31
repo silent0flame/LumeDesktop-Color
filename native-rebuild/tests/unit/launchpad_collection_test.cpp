@@ -1,4 +1,5 @@
 #include "platform/windows/dock/launchpad_window.h"
+#include "platform/windows/lume_window_ids.h"
 #include <objbase.h>
 #include <windowsx.h>
 #include <algorithm>
@@ -10,6 +11,7 @@
 #include <map>
 #include <set>
 #include <chrono>
+#include <stdexcept>
 
 using namespace lume::platform::windows;
 using lume::dock::Entry;
@@ -17,7 +19,16 @@ namespace {
 void Check(bool ok,const char* reason){if(!ok){std::cerr<<"FAIL: "<<reason<<'\n';std::exit(1);}}
 void Pump(DWORD ms=0){
     const auto end=GetTickCount64()+ms;
-    do{MSG m{};while(PeekMessageW(&m,nullptr,0,0,PM_REMOVE)){TranslateMessage(&m);DispatchMessageW(&m);}if(ms)Sleep(2);}
+    do{
+        MSG m{};
+        while(PeekMessageW(&m,nullptr,0,0,PM_REMOVE)){
+            TranslateMessage(&m);DispatchMessageW(&m);
+            // A slow animation can queue the next frame before dispatch returns.
+            // Stop in time to reverse the close even when the queue never empties.
+            if(ms&&GetTickCount64()>=end)return;
+        }
+        if(ms)Sleep(2);
+    }
     while(GetTickCount64()<end);
 }
 // Fixture-only: user activity must not dismiss synthetic pointer sequences.
@@ -75,6 +86,219 @@ void SaveFrame(LaunchpadWindow& pad,const wchar_t* name){
     file.write(reinterpret_cast<const char*>(frame.pixels.data()),static_cast<std::streamsize>(frame.pixels.size()*sizeof(std::uint32_t)));
     Check(static_cast<bool>(file),"retained foreground preview is written completely");
 }
+struct DesktopEvents {
+    HWND owner=nullptr;
+    UINT changed=0;
+    unsigned registrations=0,cancellations=0;
+    std::weak_ptr<int> subscription;
+    LaunchpadPorts::DesktopWatch Watch(){
+        return [this](HWND hwnd,UINT message){
+            Check(!owner&&subscription.expired()&&IsWindow(hwnd)&&message,"one live desktop subscription");
+            const auto token=std::make_shared<int>(0);
+            subscription=token;
+            owner=hwnd;changed=message;++registrations;
+            return [this,hwnd,token]{
+                Check(owner==hwnd&&subscription.lock()==token,"cancel the active subscription exactly once");
+                owner=nullptr;++cancellations;
+            };
+        };
+    }
+    bool Notify()const{return owner&&PostMessageW(owner,changed,0,0);}
+    bool Idle()const{return !owner&&subscription.expired()&&registrations==cancellations;}
+};
+void CheckHiddenFrames(){
+    // Only the drawing canvas can keep this synthetic icon alive between paints.
+    std::weak_ptr<const WidgetBitmap> icon;
+    DesktopEvents events;
+    LaunchpadPorts ports;
+    ports.watchDesktop=events.Watch();
+    ports.entries=[] {return std::vector<Entry>{{"C:\\Fixture\\app.exe","App",false}};};
+    ports.icon=[&](const std::string&){
+        auto image=std::make_shared<WidgetBitmap>(WidgetBitmap{32,32,std::vector<std::uint32_t>(32*32,0xff40a0ee)});
+        icon=image;
+        return image;
+    };
+    LaunchpadWindow pad(GetModuleHandleW(nullptr),std::move(ports));
+    constexpr auto edge=lume::dock::Edge::Bottom;
+    Check(pad.Prepare({},false,edge,true),"hidden launchpad prepares");
+    Check(!events.registrations,"hidden preparation does not subscribe");
+    const HWND owner=pad.Handle(),edit=pad.SearchHandle();
+    Check(owner&&edit&&!IsWindowVisible(owner)&&!IsWindowVisible(edit)&&pad.PageEntries().size()==1&&
+          icon.expired()&&pad.ContentSnapshot().pixels.empty(),"initial preparation keeps input and inventory without panel frames");
+    Check(pad.Show({},false,edge,true),"first show after hidden prepare");
+    pad.Settle();
+    const auto width=pad.ContentSnapshot().width;
+    Check(width&&!icon.expired()&&pad.SearchHandle()==edit,"first show rebuilds the foreground and reuses the native edit");
+    pad.Hide();pad.Settle();
+    Check(!icon.expired()&&!pad.Visible(),"completed close keeps a short reuse interval");
+    Check(pad.Show({},false,edge,true),"reopen before queued rewarm");
+    pad.Settle();Pump(50);
+    constexpr UINT_PTR frameReleaseTimer=0x7a8;
+    SendMessageW(owner,WM_TIMER,frameReleaseTimer,0);
+    Check(pad.Visible()&&!icon.expired()&&pad.ContentSnapshot().width==width,"stale timer and rewarm leave reopened content intact");
+    SendMessageW(owner,WM_DPICHANGED,0,0);
+    Pump(50);
+    SendMessageW(owner,WM_TIMER,frameReleaseTimer,0);
+    Check(!pad.Visible()&&!icon.expired(),"a queued timer from the previous close cannot expire the next interval");
+    const auto deadline=GetTickCount64()+2500;
+    while(!icon.expired()&&GetTickCount64()<deadline)Pump(20);
+    Check(icon.expired()&&pad.ContentSnapshot().pixels.empty()&&pad.SearchHandle()==edit&&IsWindow(edit),
+          "idle close releases the canvas and bitmap after rewarm but preserves the edit");
+    Check(events.Idle()&&events.registrations==2&&!events.Notify(),"idle rewarm leaves no desktop subscription");
+    Check(pad.SetAppearance(80,100)&&pad.Show({},false,edge,true),"resize and reopen after idle release");
+    pad.Settle();
+    RECT client{};GetClientRect(owner,&client);
+    const auto frame=pad.ContentSnapshot();
+    Check(frame.width==static_cast<unsigned>(client.right)&&frame.height==static_cast<unsigned>(client.bottom)&&
+          frame.pixels.size()==static_cast<std::size_t>(frame.width)*frame.height&&!icon.expired(),
+          "recreated pixels cover the current window");
+    pad.Hide();pad.Settle();pad.Stop();Pump(30);
+    Check(!pad.Handle()&&!pad.SearchHandle()&&icon.expired()&&pad.ContentSnapshot().pixels.empty(),
+          "stop releases immediately with rewarm and frame expiry pending");
+    Check(pad.Show({},false,edge,true),"show after stop");
+    pad.Settle();pad.Hide();pad.Settle();
+    Check(!icon.expired()&&DestroyWindow(pad.Handle()),"destroy hidden owner before frame expiry");
+    Check(!pad.Handle()&&icon.expired()&&pad.ContentSnapshot().pixels.empty(),
+          "destroying the timer owner also releases its hidden frames");
+    pad.Stop();
+    Check(events.Idle(),"hidden frame test releases every subscription");
+}
+void CheckDesktopNotifications(){
+    DesktopEvents events;
+    unsigned reads=0;
+    LaunchpadPorts ports;
+    ports.watchDesktop=events.Watch();
+    ports.entries=[&]{++reads;return std::vector<Entry>{};};
+    const auto show=[](LaunchpadWindow& pad){
+        Check(pad.Show({},false,lume::dock::Edge::Bottom,true),"notification fixture opens");
+        pad.Settle();
+    };
+    LaunchpadWindow other(GetModuleHandleW(nullptr),ports);
+    Check(other.Prepare({},false,lume::dock::Edge::Bottom,true),"create an independent hidden notification owner");
+    LaunchpadWindow pad(GetModuleHandleW(nullptr),ports);
+    show(pad);show(pad);
+    const auto owner=pad.Handle();
+    const auto changed=events.changed;
+    Check(events.owner==owner&&events.registrations==1,"repeated show reuses the same subscription");
+    const auto previous=reads;
+    SendMessageW(owner,changed,0,0);
+    Check(SetPropW(owner,lume::window_ids::LayerSuppressedProp,reinterpret_cast<HANDLE>(1))!=FALSE,"suppress launchpad");
+    SendMessageW(owner,WM_CANCELMODE,0,0);
+    RemovePropW(owner,lume::window_ids::LayerSuppressedProp);
+    SendMessageW(owner,changed,0,0);Pump(400);
+    Check(!pad.Visible()&&reads==previous&&events.Idle(),"suppression cancels pending refresh and ignores later notifications");
+    show(pad);
+    constexpr UINT unrelated=WM_APP+0x4e2;
+    Check(PostMessageW(owner,unrelated,0,0),"queue an unrelated message");
+    Check(PostMessageW(other.Handle(),changed,0,0),"queue the same message for another instance");
+    Check(events.Notify(),"queue a notification before reversing a close");
+    pad.Hide();
+    MSG pending{};
+    Check(PeekMessageW(&pending,owner,unrelated,unrelated,PM_REMOVE)&&pending.message==unrelated,
+          "cancellation preserves unrelated messages");
+    Check(PeekMessageW(&pending,other.Handle(),changed,changed,PM_REMOVE)&&pending.hwnd==other.Handle(),
+          "cancellation preserves another instance's queued notification");
+    other.Stop();
+    show(pad);
+    const auto afterReopen=reads;
+    Pump(400);
+    Check(events.owner==owner&&reads==afterReopen,"an old queued notification cannot refresh a new subscription");
+    Check(events.Notify()&&DestroyWindow(owner),"destroy with a queued notification");
+    Check(events.Idle()&&!events.Notify(),"destroy immediately cancels the subscription");
+    const auto atDestroy=reads;
+    pad.Stop();pad.Stop();Pump(400);
+    Check(!pad.Handle()&&reads==atDestroy,"stale notifications cannot refresh a destroyed owner");
+    LaunchpadWindow replacement(GetModuleHandleW(nullptr),ports);
+    show(replacement);
+    const auto beforeRefresh=reads;
+    Check(events.owner==replacement.Handle()&&events.Notify()&&events.Notify(),"send a synthetic burst to the new owner");
+    Pump(400);
+    Check(replacement.Visible()&&reads==beforeRefresh+1,"replacement owner coalesces and refreshes its synthetic inventory");
+    PostQuitMessage(37);
+    replacement.Stop();
+    Check(PeekMessageW(&pending,nullptr,WM_QUIT,WM_QUIT,PM_REMOVE)&&pending.message==WM_QUIT&&pending.wParam==37,
+          "cancellation preserves quit and its exit code");
+    Check(events.Idle()&&events.registrations==4,"all four subscriptions were cancelled");
+}
+void CheckDesktopWatchFailures(){
+    DesktopEvents events;
+    unsigned attempts=0;
+    LaunchpadWindow* active=nullptr;
+    LaunchpadPorts ports;
+    ports.entries=[] {return std::vector<Entry>{};};
+    ports.watchDesktop=[&](HWND hwnd,UINT message)->std::function<void()>{
+        if(++attempts==1)return {};
+        if(attempts==2)throw std::runtime_error("subscription failed");
+        auto cancel=events.Watch()(hwnd,message);
+        return [&,cancel]{
+            cancel();
+            active->Stop();
+            throw std::runtime_error("cancellation failed");
+        };
+    };
+    LaunchpadWindow pad(GetModuleHandleW(nullptr),std::move(ports),LaunchpadWindow::Presentation::CollectionPopup);
+    active=&pad;
+    for(unsigned attempt=1;attempt<=3;++attempt){
+        Check(pad.Show({},false,lume::dock::Edge::Bottom,true),"failed subscription does not prevent showing a popup");
+        pad.Settle();
+        Check(attempts==attempt&&(attempt<3?events.Idle():events.owner==pad.Handle()),"show retries only the injected source");
+    }
+    pad.Stop();pad.Stop();
+    Check(!pad.Handle()&&events.Idle()&&events.cancellations==1,"reentrant throwing cancellation is disarmed before Stop");
+}
+void CheckDesktopWatchGenerations(){
+    DesktopEvents events;
+    unsigned reads=0;
+    LaunchpadWindow* active=nullptr;
+    LaunchpadPorts ports;
+    ports.entries=[&]{++reads;return std::vector<Entry>{};};
+    ports.watchDesktop=[&](HWND hwnd,UINT message){
+        auto cancel=events.Watch()(hwnd,message);
+        if(events.registrations==1){
+            Check(events.Notify(),"post a change before registration returns");
+            active->Hide();
+        }
+        return cancel;
+    };
+    LaunchpadWindow pad(GetModuleHandleW(nullptr),std::move(ports));
+    active=&pad;
+    const auto show=[&]{
+        Check(pad.Show({},false,lume::dock::Edge::Bottom,true),"show for desktop subscription generation");
+        pad.Settle();
+    };
+    show();
+    const auto owner=pad.Handle();
+    Check(!pad.Visible()&&events.Idle(),"synchronous close cancels the just-created subscription");
+    show();
+    const auto reopened=reads;
+    Pump(420);
+    Check(events.owner==owner&&reads==reopened,"changes posted during cancelled registration cannot escape to a new watch");
+    for(bool overlap:{false,true}){
+        SendMessageW(owner,events.changed,0,0);
+        // Peek without removing forces Windows to queue a real WM_TIMER.
+        MSG queued{};
+        const auto deadline=GetTickCount64()+2000;
+        while(!PeekMessageW(&queued,owner,WM_TIMER,WM_TIMER,PM_NOREMOVE)&&GetTickCount64()<deadline)Sleep(5);
+        Check(queued.hwnd==owner&&queued.message==WM_TIMER,"materialize refresh timer before hiding");
+        pad.Hide();show();
+        const auto before=reads;
+        Check(events.owner==owner,"new subscription reuses the same HWND");
+        if(overlap)SendMessageW(owner,events.changed,0,0);
+        MSG stale{};
+        Check(PeekMessageW(&stale,owner,WM_TIMER,WM_TIMER,PM_REMOVE)&&stale.wParam==queued.wParam,
+              "old timer remains queued across the close");
+        DispatchMessageW(&stale);
+        Check(reads==before,"stale timer does not refresh the reopened panel");
+        Pump(420);
+        Check(reads==before+(overlap?1u:0u),"old timer neither refreshes nor cancels a newly scheduled refresh");
+        const auto fresh=reads;
+        Check(events.Notify()&&events.Notify(),"notify the new subscription");
+        Pump(420);
+        Check(reads==fresh+1,"new subscription still coalesces each burst into exactly one read");
+    }
+    pad.Stop();
+    Check(events.Idle()&&events.cancellations==4,"all desktop generations cancelled once");
+}
 }
 int main(){
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -90,7 +314,9 @@ int main(){
         const auto previous=entries;entries.clear();
         for(const auto& path:order)for(const auto& entry:previous)if(entry.path==path){entries.push_back(entry);break;}
     };
+    DesktopEvents events;
     LaunchpadPorts ports;
+    ports.watchDesktop=events.Watch();
     ports.entries=[&]{
         flat[0].previewPaths.clear();
         for(std::size_t i=0;i<std::min<std::size_t>(4,members.size());++i)flat[0].previewPaths.push_back(members[i].path);
@@ -324,12 +550,14 @@ int main(){
     SetWindowTextW(retainedEdit,L"App");Pump(30);
     SaveFrame(pad,L"before-close.bmp");
     const auto closeFrom=pad.Presence();pad.Hide();
+    Check(events.Idle(),"closing cancels notifications before reversal");
     Check(pad.SearchHandle()==retainedEdit&&!IsWindowVisible(retainedEdit)&&(!animations||IsWindowVisible(pad.Handle())),
           "live EDIT yields to retained text while the launchpad is still visibly closing");
     Pump(45);SaveFrame(pad,L"closing-motion.bmp");
     Check(!animations||pad.Presence()<closeFrom,"closing progresses with real display frame messages");
     // Reverse a close, then complete another close and a fresh open.
     Check(pad.Show({},true),"rapid close-open reversal succeeds");Pump(700);
+    Check(events.owner==pad.Handle(),"reversal restores one desktop subscription");
     wchar_t reversedText[16]{};GetWindowTextW(retainedEdit,reversedText,16);
     Check(pad.Visible()&&IsWindowVisible(retainedEdit)&&std::wstring(reversedText)==L"App",
           "reversal preserves query and restores input without another EDIT");
@@ -348,5 +576,7 @@ int main(){
                  <<" p95="<<frameCosts[(frameCosts.size()-1)*95/100]<<" max="<<frameCosts.back()
                  <<" samples="<<frameCosts.size()<<" collection open ms="<<collectionCost<<'\n';
     }
-    pad.Stop();CoUninitialize();std::cout<<"launchpad collection interactions passed\n";
+    pad.Stop();Check(events.Idle(),"all launchpad subscriptions cancelled");
+    CheckHiddenFrames();CheckDesktopNotifications();CheckDesktopWatchFailures();CheckDesktopWatchGenerations();
+    CoUninitialize();std::cout<<"launchpad collection interactions passed\n";
 }

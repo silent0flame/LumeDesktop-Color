@@ -166,11 +166,11 @@ function detailControls(state,item) {
     ${button("openEngine",display?.openingEngine?t("正在切换…","Switching…"):t("用 Wallpaper Engine 打开","Open in Wallpaper Engine"),
       item.id,monitor===null||display?.openingEngine?"disabled":"")}
     ${!mine&&display?.wallpaperId&&!display.openingEngine?button("stop",
-      t("停止此屏幕的 Lume 壁纸","Stop Lume on this display"),display.id,"data-folder-release"):""}
+      t("停止此屏幕的 verse 壁纸","Stop verse on this display"),display.id,"data-folder-release"):""}
     </div><p>${!folders.engineRunning?t("如未启动 Wallpaper Engine，请先启动再刷新。","Start Wallpaper Engine and refresh if needed."):
       manual?t("请选择与上方显示器对应的 WE 屏幕。","Match the selected display to its WE screen."):
       t("已匹配所选显示器。","The selected display is matched.")}
-    ${display?.wallpaperId?t("打开命令成功发送后，仅停止此屏幕的 Lume 壁纸和轮换。","Once the command succeeds, only this display’s Lume wallpaper and shuffle will stop."):""}</p>`:"";
+    ${display?.wallpaperId?t("打开命令成功发送后，仅停止此屏幕的 verse 壁纸和轮换。","Once the command succeeds, only this display’s verse wallpaper and shuffle will stop."):""}</p>`:"";
   return `<div class="folder-title"><h2>${h(item.title)}</h2>${star(item.id,folders.favorites.includes(item.id))}</div>
     <small>${kindName(item.kind)} · ${wallpaperBytes(item.bytes)} · ${h(folders.roots.find(r=>r.id===item.rootId)?.name||"")}</small>
     ${player}${engine}

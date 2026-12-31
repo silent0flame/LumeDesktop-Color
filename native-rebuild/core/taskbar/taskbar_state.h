@@ -24,7 +24,8 @@ enum class Error {
     CoreRestartRequired, CoreAttachTimeout, CoreEffectUnconfirmed, CoreFailure
 };
 inline bool RequiresExplicitRetry(Error error) {
-    return error == Error::FrameworkInstall || error == Error::CoreAccessDenied ||
+    return error == Error::MissingPayload || error == Error::PayloadIntegrity ||
+           error == Error::FrameworkInstall || error == Error::CoreAccessDenied ||
            error == Error::CoreRestartRequired || error == Error::CoreAttachTimeout ||
            error == Error::CoreFailure;
 }

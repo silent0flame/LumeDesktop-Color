@@ -1,3 +1,5 @@
+> Historical Lume provenance only. verse ships no taskbar binaries, images, runtime libraries or AppX packages. For the optional private x64 import see [OPTIONAL-RUNTIMES.txt](../../../packaging/optional-runtimes/OPTIONAL-RUNTIMES.txt). The original, hash-pinned notices and licenses accompany the user's own copy.
+
 # Lume Taskbar Core source
 
 Lume Taskbar Core is built from TranslucentTB 2026.2 under GPL-3.0.

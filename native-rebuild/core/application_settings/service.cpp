@@ -81,8 +81,11 @@ bool Service::Restore() {
         if (kind == StartupEntryKind::Foreign || kind == StartupEntryKind::OtherInstallation) {
             Fail("autostart-conflict");
             startupOk = false;
-        } else if (initializeAutostart_ || kind == StartupEntryKind::Legacy ||
-                   (!autostartIntent_ && kind == StartupEntryKind::Current)) {
+        } else if (kind == StartupEntryKind::Legacy ||
+                   (!initializeAutostart_ && !autostartIntent_ && kind == StartupEntryKind::Current)) {
+            // A fresh archive never opts into startup. Preserve an existing
+            // private entry if its preferences were independently removed.
+            if (initializeAutostart_) autostartIntent_ = true;
             startupOk = ApplyAutostart(autostartIntent_, true);
         }
     }

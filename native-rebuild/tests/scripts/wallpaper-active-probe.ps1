@@ -1,5 +1,5 @@
 param(
-    [string]$InstallDirectory = 'D:\lume',
+    [Parameter(Mandatory)][string]$InstallDirectory,
     [string]$VideoPath,
     [string]$OutputDirectory = [Environment]::GetFolderPath('Desktop')
 )
@@ -9,6 +9,8 @@ $ErrorActionPreference = 'Stop'
 # Runs only the specified installed mpv; only probe-owned processes may be killed.
 # No network access or upload. Does not replace the user's wallpaper.
 if (-not (Test-Path -LiteralPath $OutputDirectory -PathType Container)) { throw 'Output directory does not exist.' }
+$InstallDirectory = (Resolve-Path -LiteralPath $InstallDirectory).Path
+& (Join-Path $PSScriptRoot 'audit-wallpaper-validation-runtime.ps1') -InstallDirectory $InstallDirectory | Out-Null
 $nativeSource = @'
 using System;
 using System.Runtime.InteropServices;

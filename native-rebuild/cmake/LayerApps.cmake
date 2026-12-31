@@ -11,10 +11,10 @@ endif()
 
 # Metadata alone does not register identity. A trusted signed identity package
 # can be supplied to the installer for normal per-user registration.
-option(LUME_NOTIFICATION_IDENTITY "Build optional desktop notification identity metadata" ON)
+option(LUME_NOTIFICATION_IDENTITY "Build optional desktop notification identity metadata" OFF)
 if(WIN32 AND MSVC AND LUME_NOTIFICATION_IDENTITY)
-  set(LUME_NOTIFICATION_IDENTITY_NAME "Lume.Desktop.NotificationIdentity")
-  set(LUME_NOTIFICATION_IDENTITY_PUBLISHER "CN=LumeDesktop" CACHE STRING "Exact subject of the trusted notification identity signing certificate")
+  set(LUME_NOTIFICATION_IDENTITY_NAME "silent0flame.verse.Desktop.NotificationIdentity")
+  set(LUME_NOTIFICATION_IDENTITY_PUBLISHER "CN=verse" CACHE STRING "Exact subject of the trusted notification identity signing certificate")
   string(STRIP "${LUME_NOTIFICATION_IDENTITY_PUBLISHER}" lume_identity_publisher_trimmed)
   if(lume_identity_publisher_trimmed STREQUAL "")
     message(FATAL_ERROR "LUME_NOTIFICATION_IDENTITY_PUBLISHER must not be empty")
@@ -27,7 +27,7 @@ if(WIN32 AND MSVC AND LUME_NOTIFICATION_IDENTITY)
   set(LUME_NOTIFICATION_IDENTITY_PUBLISHER_JSON "${LUME_NOTIFICATION_IDENTITY_PUBLISHER}")
   string(REPLACE "\\" "\\\\" LUME_NOTIFICATION_IDENTITY_PUBLISHER_JSON "${LUME_NOTIFICATION_IDENTITY_PUBLISHER_JSON}")
   string(REPLACE "\"" "\\\"" LUME_NOTIFICATION_IDENTITY_PUBLISHER_JSON "${LUME_NOTIFICATION_IDENTITY_PUBLISHER_JSON}")
-  set(LUME_NOTIFICATION_IDENTITY_APP_ID "LumeShell")
+  set(LUME_NOTIFICATION_IDENTITY_APP_ID "verse")
   set(LUME_NOTIFICATION_IDENTITY_VERSION "${PROJECT_VERSION}.0")
   # An unchanged, already signed sparse identity can be reused for an unsigned
   # local installer. This is separate from all product/installer version fields.
@@ -79,7 +79,7 @@ target_link_libraries(LumeMusicHost PRIVATE lume-music-host-runtime lume-music-h
 target_link_libraries(LumeShell PRIVATE lume-native-clock)
 add_dependencies(LumeShell lume-material-dll)
 
-add_executable(LumeIconHost WIN32 platform/windows/organizer/organizer_icon_host.cpp)
+add_executable(LumeIconHost WIN32 platform/windows/organizer/organizer_icon_host.cpp platform/windows/lume_app.rc)
 target_include_directories(LumeIconHost PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(LumeIconHost PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00 WINVER=0x0A00)
 target_link_libraries(LumeIconHost PRIVATE shell32 windowscodecs ole32 uuid)
@@ -103,6 +103,26 @@ add_dependencies(LumeShell LumeMinimizeHost)
 add_custom_target(lume-taskbar-assets ALL
   COMMAND ${CMAKE_COMMAND}
     "-DTASKBAR_SOURCE=${lume_taskbar_source}"
+    "-DSTREAM_PLUGIN=$<TARGET_FILE:lume-mpv-stream>"
     -DTASKBAR_DESTINATION=${CMAKE_BINARY_DIR}/taskbar-runtime
     -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/StageTaskbar.cmake)
 add_dependencies(LumeShell lume-taskbar-assets)
+
+# Keep internal target names for existing test and dependency references.
+set_target_properties(LumeShell PROPERTIES OUTPUT_NAME verse)
+foreach(component IN ITEMS Launcher MusicHost SetupShutdown IconHost)
+  set_target_properties(Lume${component} PROPERTIES OUTPUT_NAME verse${component})
+endforeach()
+add_dependencies(LumeShell LumeMusicHost LumeIconHost)
+
+add_custom_target(verse-component-manifest
+  BYPRODUCTS "${CMAKE_BINARY_DIR}/generated/verse_component_manifest.h"
+  COMMAND ${CMAKE_COMMAND} "-DROOT=${CMAKE_BINARY_DIR}"
+    "-DSTREAM_PLUGIN=$<TARGET_FILE:lume-mpv-stream>"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/BuildComponentManifest.cmake"
+  VERBATIM)
+add_dependencies(verse-component-manifest LumeMusicHost LumeIconHost
+  lume-minimize-animation-payload lume-material-dll lume-ui-assets lume-mpv-stream)
+add_dependencies(LumeShell verse-component-manifest)
+target_include_directories(LumeShell PRIVATE "${CMAKE_BINARY_DIR}/generated")
+target_link_libraries(LumeShell PRIVATE lume-ui-integrity)

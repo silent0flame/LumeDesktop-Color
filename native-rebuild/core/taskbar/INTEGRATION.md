@@ -1,5 +1,18 @@
 # 任务栏透明模块接线说明
 
+## verse 0.0.1 的发布范围
+
+Windows 11 集成透明仅支持原生 x64 及用户主动导入的匹配组件。发布目录不含旧核心、第三方 DLL、AppX 和启动图。Windows 10 经典任务栏透明、自动隐藏、完全隐藏和 Dock 请求隐藏不依赖外部核心。缺少或损坏的载荷会返回明确错误，不自动重试，不使用旧缓存替代。
+
+- [自备说明](../../packaging/optional-runtimes/OPTIONAL-RUNTIMES.txt)与 [离线导入脚本](../../packaging/optional-runtimes/Import-Runtime.ps1)应和 verse.exe 放在同一目录，插件单独放在 wallpaper-runtime 中。发布构建要求干净的输出目录。
+- 仅从程序目录的 taskbar-runtime 校验固定清单、配置和 x64 文件。导入工具还核对并保留与该组件匹配的来源、许可和补丁。当前用户须已具备所需框架，宿主只查询框架状态。
+- 仅任务栏所有权互斥量与原版共用。窗口类和隐藏状态标记独立使用 silent0flame.verse。不要让多个美化工具同时控制任务栏。
+- 隔离测试可运行 lume-taskbar-payload-test（缺件和清单失败）、lume-taskbar-session-test 及 verse-optional-runtimes-test。显式将导入后的 x64 目录作为参数传给 lume-taskbar-payload-test --verify-x64 可核验缓存而不加载外部模块。不要用旧的双架构探针替代这个检查。
+
+## 原版集成记录
+
+以下为历史设计与验收记录，涉及双架构载荷、部署和路径的约定不适用于本版。
+
 当前实现范围为独立模块，宿主、桥接、UI、打包接线由主代理负责。
 
 - `taskbar::Preferences` 默认关闭组件，透明化默认开启，自动隐藏默认关闭；首次启用与恢复默认均使用此设置，已有保存值保持用户选择。

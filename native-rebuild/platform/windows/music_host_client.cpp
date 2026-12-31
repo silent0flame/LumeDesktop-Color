@@ -19,7 +19,7 @@ void* AsPointer(HANDLE value) {
 }
 
 std::wstring PipeName() {
-    return L"\\\\.\\pipe\\LumeMusic." + std::to_wstring(GetCurrentProcessId()) + L"." +
+    return L"\\\\.\\pipe\\silent0flame.verse.Music." + std::to_wstring(GetCurrentProcessId()) + L"." +
         std::to_wstring(GetTickCount64());
 }
 

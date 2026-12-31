@@ -36,7 +36,7 @@ HWND OwnWindow(const wchar_t* name,HWND owner=nullptr) {
     },reinterpret_cast<LPARAM>(&search));
     return search.result;
 }
-HWND Clock() { return OwnWindow(L"LumeNativeDesktopClock"); }
+HWND Clock() { return OwnWindow(L"silent0flame.verse.NativeDesktopClock"); }
 std::string Encoded(const settings::SettingsSnapshot& state,const settings::ClockSettings& clock) {
     settings::JsonSettingsCodec codec; std::string text;
     auto snapshot=state;
@@ -53,7 +53,7 @@ std::vector<HWND> NativeMenus(HWND owner) {
     EnumThreadWindows(GetCurrentThreadId(),[](HWND window,LPARAM value)->BOOL {
         auto& search=*reinterpret_cast<NativeMenuSearch*>(value);DWORD process=0;
         if(GetWindowThreadProcessId(window,&process)!=GetCurrentThreadId()||process!=GetCurrentProcessId())return TRUE;
-        wchar_t name[32]{};GetClassNameW(window,name,32);
+        wchar_t name[256]{};GetClassNameW(window,name,256);
         if(std::wcscmp(name,window_ids::WidgetMenuClass)||!IsWindowVisible(window))return TRUE;
         auto owner=GetWindow(window,GW_OWNER);
         while(owner&&owner!=search.owner)owner=GetWindow(owner,GW_OWNER);
@@ -118,7 +118,7 @@ void CALLBACK DrivePopup(HWND,UINT,UINT_PTR timer,DWORD) {
     auto& p=*activePopup;
     if(GetTickCount64()>p.deadline) {
         p.timedOut=true;KillTimer(nullptr,timer);CloseMenus(Clock());
-        for(const auto* name:{L"LumeWidgetColorPickerWindow",L"LumeWidgetPositionEditorWindow"}) {
+        for(const auto* name:{L"silent0flame.verse.WidgetColorPickerWindow",L"silent0flame.verse.WidgetPositionEditorWindow"}) {
             if(HWND window=OwnWindow(name)) PostMessageW(window,WM_CLOSE,0,0);
         }
         return;
@@ -141,7 +141,7 @@ void CALLBACK DrivePopup(HWND,UINT,UINT_PTR timer,DWORD) {
         if(p.childMovesRemaining){PostMenuKey(p.child,VK_DOWN);--p.childMovesRemaining;return;}
         PostMenuKey(p.child,VK_RETURN);p.submenuPending=false;p.stage=(p.color||p.position)?3:4;return;
     } else if(p.stage==3 && (p.color || p.position)) {
-        HWND editor=OwnWindow(p.color?L"LumeWidgetColorPickerWindow":L"LumeWidgetPositionEditorWindow",Clock());
+        HWND editor=OwnWindow(p.color?L"silent0flame.verse.WidgetColorPickerWindow":L"silent0flame.verse.WidgetPositionEditorWindow",Clock());
         if(!editor)return;
         if(p.editorActionPosted)return;
         if(p.color) {
@@ -173,7 +173,7 @@ void CALLBACK DrivePopup(HWND,UINT,UINT_PTR timer,DWORD) {
         }
         p.editorActionPosted=true;p.stage=4;
     } else if((p.color || p.position) && p.editorActionPosted) {
-        const auto editor=OwnWindow(p.color?L"LumeWidgetColorPickerWindow":L"LumeWidgetPositionEditorWindow",Clock());
+        const auto editor=OwnWindow(p.color?L"silent0flame.verse.WidgetColorPickerWindow":L"silent0flame.verse.WidgetPositionEditorWindow",Clock());
         if(!editor&&NativeMenus(Clock()).empty()){p.completed=true;KillTimer(nullptr,timer);}
     } else if(p.selectionPosted && NativeMenus(Clock()).empty()) {
         p.completed=true;KillTimer(nullptr,timer);
@@ -197,8 +197,8 @@ void Menu(PopupDriver action) {
                  <<" color="<<action.color<<" position="<<action.position<<" stage="<<action.stage
                  <<" remaining="<<action.childMovesRemaining<<" command="<<action.command<<'\n';
     Check(!action.timedOut && action.completed,"real menu/editor sequence completed before deadline");
-    Check(NativeMenus(Clock()).empty()&&!OwnWindow(L"LumeWidgetColorPickerWindow")&&
-          !OwnWindow(L"LumeWidgetPositionEditorWindow"),"menu and editors release their windows");
+    Check(NativeMenus(Clock()).empty()&&!OwnWindow(L"silent0flame.verse.WidgetColorPickerWindow")&&
+          !OwnWindow(L"silent0flame.verse.WidgetPositionEditorWindow"),"menu and editors release their windows");
     Check(GetCapture()==nullptr,"menu releases mouse capture");
 }
 std::filesystem::path Executable() {

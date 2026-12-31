@@ -24,8 +24,8 @@ bool SameExecutable(HWND target) {
 
 bool IsLoginActivationUri(std::wstring_view value) noexcept {
     if (value.size() > MaxCallbackCharacters) return false;
-    constexpr std::wstring_view prefix = L"lume://login?";
-    constexpr std::wstring_view slashPrefix = L"lume://login/?";
+    constexpr std::wstring_view prefix = L"silent0flame.verse://login?";
+    constexpr std::wstring_view slashPrefix = L"silent0flame.verse://login/?";
     if (value.substr(0, prefix.size()) != prefix && value.substr(0, slashPrefix.size()) != slashPrefix)
         return false;
     for (const auto ch : value) {

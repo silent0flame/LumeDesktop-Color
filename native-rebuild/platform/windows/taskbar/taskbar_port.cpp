@@ -47,18 +47,21 @@ bool Current(const taskbar::Appearance& saved) {
         taskbar::SameTarget(saved, current);
 }
 bool Conflict() {
-    DWORD session = 0; ProcessIdToSessionId(GetCurrentProcessId(), &session);
+    DWORD session = 0;
+    if (!ProcessIdToSessionId(GetCurrentProcessId(), &session)) return true;
     HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snapshot == INVALID_HANDLE_VALUE) return true;
     PROCESSENTRY32W entry{}; entry.dwSize = sizeof(entry); bool conflict = false;
-    for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry)) {
+    BOOL more = Process32FirstW(snapshot, &entry);
+    for (; more; more = Process32NextW(snapshot, &entry)) {
         if (_wcsicmp(entry.szExeFile, L"TranslucentTB.exe") &&
             _wcsicmp(entry.szExeFile, L"LumeTaskbarCore.exe")) continue;
         DWORD candidate = 0;
-        if (ProcessIdToSessionId(entry.th32ProcessID, &candidate) && candidate == session) {
+        if (!ProcessIdToSessionId(entry.th32ProcessID, &candidate) || candidate == session) {
             conflict = true; break;
         }
     }
+    if (!more && GetLastError() != ERROR_NO_MORE_FILES) conflict = true;
     CloseHandle(snapshot); return conflict;
 }
 }
@@ -69,17 +72,16 @@ struct WindowsTaskbarPort::Impl {
             std::atomic_bool recoveryCancellation{false};
             const auto& cancellation = recovery ? recoveryCancellation : cancel;
             const bool arm64 = mode == taskbar::Mode::Windows11Arm64;
+            if (arm64) return Error::Unsupported;
             const auto staged = StageTaskbarPayload(paths, arm64, cancellation, launch.executable);
             if (staged != Error::None) return staged;
             // The verified child overwrites a per-host report in place. Matching
             // child and Explorer identities reject content from earlier runs.
             launch.diagnosticsFile = paths.cacheRoot /
                 (L"core-status-" + std::to_wstring(GetCurrentProcessId()) + L".json");
-            // An already-installed core must still restore Explorer during
-            // shutdown. Missing-framework deployment, however, is cancellable:
-            // closing Lume must not begin or wait for a new installation.
-            if (recovery && QueryTaskbarFrameworks(arm64).Ready()) return Error::None;
-            return EnsureTaskbarFrameworks(launch.executable.parent_path() / L"frameworks", arm64, cancel);
+            // Imported AppX files remain part of the verified inventory.
+            // Only use pre-existing, healthy current-user registrations.
+            return QueryTaskbarFrameworks(arm64).Ready() ? Error::None : Error::FrameworkInstall;
         });
     }
     ~Impl() {
@@ -96,6 +98,8 @@ struct WindowsTaskbarPort::Impl {
         const bool alreadyOwned = ownership != nullptr;
         const auto fail = [&](Error error) { if (!alreadyOwned) Release(); return error; };
         if (!ownership) {
+            // Shared deliberately with legacy installations: Explorer has one
+            // taskbar per session, even when the two apps have separate data.
             HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\Lume.NativeTaskbar.Owner.v1");
             if (!mutex) return Error::Busy;
             const DWORD wait = WaitForSingleObject(mutex, 0);
@@ -120,13 +124,11 @@ struct WindowsTaskbarPort::Impl {
                 set = Function<Composition>(GetModuleHandleW(L"user32.dll"), "SetWindowCompositionAttribute");
                 if (!get || !set) return fail(Error::Unsupported);
             } else {
+                if (arm64) return fail(Error::Unsupported);
                 std::filesystem::path executable;
                 const auto error = StageTaskbarPayload(paths, arm64, cancel, executable);
                 if (error != Error::None) return fail(error);
-                // Framework installation runs on the taskbar worker for the
-                // actual launch user, before any appearance/recovery mutation.
-                const auto frameworks = EnsureTaskbarFrameworks(executable.parent_path() / L"frameworks", arm64, cancel);
-                if (frameworks != Error::None) return fail(frameworks);
+                if (!QueryTaskbarFrameworks(arm64).Ready()) return fail(Error::FrameworkInstall);
             }
         }
         return Error::None;

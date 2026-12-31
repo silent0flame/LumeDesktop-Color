@@ -316,11 +316,16 @@ bool MusicDesktopSession::Restore() {
     impl_->NotifyChanged();
     return ok;
 }
-void MusicDesktopSession::Update(const music::MusicSnapshot& snapshot, bool external) {
+bool MusicDesktopSession::ContentVisible() const {
+    return !impl_->stopped && impl_->controls.ContentVisible();
+}
+void MusicDesktopSession::Update(const music::MusicSnapshot& snapshot, bool external,
+                                 const std::shared_ptr<const platform::windows::WidgetBitmap>& externalCover) {
     if (!impl_->stopped) {
         impl_->controls.SetExternal(external);
-        impl_->controls.Update(snapshot);
-        impl_->NotifyChanged();
+        impl_->controls.Update(snapshot, externalCover);
+        // Display-only copies cannot change registration during playback.
+        if (impl_->options.mediaControls) impl_->NotifyChanged();
     }
 }
 std::optional<std::wstring> MusicDesktopSession::HandleMessage(const std::wstring& message) {

@@ -36,6 +36,7 @@ public:
 private:
   std::mutex mutex_;
   std::vector<std::weak_ptr<Subscription>> subscribers_;
+  std::atomic<bool> mayHaveSubscribers_{false};
 public:
   std::shared_ptr<Subscription> Subscribe(const std::shared_ptr<WakeSignal>& signal) {
     auto subscription = std::make_shared<Subscription>();
@@ -44,14 +45,18 @@ public:
     subscribers_.erase(std::remove_if(subscribers_.begin(), subscribers_.end(),
         [](const auto& subscriber) { return subscriber.expired(); }), subscribers_.end());
     subscribers_.push_back(subscription);
+    mayHaveSubscribers_ = true;
     return subscription;
   }
+  bool MayHaveSubscribers() const { return mayHaveSubscribers_.load(); }
   void Notify() {
+    if (!MayHaveSubscribers()) return;
     std::lock_guard<std::mutex> lock(mutex_);
     for (auto it = subscribers_.begin(); it != subscribers_.end();) {
       if (auto subscription = it->lock()) { subscription->signal->NotifyFrame(); ++it; }
       else it = subscribers_.erase(it);
     }
+    if (subscribers_.empty()) mayHaveSubscribers_ = false;
   }
 };
 

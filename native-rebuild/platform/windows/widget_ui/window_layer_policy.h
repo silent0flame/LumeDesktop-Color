@@ -173,8 +173,8 @@ inline void WantHidden(HWND window) {
 inline void RestoreDesktop(HWND window) {
     const auto found = windows.find(window);
     if (found == windows.end() || !ResidentDesktop(found->second) || !found->second.wanted ||
-        found->second.suppressed || Suppressed(window) || !desktopForeground || !desktopForeground() ||
-        (!IsIconic(window) && IsWindowVisible(window))) return;
+        found->second.suppressed || Suppressed(window) || (!IsIconic(window) && IsWindowVisible(window)) ||
+        !desktopForeground || !desktopForeground()) return;
     // Restore without activation. The module's restack handler immediately
     // places it inside its desktop band, under the same application ceiling.
     // No topmost transition is needed to undo Show Desktop minimization.
@@ -209,9 +209,9 @@ inline void HideCompanions(HWND owner) {
         return TRUE;
     }, reinterpret_cast<LPARAM>(owner));
 }
-inline UINT RestackMessage() { static const UINT value = RegisterWindowMessageW(L"Lume.DesktopLevel.v1"); return value; }
-inline UINT PolicyMessage() { static const UINT value = RegisterWindowMessageW(L"Lume.DisplayPolicy.v1"); return value; }
-inline UINT ContentVisibilityMessage() { static const UINT value = RegisterWindowMessageW(L"Lume.ContentVisibility.v1"); return value; }
+inline UINT RestackMessage() { static const UINT value = RegisterWindowMessageW(L"silent0flame.verse.DesktopLevel.v1"); return value; }
+inline UINT PolicyMessage() { static const UINT value = RegisterWindowMessageW(L"silent0flame.verse.DisplayPolicy.v1"); return value; }
+inline UINT ContentVisibilityMessage() { static const UINT value = RegisterWindowMessageW(L"silent0flame.verse.ContentVisibility.v1"); return value; }
 inline bool ContentOccluded(HWND window) {
     if (!enabled || !context.foreignForeground || IsRectEmpty(&context.foregroundBounds)) return false;
     const auto found = windows.find(window);

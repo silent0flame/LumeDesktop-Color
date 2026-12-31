@@ -60,7 +60,7 @@ std::vector<HWND> NativeMenus(HWND owner){
     NativeMenuSearch search{owner,{}};
     EnumWindows([](HWND window,LPARAM value)->BOOL{auto& s=*reinterpret_cast<NativeMenuSearch*>(value);DWORD process=0;
         if(GetWindowThreadProcessId(window,&process)!=GetCurrentThreadId()||process!=GetCurrentProcessId())return TRUE;
-        wchar_t name[32]{};GetClassNameW(window,name,32);
+        wchar_t name[256]{};GetClassNameW(window,name,256);
         if(std::wcscmp(name,window_ids::WidgetMenuClass)||!IsWindowVisible(window))return TRUE;
         auto owner=GetWindow(window,GW_OWNER);
         while(owner&&owner!=s.owner)owner=GetWindow(owner,GW_OWNER);
@@ -143,7 +143,7 @@ struct Probe {
         if(menuBusy)return;
         if(mode==6||mode==7){
             if(stage==0&&(mode==7||app->ManagerReady())){
-                const auto tray=OwnWindow(L"LumeNativeApplicationTray");
+                const auto tray=OwnWindow(L"silent0flame.verse.NativeApplicationTray");
                 Check(tray!=nullptr,"installer exit targets only this application tray");
                 if(!tray){app->Exit();return;}
                 Check(mode!=7||!app->ManagerHandle(),"hidden installer exit never opens the manager");
@@ -156,11 +156,11 @@ struct Probe {
             return;
         }
         if(mode==4){
-            const auto owner=OwnWindow(L"LumeNativeDesktopClock");
+            const auto owner=OwnWindow(L"silent0flame.verse.NativeDesktopClock");
             if(stage==0&&app->ManagerReady()){
                 stage=1;Record("clock-menu-opening");PostMessageW(owner,WM_CONTEXTMENU,0,MAKELPARAM(80,80));
             }else if(stage==1){
-                const auto picker=OwnWindow(L"LumeWidgetColorPickerWindow",owner);
+                const auto picker=OwnWindow(L"silent0flame.verse.WidgetColorPickerWindow",owner);
                 if(picker){stage=3;Record("clock-native-editor");app->OnTray(platform::windows::TrayAction::Exit);}
                 else if(!menuDriver)BeginMenuDriver(menuAction,owner,IDM_LUME_WIDGET_COLOR,false,3);
             }
@@ -171,7 +171,7 @@ struct Probe {
             return;
         }
         if(mode>=2){
-            const auto picker=OwnWindow(L"LumeWidgetColorPickerWindow",app->ManagerHandle());
+            const auto picker=OwnWindow(L"silent0flame.verse.WidgetColorPickerWindow",app->ManagerHandle());
             if(stage==0&&picker){stage=1;Record("native-editor");if(mode==2)app->CloseManager();else app->OnTray(platform::windows::TrayAction::Exit);at=GetTickCount64();}
             if(mode==2&&stage==1&&!app->ManagerHandle()){
                 Check(app->CalendarRunning(),"owner close during page callback keeps calendar");stage=2;Record("editor-owner-closed");app->Dispatch(P::CalendarDisable);
@@ -180,7 +180,7 @@ struct Probe {
         }
         if(stage==0 && app->ManagerReady() && GetTickCount64()-at>=150){
             Check(sawClock&&sawCalendar&&sawNavigation,"real ready produces independent snapshots and queued navigation");
-            if(!calendar){calendar=app->CalendarHandle();clock=OwnWindow(L"LumeNativeDesktopClock");}
+            if(!calendar){calendar=app->CalendarHandle();clock=OwnWindow(L"silent0flame.verse.NativeDesktopClock");}
             Check(calendar&&app->CalendarHandle()==calendar&&app->CalendarRunning(),"same native calendar survives manager lifetimes");
             Check(app->ClockRunning()==(mode==1),"expected independent clock runtime");
             if(mode==1&&ready==1){
@@ -203,7 +203,7 @@ struct Probe {
             if(ready<3){
                 stage=0;sawClock=sawCalendar=sawNavigation=false;
                 expectedPage=mode==1&&ready==1?ManagerPage::Clock:ManagerPage::Calendar;
-                menuBusy=true;SettingsMenu(expectedPage==ManagerPage::Calendar?app->CalendarHandle():OwnWindow(L"LumeNativeDesktopClock"),expectedPage==ManagerPage::Calendar);menuBusy=false;
+                menuBusy=true;SettingsMenu(expectedPage==ManagerPage::Calendar?app->CalendarHandle():OwnWindow(L"silent0flame.verse.NativeDesktopClock"),expectedPage==ManagerPage::Calendar);menuBusy=false;
                 return;
             }
             stage=2;

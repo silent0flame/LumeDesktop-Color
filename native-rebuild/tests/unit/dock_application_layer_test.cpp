@@ -1,6 +1,7 @@
 // Runs the entire scenario process (including material worker threads) on an
 // isolated desktop. No input-desktop switch or running Lume is involved.
 #include "platform/windows/dock/dock_window.h"
+#include "platform/windows/dock/dock_slots.h"
 #include "platform/windows/dock/dock_sources.h"
 #include "platform/windows/dock/dock_desktop_layer.h"
 #include "platform/windows/widget_ui/desktop_level.h"
@@ -94,7 +95,7 @@ HWND Surface(HWND owner) {
     struct Search { HWND owner, surface; } search{owner, nullptr};
     EnumWindows([](HWND window, LPARAM data) -> BOOL {
         auto& s = *reinterpret_cast<Search*>(data);
-        if (GetPropW(window, L"LumeGlassSurfaceOwner") == s.owner) { s.surface = window; return FALSE; }
+        if (GetPropW(window, L"silent0flame.verse.GlassSurfaceOwner") == s.owner) { s.surface = window; return FALSE; }
         return TRUE;
     }, reinterpret_cast<LPARAM>(&search));
     return search.surface;
@@ -141,7 +142,7 @@ int LiveIdle(bool fixture, bool frosted = false) {
     Check(watcher.Start(GetModuleHandleW(nullptr)), "start idle desktop watcher");
     desktop_level::Watcher::ForegroundChanged(host);
     DockWindow dock(GetModuleHandleW(nullptr), {});
-    Check(dock.Show({{Kind::Launchpad, {}, "Launchpad", false}, {Kind::Lume, {}, "Lume", false}}, frosted), "show idle Dock");
+    Check(dock.Show({{Kind::Launchpad, {}, "Launchpad", false}, {Kind::Lume, {}, "verse", false}}, frosted), "show idle Dock");
     const bool ready = WaitFor([&] { auto glass = Surface(dock.BarHandle()); return glass && IsWindowVisible(glass); }, 5000);
     if (!ready) {
         std::printf("idle startup: material=%d iconsVisible=%d barVisible=%d desktop=%d\n",
@@ -187,7 +188,7 @@ int LiveMaterial() {
     RECT bounds{info.rcWork.left, info.rcWork.top, info.rcWork.left + 100, info.rcWork.top + 100};
     HWND manager = Window(L"LumeProbeLiveApplication", bounds);
     SetWindowPos(manager, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    const std::vector<Item> items{{Kind::Launchpad, {}, "Launchpad", false}, {Kind::Lume, {}, "Lume", false}};
+    const std::vector<Item> items{{Kind::Launchpad, {}, "Launchpad", false}, {Kind::Lume, {}, "verse", false}};
     DockWindow dock(GetModuleHandleW(nullptr), {});
     Check(dock.Show(items, true), "show live material Dock");
     Check(WaitFor([&] {
@@ -225,7 +226,7 @@ int Scenario() {
     MONITORINFO info{}; info.cbSize = sizeof(info);
     Check(GetMonitorInfoW(MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY), &info), "read monitor");
     const UINT flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
-    HWND host = Window(L"LumeDockApplicationHost", info.rcMonitor);
+    HWND host = Window(L"silent0flame.verse.DockApplicationHost", info.rcMonitor);
     HWND view = Window(L"SHELLDLL_DefView", {0, 0, 1, 1}, WS_CHILD, host);
     ShowWindow(host, SW_SHOWNOACTIVATE);
     HWND browser = Window(L"LumeProbeBrowser", info.rcWork, WS_OVERLAPPEDWINDOW);
@@ -233,11 +234,18 @@ int Scenario() {
     SetWindowPos(host, HWND_TOP, 0, 0, 0, 0, flags);
     Check(desktop_level::Host() == host, "scenario uses its own desktop host");
     window_layer::desktopForeground=[] { return desktop_level::DesktopForeground(); };
-    const std::vector<Item> items{{Kind::Launchpad, {}, "Launchpad", false}, {Kind::Lume, {}, "Lume", true},
+    const std::vector<Item> items{{Kind::Launchpad, {}, "Launchpad", false}, {Kind::Lume, {}, "verse", true},
                                   {Kind::Pinned, "C:\\fixture.exe", "Fixture", false}};
-    DockWindow dock(GetModuleHandleW(nullptr), {});
+    DockWindowPorts ports;
+    ports.slotsName = L"Local\\silent0flame.verse.Dock.Slots.ApplicationLayer." + std::to_wstring(GetCurrentProcessId());
+    DockWindow dock(GetModuleHandleW(nullptr), ports);
+    const auto published = [&] {
+        RECT slot{};
+        return dock_slots::Find(nullptr, dock_slots::ProgramKey(L"C:\\fixture.exe"), slot, ports.slotsName.c_str());
+    };
     const HWND foreground = GetForegroundWindow();
     Check(dock.Show(items, true), "show Dock with raised desktop host");
+    Check(published(), "isolated Dock publishes its fixture slot");
     BelowApplication(dock, browser, "Dock stays below maximized browser despite raised desktop host");
     Check(dock.SummonTemporarily(), "configured summon temporarily raises the Dock");
     Check((GetWindowLongPtrW(dock.Handle(), GWL_EXSTYLE) & WS_EX_TOPMOST) &&
@@ -375,10 +383,10 @@ int Scenario() {
         SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, flags);
         BelowApplication(dock, app, "implicit raise is rejected");
     }
-    HWND manager = Window(L"LumeOriginalPageWindow", info.rcMonitor);
+    HWND manager = Window(L"silent0flame.verse.OriginalPageWindow", info.rcMonitor);
     ShowWindow(manager, SW_SHOWNOACTIVATE);
     HWND managerGlass = Window(L"LumeProbeManagerGlass", info.rcMonitor);
-    SetPropW(managerGlass, L"LumeGlassSurfaceOwner", manager);
+    SetPropW(managerGlass, L"silent0flame.verse.GlassSurfaceOwner", manager);
     SetWindowPos(managerGlass, manager, 0, 0, 0, 0, flags | SWP_SHOWWINDOW);
     ShowWindow(browser, SW_HIDE);
     ShowWindow(app, SW_HIDE);
@@ -512,7 +520,7 @@ int Scenario() {
     BelowApplication(dock, app, "topmost application never makes Dock topmost");
     ShowWindow(app, SW_HIDE);
 
-    HWND launchpad = Window(L"LumeDockLaunchpad", info.rcWork);
+    HWND launchpad = Window(L"silent0flame.verse.DockLaunchpad", info.rcWork);
     SetWindowPos(launchpad, HWND_TOP, 0, 0, 0, 0, flags | SWP_SHOWWINDOW);
     HWND search = Window(L"LumeProbeLaunchpadSearch", {0, 0, 200, 40}, WS_POPUP | WS_VISIBLE, launchpad);
     Check(dock.Show(items, true), "show during launchpad interaction");
@@ -540,7 +548,7 @@ int Scenario() {
     ShowWindow(browser, SW_SHOWNOACTIVATE);
     Check(dock.Show(items, false), "refresh while desktop host is missing");
     BelowApplication(dock, browser, "missing host cannot raise Dock over application");
-    host = Window(L"LumeDockApplicationHost", info.rcMonitor);
+    host = Window(L"silent0flame.verse.DockApplicationHost", info.rcMonitor);
     view = Window(L"SHELLDLL_DefView", {0, 0, 1, 1}, WS_CHILD, host);
     ShowWindow(host, SW_SHOWNOACTIVATE);
     SetWindowPos(host, HWND_BOTTOM, 0, 0, 0, 0, flags);
@@ -612,7 +620,9 @@ int Scenario() {
           "real glass is recreated after fullscreen suppression");
     dock.Stop();
     Check(!dock.Visible() && !IsWindow(dock.Handle()), "stop retires windows and event hooks");
+    Check(!published(), "stop withdraws the isolated slot");
     Check(dock.Show(items, true), "restart reattaches layer watcher");
+    Check(published(), "restart republishes the isolated slot");
     dock.Stop();
     ShowWindow(app, SW_MINIMIZE);
     Check(dock_sources::FocusWindow(reinterpret_cast<std::uint64_t>(app)) && !IsIconic(app),
@@ -653,7 +663,7 @@ int wmain(int argc, wchar_t** argv) {
         return 0;
     }
     if (argc > 1 && wcscmp(argv[1], L"--scenario") == 0) return Scenario();
-    const std::wstring name = L"LumeDockApplicationTest-" + std::to_wstring(GetCurrentProcessId());
+    const std::wstring name = L"silent0flame.verse.DockApplicationTest-" + std::to_wstring(GetCurrentProcessId());
     HDESK desktop = CreateDesktopW(name.c_str(), nullptr, nullptr, 0, GENERIC_ALL, nullptr);
     Check(desktop != nullptr, "create isolated desktop");
     DWORD code = 1;

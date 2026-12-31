@@ -61,7 +61,7 @@ const char* Arch() {
     return "x64";
 }
 
-// "msvcp140.dll was not found": Lume itself links the runtime statically; the
+// "msvcp140.dll was not found": verse itself links the runtime statically; the
 // taskbar core uses the copies shipped beside it, and mpv the Windows UCRT.
 SelfCheck Runtime(const fs::path& install) {
     SelfCheck check{"runtime", CheckStatus::Unknown, "运行库（msvcp140 等）", {}, {}};
@@ -70,6 +70,13 @@ SelfCheck Runtime(const fs::path& install) {
     if (ucrt) FreeLibrary(ucrt);
     else problems.push_back("系统缺少 Universal C Runtime（ucrtbase.dll）");
     const auto folder = install / L"taskbar-runtime";
+    std::error_code folderError;
+    if (!fs::exists(folder, folderError) && !folderError) {
+        if (!ucrt) return {"runtime", CheckStatus::Problem, check.title, problems.front(), "请运行 Windows 更新。"};
+        check.status = CheckStatus::Ok;
+        check.detail = "系统运行库可用，未导入可选任务栏组件";
+        return check;
+    }
     std::map<std::string, std::string> expected;
     std::ifstream sums(folder / L"SHA256SUMS.txt");
     for (std::string line; std::getline(sums, line);) {
@@ -97,7 +104,7 @@ SelfCheck Runtime(const fs::path& install) {
     if (!problems.empty()) {
         check.status = CheckStatus::Problem;
         for (const auto& item : problems) check.detail += (check.detail.empty() ? "" : "；") + item;
-        check.fix = "多半是安全软件删除或替换了这些文件：把 Lume 安装目录加入安全软件的信任区后重新安装 Lume。"
+        check.fix = "请按 OPTIONAL-RUNTIMES.txt 核对自备任务栏组件。"
                     "若提示缺少 ucrtbase.dll，请运行 Windows 更新。";
     } else if (checked) {
         check.status = CheckStatus::Ok;
@@ -116,23 +123,23 @@ SelfCheck Wallpaper(const fs::path& install) {
         if (!fs::is_regular_file(install / name, error)) missing.push_back(Utf8(name));
     }
     if (!missing.empty()) {
-        check.status = CheckStatus::Problem;
-        check.detail = "缺少";
+        check.status = CheckStatus::Unknown;
+        check.detail = "动态壁纸播放器需自备，缺少";
         for (const auto& item : missing) check.detail += " " + item;
-        check.fix = "安全软件可能拦截或删除了壁纸播放器：把 Lume 安装目录加入信任区后重新安装 Lume。";
+        check.fix = "请按 OPTIONAL-RUNTIMES.txt 导入匹配的 mpv。静态壁纸无需此组件。";
     }
     return check;
 }
 
 // Helper programs security software tends to quarantine: without
-// LumeIconHost.exe the organizer shows no icons (items still open in process).
+// verseIconHost.exe the organizer shows no icons (items still open in process).
 SelfCheck Helpers(const fs::path& install) {
     SelfCheck check{"helpers", CheckStatus::Ok, "辅助程序", "图标辅助程序齐全", {}};
     std::error_code error;
-    if (!fs::is_regular_file(install / L"LumeIconHost.exe", error)) {
+    if (!fs::is_regular_file(install / L"verseIconHost.exe", error)) {
         check.status = CheckStatus::Problem;
-        check.detail = "缺少 LumeIconHost.exe，图标收纳可能无法显示图标。";
-        check.fix = "请重新安装 Lume，恢复缺失的图标辅助程序。";
+        check.detail = "缺少 verseIconHost.exe，图标收纳可能无法显示图标。";
+        check.fix = "请重新安装 verse，恢复缺失的图标辅助程序。";
     }
     return check;
 }
@@ -179,8 +186,8 @@ SelfCheck GpuDecode() {
     return check;
 }
 
-// What keeps Lume's transparent taskbar from working: another tool already
-// styling the taskbar, a core from another Lume copy, a missing core file.
+// What keeps the transparent taskbar from working: another tool already
+// styling the taskbar, a core from another installation, a missing core file.
 bool OwnCore(const PROCESSENTRY32W& entry, HANDLE process) {
     if (entry.th32ParentProcessID != GetCurrentProcessId()) return false;
     FILETIME ownerCreated{}, childCreated{}, exited{}, kernel{}, user{};
@@ -200,7 +207,12 @@ SelfCheck Taskbar(const fs::path& install, bool transparency = true) {
     bool missingFramework = false;
     const bool windows11 = Build() >= 22000;
     const bool missingCore = transparency && windows11 && !fs::is_regular_file(core, error);
-    if (missingCore) problems.push_back("缺少 LumeTaskbarCore.exe");
+    if (missingCore) {
+        check.status = CheckStatus::Unknown;
+        check.detail = "未导入 Windows 11 透明任务栏核心，任务栏隐藏可单独使用";
+        check.fix = "请按 OPTIONAL-RUNTIMES.txt 自备 x64 组件并确认所需框架已安装。";
+        return check;
+    }
     if (transparency && windows11) {
         using namespace platform::windows;
         const auto frameworks = QueryTaskbarFrameworks(std::string(Arch()) == "arm64");
@@ -236,7 +248,7 @@ SelfCheck Taskbar(const fs::path& install, bool transparency = true) {
                 const auto process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ProcessID);
                 if (process) {
                     if (!OwnCore(entry, process) && QueryFullProcessImageNameW(process, 0, path, &size))
-                        found.insert("另一份 Lume 的任务栏核心（" + Utf8(path) + "）");
+                        found.insert("其他实例的任务栏核心（" + Utf8(path) + "）");
                     CloseHandle(process);
                 }
             }
@@ -252,11 +264,9 @@ SelfCheck Taskbar(const fs::path& install, bool transparency = true) {
         for (const auto& item : problems) check.detail += (check.detail.empty() ? "" : "；") + item;
         if (!unknownFramework.empty()) check.detail += (check.detail.empty() ? "" : "；") + unknownFramework;
         if (missingFramework || !unknownFramework.empty())
-            check.fix += "请重新启用透明任务栏，Lume 会自动补齐所需框架；若仍失败，请导出诊断报告。";
+            check.fix += "请按 OPTIONAL-RUNTIMES.txt 核对所需框架，verse 不自动安装。";
         if (!found.empty())
             check.fix += "同时只能有一个程序修改任务栏：退出上面列出的程序（或其开机启动）后，重新打开透明任务栏。";
-        if (missingCore)
-            check.fix += "请把 Lume 安装目录加入安全软件信任区后重新安装，以恢复缺少的核心文件。";
     } else if (!listed) {
         check.status = CheckStatus::Unknown;
         check.detail = "无法列出正在运行的程序";
@@ -314,7 +324,7 @@ void ApplyTaskbarRuntimeState(SelfCheck& check, const nlohmann::json& modules) {
         if (hideApplied) check.detail += std::string("；") + hideDetail;
         check.status = CheckStatus::Problem;
         check.fix += error == "core-restart-required"
-            ? "请保存工作后重启 Windows，再启动当前安装的 Lume；不需要反复切换透明开关。"
+            ? "请保存工作后重启 Windows，再启动当前安装的 verse；不需要反复切换透明开关。"
             : "请导出问题反馈报告，以核对任务栏背景、运行错误和权限信息。";
     } else if (check.status == CheckStatus::Ok) {
         if (flag("applying") || (flag("enabled") && !flag("running"))) {
@@ -337,7 +347,7 @@ void ApplyTaskbarRuntimeState(SelfCheck& check, const nlohmann::json& modules) {
     if (!evidence.empty() && (check.status != CheckStatus::Ok || hr != 0)) check.detail += "（" + evidence + "）";
 }
 
-std::vector<SelfCheck> RunSelfChecks(const fs::path& installDirectory, const nlohmann::json& modules) {
+std::vector<SelfCheck> CheckPackagedFiles(const fs::path& installDirectory) {
     std::vector<SelfCheck> checks;
     const auto guard = [&](SelfCheck (*run)(const fs::path&), const char* id, const char* title) {
         try { checks.push_back(run(installDirectory)); }
@@ -346,6 +356,11 @@ std::vector<SelfCheck> RunSelfChecks(const fs::path& installDirectory, const nlo
     guard(Runtime, "runtime", "运行库（msvcp140 等）");
     guard(Wallpaper, "wallpaper", "动态壁纸播放器");
     guard(Helpers, "helpers", "辅助程序");
+    return checks;
+}
+
+std::vector<SelfCheck> RunSelfChecks(const fs::path& installDirectory, const nlohmann::json& modules) {
+    auto checks = CheckPackagedFiles(installDirectory);
     try { checks.push_back(GpuDecode()); } catch (...) { checks.push_back({"gpu-decode", CheckStatus::Unknown, "壁纸显卡解码", "检查时出错", {}}); }
     bool transparency = true;
     if (modules.is_object()) {

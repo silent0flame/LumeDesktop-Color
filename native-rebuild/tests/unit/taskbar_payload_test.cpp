@@ -1,6 +1,7 @@
 #include "platform/windows/taskbar/taskbar_payload.h"
 #include "vendor/nlohmann/json.hpp"
 #include <windows.h>
+#include <shellapi.h>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -97,13 +98,33 @@ int main(int count, char** args) {
     Check(StageTaskbarPayload({}, false, cancelled, executable) == lume::taskbar::Error::Cancelled,
           "cancelled staging allocates nothing");
     Check(VerifyTaskbarPayload({}, false) == lume::taskbar::Error::MissingPayload, "missing explicit payload is rejected");
-    if (count != 2) {
-        std::cout << "taskbar payload guards passed; full pinned payload requires explicit read-only path\n";
+    if (count == 1) {
+        const auto root = fs::temp_directory_path() /
+            (L"verse-missing-taskbar-" + std::to_wstring(GetCurrentProcessId()));
+        Check(fs::create_directory(root), "isolated fixture");
+        TaskbarPaths paths{"", root / "absent", root / "cache"};
+        cancelled = false;
+        executable = root / "stale.exe";
+        Check(StageTaskbarPayload(paths, false, cancelled, executable) == lume::taskbar::Error::MissingPayload &&
+              executable.empty() && !fs::exists(paths.cacheRoot), "optional component absent without cache fallback");
+        fs::create_directory(paths.payloadRoot);
+        std::ofstream(paths.payloadRoot / "SHA256SUMS.txt") << "untrusted";
+        Check(StageTaskbarPayload(paths, false, cancelled, executable) == lume::taskbar::Error::PayloadIntegrity &&
+              executable.empty() && !fs::exists(paths.cacheRoot), "untrusted inventory rejected before staging");
+        fs::remove_all(root);
+        std::cout << "optional taskbar absence, cancellation and integrity guards passed\n";
         return 0;
     }
-    const auto source = fs::absolute(fs::u8path(args[1])).lexically_normal();
+    const bool x64Only = count == 3 && std::string(args[1]) == "--verify-x64";
+    if (!x64Only && count != 2) return 2;
+    int wideCount = 0;
+    const auto wide = CommandLineToArgvW(GetCommandLineW(), &wideCount);
+    Check(wide && wideCount == count, "read Unicode source path");
+    const auto source = fs::absolute(wide[count - 1]).lexically_normal();
+    LocalFree(wide);
     Check(VerifyTaskbarPayload(source, false) == lume::taskbar::Error::None, "pinned x64 source includes its complete fixed runtime dependencies");
-    Check(VerifyTaskbarPayload(source, true) == lume::taskbar::Error::None, "pinned arm64 source includes its complete fixed runtime dependencies");
+    if (!x64Only)
+        Check(VerifyTaskbarPayload(source, true) == lume::taskbar::Error::None, "pinned arm64 source includes its complete fixed runtime dependencies");
     const auto root = fs::temp_directory_path() /
         (L"lume-taskbar-payload-test-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()));
     Check(root.is_absolute() && fs::equivalent(root.parent_path(), fs::temp_directory_path()) && fs::create_directory(root),
@@ -133,6 +154,12 @@ int main(int count, char** args) {
     Check(StageTaskbarPayload(paths, false, cancelled, executable) == lume::taskbar::Error::None &&
           fs::file_size(runtime) == fs::file_size(source / L"x64/msvcp140.dll"),
           "tampered runtime is repaired using its compiled hash");
+    if (x64Only) {
+        Check(!fs::exists(source / "arm64"), "x64 import has no ARM64 payload");
+        fs::remove_all(root);
+        std::cout << "x64 taskbar staging and cache checks passed without loading any imported code\n";
+        return 0;
+    }
     fs::path arm64Executable;
     Check(StageTaskbarPayload(paths, true, cancelled, arm64Executable) == lume::taskbar::Error::None &&
           fs::is_regular_file(arm64Executable), "ARM64 dependencies stage without executing ARM64 code");

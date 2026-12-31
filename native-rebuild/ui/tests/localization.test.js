@@ -60,7 +60,7 @@ function renderCases(state = initialState()) {
 
 // 中文渲染基线覆盖统一美化导航、各组件的多实例设置和详情页。
 const chineseBaseline = {
-  "home": "a3a924acef2b8a2aed155fbfd6c603ffaf18fec929e3c451af29304b00b164d2",
+  "home": "c1dcbddbff9f4457d9f4d106a4fa1847abd7759a52d363177adab30d145a8d6d",
   "toolbar": "7de8b1fd505e4b877578c45412b71e09d26dd2b2d290aa8b0a4b768394d3b8ac",
   "catalog": "845e7e0ceb70aa2ec0b160b3d6b3e888d871238c33951096160d0e4a44e4b0f7",
   "widgets": "51402d550c8e0798e38d805ef83325920330f98df0cf1a32a0eb63f0cd1416c3",
@@ -68,24 +68,24 @@ const chineseBaseline = {
   "library": "e95dd465b3ea429e1058c850a36df85452dfe2336e5e1f15dc1e3ba06fa0f349",
   "search": "5a369b24098b712e46e5762fbfb0782889eda21c1d3fc9d8daa6ac07e179937e",
   "detail": "e7aa3f2e4af81c04d10a86c0f6465160b9ca2aca8ff37ed277f71aa4da91878b",
-  "clock-settings": "8f3f4d7702272b91ba63c96b92304196c3a75392d8097c3da10d7a32f75cfa43",
-  "clock-details": "9769e9f541c1228eb95606231656b15c4025f257390778fe150f165d7908a282",
+  "clock-settings": "fe17ffa6c2830832385314c9377cbeb2c08427679c909ba27ae72ba59da1efae",
+  "clock-details": "dda10f712b57319205c4095e11d903009bfdcb08d334aca3e00d9e6f5ad131f8",
   "calendar-settings": "942b36c8b6e08543f802b893f894708c0ed620d64ef41429f204e070378d11f5",
-  "calendar-details": "72b4597a984e2d5245fd9b9ed716bf54e7df7307b2d37f82824642ab94f48d8a",
+  "calendar-details": "b0df56bb693ba0e4bfbaa9dced87bbcda90973b5878166f758f46a5fb0a2c163",
   "performance-settings": "546048707f5953792cb33896a5c1e4146d924d1abdf750d3c8e2b8914fb2bdd2",
   "performance-details": "69bdf00a089e90cc9227808add0435e383a9e90a141269147c33b1c9b5ba3d89",
   "almanac-settings": "fa96b64f0298b16236343242b7ff10a948563f4526c7c012d94dad57ee63d0ec",
   "almanac-details": "ec370937ceb9ebb55af2ee3eb559cbd448d82a2cd92e62a826c0fdfaad73ed2f",
   "weather-settings": "1c82848dd5d8ee746924ca51de879921765ef44c7246dc8e33383c3df85e0a59",
-  "weather-details": "39ac28ec62c463dd94c98b14bbd6ef0d4ce2a7331c1b1eefe563b06331269bf8",
+  "weather-details": "2c0eec511fb8d839e79accbab8940b3e8b551ee98d7b0dd54900836487ab2ceb",
   "organizer-settings": "d9ac3f3d13c0dc32075092b8c60104a9e2d39f763be50331b27464d63f1b24fb",
   "organizer-details": "03e2f28d703b0665bec2708ecb98789b3675e197d08b767f9564afd979a165e0",
   "icons-settings": "9543a2147c654c98eaccc80820873602b8d130acb2fc3100c66912cc2fdc8341",
   "icons-details": "68592b1869d5e61a94e83fe0f7663ec72c1b698348aad6a5dad55722d30952db",
   "taskbar-settings": "6ee691626f52b6b9dbeb8ae517d71ceb58d376953414f0e4a453a5a7c5e43ede",
-  "taskbar-details": "5774927f7d0199bb809fcdc444b0a451ad73e577e19ad6218c169169e25afa55",
+  "taskbar-details": "ea97d4ca305746c4eb4b1567cf22eba0ff770f5a43ec6419267f4432404ff7e9",
   "minimize-settings": "0d95992f516ee141a7e4c971053331bcdb6f69acc5c6749a5344148844376586",
-  "minimize-details": "1fadc9bc301427a8eea370e64ff4bb579a57196d785fa121977e4c3f4f901eaf",
+  "minimize-details": "96066ecb5a8abcc034d472ff0b91e61f58ea423a965abd260796ec2084c20d3b",
 };
 
 function wallpaperState() {
@@ -196,7 +196,7 @@ test("wallpaper pagination and detail actions translate without changing names, 
 test("every component settings and details page resolves translations at render time", () => {
   const state = initialState();
   const keywords = {
-    clock: ["Clock style", "Style 2"],
+    clock: ["Clock style", "Shoreline"],
     calendar: ["Calendar style", ...Array.from({length:8},(_,i)=>`Style ${i+1}`), "Component color", "Text color", "Accent color"],
     performance: ["Performance", "Material", "Liquid glass", "Frosted glass"],
     almanac: ["Almanac", "Material"],
@@ -282,11 +282,11 @@ test("partial preview, download and clock updates use the active language", () =
   };
   state.clock.style = "mond";
   syncClockControls(clockRoot, state);
-  assert.equal(span.textContent, "Style 2");
+  assert.equal(span.textContent, "Shoreline");
   assert.equal(trigger["aria-disabled"], "false");
   setLanguage("zh-CN");
   syncClockControls(clockRoot, state);
-  assert.equal(span.textContent, "样式二");
+  assert.equal(span.textContent, "岸线");
   pages.updateWallpaperPreviewButton(root, false);
   assert.equal(button["aria-label"], "播放预览");
 });
@@ -319,7 +319,7 @@ test("translated apply labels still require confirmed playback and preserve disa
   for (const [change, expected] of [
     [() => { state.wallpaper.library[0].missing = true; }, "File missing. Please import it again."],
     [() => { state.wallpaper.library[0].missing = false; state.wallpaper.playerAvailable = false; },
-      "Player unavailable. Check the installation files."],
+      "Player unavailable. See OPTIONAL-RUNTIMES.txt and import your player with Import-Runtime.ps1."],
   ]) {
     change();
     const html = pages.wallpaperDetail(state);
@@ -435,7 +435,7 @@ test("wallpaper error mappings preserve every Chinese message and resolve Englis
     [["WALLPAPER_CATALOG_OFFLINE"], "暂时无法更新官方目录，正在显示已缓存的壁纸", "Cannot update the official catalog. Showing cached wallpapers."],
     [["WALLPAPER_CATALOG_CACHE_SAVE"], "官方目录已更新，但本地缓存保存失败", "The official catalog was updated, but its local cache could not be saved."],
     [["WALLPAPER_PLAYER_EXITED"], "壁纸播放器意外退出，请点击“应用”重试", 'The wallpaper player exited unexpectedly. Click "Apply" to try again.'],
-    [["WALLPAPER_RUNTIME_FAILED"], "壁纸服务异常，请重新启动 Lume", "The wallpaper service failed. Restart Lume."],
+    [["WALLPAPER_RUNTIME_FAILED"], "壁纸服务异常，请重新启动 verse", "The wallpaper service failed. Restart verse."],
     [["WALLPAPER_BUSY", "busy"], "正在处理壁纸，请稍候", "Processing wallpaper. Please wait."],
     [["WALLPAPER_SAVE_FAILED", "save"], "壁纸设置保存失败，请重试", "Could not save wallpaper settings. Please try again."],
     [["WALLPAPER_FAVORITES_LOAD"], "本地喜欢记录读取失败，请重试", "Could not load local likes. Please try again."],
@@ -444,7 +444,7 @@ test("wallpaper error mappings preserve every Chinese message and resolve Englis
     [["WALLPAPER_MEDIA_IN_USE"], "这张壁纸正在使用，请先停止壁纸和预览", "This wallpaper is in use. Stop wallpaper playback and its preview first."],
     [["WALLPAPER_FILE_BUSY"], "壁纸文件正在使用，请停止播放后重试", "The wallpaper file is in use. Stop playback and try again."],
     [["WALLPAPER_DISPLAY_MISSING"], "所选显示器已断开，请重新选择显示器", "The selected display was disconnected. Select a display again."],
-    [["WALLPAPER_PLAYER_MISSING", "MPV_EXECUTABLE_NOT_FOUND", "player-unavailable", "missing-player"], "播放器不可用，请检查安装文件", "Player unavailable. Check the installation files."],
+    [["WALLPAPER_PLAYER_MISSING", "MPV_EXECUTABLE_NOT_FOUND", "player-unavailable", "missing-player"], "播放器不可用。请按 OPTIONAL-RUNTIMES.txt 使用 Import-Runtime.ps1 导入自备播放器。", "Player unavailable. See OPTIONAL-RUNTIMES.txt and import your player with Import-Runtime.ps1."],
     [["WALLPAPER_FILE_MISSING"], "文件已丢失，请重新导入或下载", "File missing. Import or download it again."],
     [["WALLPAPER_IMPORT_MISSING"], "文件已丢失，请重新选择文件", "File missing. Select the file again."],
     [["WALLPAPER_NOT_PLAYING"], "所选显示器尚未播放壁纸", "No wallpaper is playing on the selected display."],
@@ -621,7 +621,7 @@ test("running component DOM retains language through pending, error and confirme
             selected.firstChild.textContent, `${scope}: trigger and menu keep the same language`);
         }
         if (scope === "weather") assert.ok(root.querySelector("#weather-location-mode"));
-        if (scope === "clock") assert.equal(root.querySelector("#clock-style span").textContent, english ? "Style 2" : "样式二");
+        if (scope === "clock") assert.equal(root.querySelector("#clock-style span").textContent, english ? "Shoreline" : "岸线");
         if (scope === "calendar") assert.equal(root.querySelector("#calendar-theme span").textContent, english ? "Spacious" : "舒展");
         if (scope === "minimize") assert.equal(root.querySelector("#minimize-engine span").textContent, english ? "Modern" : "现代样式");
         const material = root.querySelector(`#${scope}-material span`);
@@ -706,11 +706,11 @@ test("real app language callbacks rerender every component and roll back failed 
       clock: { enabled: true, style: "mond", running: false, scale: 100, x: 10, y: 20,
         alpha: 255, color: 0xffffff, locked: false, customColor: false } });
     assert.match(find('[data-settings-scope="clock"] .status').textContent, /Could not start the desktop clock/);
-    assert.equal(find("#clock-style span").textContent, "Style 2");
+    assert.equal(find("#clock-style span").textContent, "Shoreline");
     receive(snapshot("zh-CN"));
     assert.equal(find(".settings").getAttribute("aria-label"), "时间");
     assert.match(find('[data-settings-scope="clock"] .status').textContent, /桌面时钟启动失败/);
-    assert.equal(find("#clock-style span").textContent, "样式二");
+    assert.equal(find("#clock-style span").textContent, "岸线");
     assert.deepEqual(commands.filter(command => typeof command === "string" && command !== "v1|performance|resource-snapshot" &&
       /^v1\|(clock|calendar|performance|almanac|weather|organizer|icons|taskbar|minimize)\|/.test(command)), [],
     "switching language never sends component settings or restart commands");
