@@ -1,36 +1,32 @@
-# 桌面调色版
+# verse 0.0.1
 
-本仓库是基于 [HloongDev/Lumedesktop](https://github.com/HloongDev/Lumedesktop/tree/a0435a714804e553391f0d1aa25cfaed06e42820) 1.1.7 的非官方修改版，仅发布源码。原项目的版本记录和许可说明保留在下方。
+verse 是面向 Windows x64 的桌面客户端，提供壁纸、桌面组件、Dock 和灵动岛。
 
-## 当前版本 · 壁纸图库后台刷新优化 · 2026-12-29
+![verse 0.0.1 首页](https://raw.githubusercontent.com/silent0flame/LumeDesktop-Color/0.0.1/showcase/verse-home.png)
+
+截图为隔离浏览器中的示例状态，使用模拟的宿主数据。
+
+## 下载与启动
+
+1. 在 [0.0.1 发布页](https://github.com/silent0flame/LumeDesktop-Color/releases/tag/0.0.1) 下载 `verse-0.0.1-Windows-x64.zip`。运行环境为 Windows 10 或 11 x64，并需要 Microsoft Edge WebView2 Evergreen Runtime。
+2. 从托盘退出旧实例，将 ZIP 完整解压到独立目录，运行其中的 `verse.exe`。
+3. verse 默认使用独立的用户数据目录 `%LOCALAPPDATA%\silent0flame.verse`。更新或迁移前，请备份其中的设置和壁纸。
+
+视频壁纸和 Windows 11 任务栏透明组件按需启用，获取及导入方法见运行包内的 `OPTIONAL-RUNTIMES.txt`。
+
+在符合回退条件的桌面背景采集失败场景下，液态玻璃和磨砂玻璃可暂用可读取的 Windows 静态壁纸，直到同一来源的有效实时首帧接管。静态底图不包含动态壁纸画面或实时桌面图标。玻璃效果仍取决于系统版本、图形设备和采集权限。
+
+## 正式版源码
+
+`main` 保留原有开发资料。verse 0.0.1 的对应源码见 [`0.0.1` 标签](https://github.com/silent0flame/LumeDesktop-Color/tree/0.0.1)，也可在发布页下载 `verse-0.0.1-Source.zip`。
+
+verse 基于 [HloongDev/Lumedesktop](https://github.com/HloongDev/Lumedesktop/tree/a0435a714804e553391f0d1aa25cfaed06e42820) 1.1.7 独立修改。原项目的开发记录、署名和许可说明保留在下方。
+
+## 早期开发 · 壁纸图库后台刷新优化 · 2026-12-29
 
 窗口隐藏时，本地壁纸页继续接收扫描结果，等窗口恢复后再按最新内容刷新一次。窗口可见时，图库仍会立即更新。
 
 最小化管理窗口后，本地和 Wallpaper Engine 壁纸页会卸载封面与详情预览。恢复窗口时会重新加载图片，视频停在原来的预览位置。桌面上正在播放的壁纸不受影响。
-
-## 玻璃材质修复预览 · Windows x64
-
-如已获得本地测试包，建议使用修复版 `LumeDesktop-GlassFix19-Final-x64.zip`。本节仅适用于该预览包。预览包尚未公开发布，仓库 `main` 尚未包含对应的修复源码。
-
-1. 从系统托盘退出旧版，备份设置和壁纸等用户数据。预览版与旧版可能共用用户数据目录。
-2. 将 ZIP 完整解压到独立目录，再启动解压目录中的 `LumeShell.exe`。运行需要 Microsoft Edge WebView2 Runtime。
-3. 如果移动或重命名了程序目录，请检查 Windows 登录启动项是否仍指向旧路径。启用开机启动时，确认启动项指向新目录中的 `LumeShell.exe`。
-
-部分系统无法采集桌面背景时，液态玻璃和磨砂玻璃会在可读取的情况下暂用 Windows 当前的静态壁纸，后台继续尝试采集，收到实时首帧后自动切换。静态回退只提供壁纸底图，无法呈现动态壁纸画面和实时桌面图标。
-
-9 项相关回归和离屏合成测试已通过。真实桌面的最终效果、动态壁纸及图标表现仍待验证。修复版 ZIP 的 SHA-256 为 `59136325f653eb45b5a2771e581326a1dee385faf362410f36f149dbb0e58494`。
-
-**离屏性能。** 在 RTX 4060 Laptop GPU 上，用 400×300 像素液态组件对照相同画面，交替测量 8 轮，每组在预热后记录 768 帧。下表为从提交绘制前到 GPU 确认完成的耗时。
-
-| 版本与场景 | 中位数（ms） | P95（ms） |
-| --- | ---: | ---: |
-| 原版 `dd40d7a` · 正常背景 | 0.202 | 0.701 |
-| GlassFix19 · 正常背景 | 0.210 | 0.687 |
-| GlassFix19 · 静态壁纸回退 | 0.205 | 0.657 |
-
-GlassFix19 首次加载并绘制跨屏 JPEG 的 24 次测量中，中位数为 60.95 ms，P95 为 76.08 ms。原版出现透明故障的结果未纳入同画面对照。本次未测实际桌面采集、屏幕显示或整机帧率。
-
-**旧版内存参考。** 原版 `dd40d7a` 启用 WebView2 后的一次 60 秒采样，按同一时点汇总 Windows 进程组的专用工作集，平均 135.13 MB，峰值 135.75 MB（十进制）。平均占比为 WebView2 57.12%、主程序 40.02%、任务栏 2.86%。GlassFix19 尚未进行完整客户端内存测量。
 
 ## 桌面主题与壁纸联动 · 2026-12-29
 
